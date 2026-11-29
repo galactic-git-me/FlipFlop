@@ -158,6 +158,11 @@ $stderr = Join-Path $logs "$runId.err.log"
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 if (-not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath $pwsh)) { throw 'DEV launcher or PowerShell executable is unavailable.' }
 
+# Keep mutable trader/policy settings and build assets on the primary DEV data
+# paths rather than losing them whenever the detached source worktree changes.
+$env:STOREFRONT_BUSINESS_DETAILS_PATH = Join-Path $repo 'flipflop-api/data/storefront-business-details.json'
+$env:STOREFRONT_POLICIES_PATH = Join-Path $repo 'flipflop-api/data/storefront-policies.json'
+$env:BUILD_ASSETS_DIR = Join-Path $repo 'builds'
 $env:FLIPFLOP_EXPECTED_SOURCE_COMMIT = $ExpectedCommit
 $env:FLIPFLOP_WORKTREE_REPO = $repo
 Write-Host '[DEV] Checking launcher prerequisites.'

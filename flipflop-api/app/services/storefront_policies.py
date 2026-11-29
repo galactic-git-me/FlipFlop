@@ -1,10 +1,11 @@
 """Persisted customer policy copy shared by admin and the storefront."""
 import json
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from pydantic import BaseModel, ConfigDict, Field
 
-POLICIES_PATH = Path(__file__).resolve().parents[2] / "data" / "storefront-policies.json"
+POLICIES_PATH = Path(os.environ.get("STOREFRONT_POLICIES_PATH") or Path(__file__).resolve().parents[2] / "data" / "storefront-policies.json")
 DEFAULT_POLICIES_PATH = Path(__file__).resolve().parents[1] / "data" / "storefront-policies.default.json"
 POLICY_TYPES = ("delivery", "returns", "warranty", "payments", "cancellations", "faults", "delivery-damage")
 BASELINE = json.loads(DEFAULT_POLICIES_PATH.read_text(encoding="utf-8"))

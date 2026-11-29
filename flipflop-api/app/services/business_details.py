@@ -1,11 +1,12 @@
 """Public trader disclosures, persisted like the existing uploaded settings guide."""
 import json
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-BUSINESS_DETAILS_PATH = Path(__file__).resolve().parents[2] / 'data' / 'storefront-business-details.json'
+BUSINESS_DETAILS_PATH = Path(os.environ.get('STOREFRONT_BUSINESS_DETAILS_PATH') or Path(__file__).resolve().parents[2] / 'data' / 'storefront-business-details.json')
 
 
 class BusinessDetails(BaseModel):
