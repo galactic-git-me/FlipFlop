@@ -80,11 +80,33 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     if (-not $runtimeIsRegistered) { throw "Runtime path exists but is not a registered worktree; refusing to modify it: $runtime" }
-    if (-not [string]::IsNullOrWhiteSpace((Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime))) {
+    $runtimeStatePath = 'flipflop-api/data/component-manual-discovery.json'
+    $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
+    $unexpectedRuntimeChanges = @()
+    $hasGeneratedRuntimeState = $false
+    foreach ($entry in ($runtimeStatus -split "`r?`n")) {
+        if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+        if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
+        $changeCode = $entry.Substring(0, 2)
+        $changePath = $entry.Substring(3).Trim('"')
+        if ($changePath -ceq $runtimeStatePath -and $changeCode -ceq ' M') {
+            $hasGeneratedRuntimeState = $true
+            continue
+        }
+        $unexpectedRuntimeChanges += $entry
+    }
+    if ($unexpectedRuntimeChanges.Count -gt 0) {
         throw "DEV runtime worktree has local changes; preserving them and refusing deployment: $runtime"
     }
     if (-not [string]::IsNullOrWhiteSpace((Invoke-Git @('branch', '--show-current') $runtime))) { throw 'DEV runtime worktree must remain detached.' }
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
+    if ($hasGeneratedRuntimeState) {
+        $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
+        $targetStateBlob = Invoke-Git @('rev-parse', "$($ExpectedCommit):$runtimeStatePath") $runtime
+        if ($currentStateBlob -cne $targetStateBlob) {
+            throw "DEV runtime cache '$runtimeStatePath' has local changes and the target commit changes its source blob; preserving the cache and refusing deployment."
+        }
+    }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
     if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
     if ($runtimeHead -cne $ExpectedCommit) { Invoke-Git @('checkout', '--detach', $ExpectedCommit) $runtime | Write-Host }
@@ -118,12 +140,10 @@ if (Test-Path -LiteralPath $sourceEnvBase -PathType Leaf) {
 
 $storefront = Join-Path (Split-Path -Parent $repo) 'FlipFlop.shop'
 if (-not (Test-Path -LiteralPath $storefront -PathType Container) -or -not (Test-Path -LiteralPath (Join-Path $storefront '.git'))) { throw "DEV storefront checkout is missing or not a Git checkout: $storefront" }
-$storefrontDefaultRef = Invoke-Git @('symbolic-ref', '--short', 'refs/remotes/origin/HEAD') $storefront
-if ($storefrontDefaultRef -notmatch '^origin/(.+)$') { throw "Could not resolve storefront default branch from $storefrontDefaultRef." }
-$storefrontDefault = $Matches[1]
+$storefrontDefault = 'dev'
 if ((Invoke-Git @('branch', '--show-current') $storefront) -cne $storefrontDefault -or
     -not [string]::IsNullOrWhiteSpace((Invoke-Git @('status', '--porcelain', '--untracked-files=all') $storefront))) {
-    throw 'DEV storefront must be clean and on its origin default branch; preserving existing changes.'
+    throw 'DEV storefront must be clean and on origin/dev; preserving existing changes.'
 }
 Invoke-Git @('fetch', '--quiet', 'origin', "${storefrontDefault}:refs/remotes/origin/${storefrontDefault}") $storefront | Out-Null
 if ((Invoke-Git @('rev-parse', 'HEAD') $storefront) -cne (Invoke-Git @('rev-parse', "origin/$storefrontDefault") $storefront)) { throw 'DEV storefront is stale; refusing deployment.' }
@@ -154,10 +174,12 @@ do {
     try {
         $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
         $admin = Invoke-RestMethod -Uri 'http://127.0.0.1:4312/build-info' -TimeoutSec 5
-        $storeResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:4313/' -TimeoutSec 5 -UseBasicParsing
-        if ($api.status -eq 'ok' -and $api.source_commit -ceq $ExpectedCommit -and $admin.source_commit -ceq $ExpectedCommit -and $storeResponse.StatusCode -ge 200 -and $storeResponse.StatusCode -lt 400) { $verified = $true; break }
+        $storeResponse = Invoke-RestMethod -Uri 'http://127.0.0.1:4313/build-info' -TimeoutSec 5
+        if ($api.status -eq 'ok' -and $api.source_commit -ceq $ExpectedCommit -and $admin.source_commit -ceq $ExpectedCommit -and $storeResponse.source_commit -ceq (Invoke-Git @('rev-parse', 'HEAD') $storefront)) { $verified = $true; break }
     } catch { }
     Start-Sleep -Seconds 5
 } while ([DateTime]::UtcNow -lt $deadline)
 if (-not $verified) { throw "DEV runtime did not report API/admin source $ExpectedCommit and a healthy storefront before timeout. See $stdout and $stderr." }
+& node (Join-Path $storefront 'scripts/verify-storefront-readiness.mjs') 'http://127.0.0.1:4313' 'http://127.0.0.1:4311' (Invoke-Git @('rev-parse', 'HEAD') $storefront) $ExpectedCommit
+if ($LASTEXITCODE -ne 0) { throw 'DEV storefront policy/product/media verification failed.' }
 Write-Host "[DEV] Deployment verified: API and admin report $ExpectedCommit; storefront responds on port 4313."

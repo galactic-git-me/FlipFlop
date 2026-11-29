@@ -21,7 +21,8 @@ class PolicySet(BaseModel):
 def read_policies() -> dict:
     if not POLICIES_PATH.exists():
         return BASELINE
-    return json.loads(POLICIES_PATH.read_text(encoding="utf-8"))
+    saved = json.loads(POLICIES_PATH.read_text(encoding="utf-8"))
+    return {'policies': {**BASELINE['policies'], **saved.get('policies', {})}}
 
 def read_admin_policies() -> dict:
     """Show the documented, unpublished baseline in the editor until saved."""
@@ -33,6 +34,9 @@ def save_policies(value: PolicySet) -> dict:
     unknown = set(value.policies) - set(POLICY_TYPES)
     if unknown:
         raise ValueError(f"Unknown policy types: {', '.join(sorted(unknown))}")
+    missing = set(POLICY_TYPES) - set(value.policies)
+    if missing:
+        raise ValueError(f"Missing policy types: {', '.join(sorted(missing))}")
     POLICIES_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:

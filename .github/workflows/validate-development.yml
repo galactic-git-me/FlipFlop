@@ -171,7 +171,7 @@ jobs:
 
   promote-live:
     needs: deploy-dev
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.FLIPFLOP_AUTO_PROMOTE_LIVE == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
