@@ -537,6 +537,20 @@ async def _handle_payment_intent_succeeded(
             source_type=normalize_source_type(fulfilment_type),
         )
 
+        # Keep paid made-to-order sales in the same durable integration queue
+        # as prebuilt marketplace/storefront sales. This is in the payment
+        # transaction, so retries and worker restarts cannot lose the event.
+        from app.services.orbital_tasks import enqueue_orbital_task_event
+        await enqueue_orbital_task_event(db, {
+            "event_id": f"sale:{order.order_id}",
+            "event_type": "sale.completed",
+            "order_id": order.order_id,
+            "product_type": fulfilment_type,
+            "product_name": str(specs.get("product_name") or specs.get("build_name") or "Custom PC build")[:180],
+            "channel": "flipflop_shop",
+            "occurred_at": datetime.utcnow().isoformat(),
+        })
+
         await db.commit()
 
         log.info(

@@ -143,6 +143,9 @@ async def process_flip_sale(
     db.add(intel)
     await db.flush()
 
+    from app.services.orbital_tasks import enqueue_flip_sale
+    await enqueue_flip_sale(db, flip, listing, sale_platform=sale_platform, sold_at=sold_at)
+
     log.info(
         "flip_sale.detected",
         flip_id=flip.id,

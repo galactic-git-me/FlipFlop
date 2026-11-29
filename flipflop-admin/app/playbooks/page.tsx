@@ -749,10 +749,13 @@ function PlaybookCard({
 // ─── Main page ─────────────────────────────────────────────────────────────────
 
 type Tab = "active" | "candidates" | "retired" | "proposals";
+const PROPOSAL_PAGE_SIZE = 100;
 
 export default function PlaybooksPage() {
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [proposals, setProposals] = useState<PlaybookProposal[]>([]);
+  const [proposalCounts, setProposalCounts] = useState({ total: 0, pending: 0 });
+  const [proposalOffset, setProposalOffset] = useState(0);
   const [experimentSummary, setExperimentSummary] = useState<Record<string, { total: number; pending: number; approved: number; rejected: number; approval_rate: number }>>({});
   const [experimentAttribution, setExperimentAttribution] = useState<Record<string, { proposal_windows: number; attributed_flips: number; avg_profit: number; avg_roi_pct: number; sample_quality: "low" | "medium" | "high" }>>({});
   const [loading, setLoading] = useState(true);
@@ -760,15 +763,21 @@ export default function PlaybooksPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [editTarget, setEditTarget] = useState<Playbook | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (offset = proposalOffset) => {
     setLoading(true);
     try {
-      const [pbs, props] = await Promise.all([
+      const [pbs, props, counts] = await Promise.all([
         api.playbooks.list(),
-        api.playbooks.proposals.list(),
+        api.playbooks.proposals.list(undefined, PROPOSAL_PAGE_SIZE, offset),
+        api.playbooks.proposals.counts(),
       ]);
+      if (offset > 0 && offset >= counts.total) {
+        setProposalOffset(Math.max(0, Math.floor((counts.total - 1) / PROPOSAL_PAGE_SIZE) * PROPOSAL_PAGE_SIZE));
+        return;
+      }
       setPlaybooks(pbs);
       setProposals(props);
+      setProposalCounts(counts);
       try {
         const [exp, attrib] = await Promise.all([
           api.playbooks.experimentSummary(),
@@ -782,12 +791,13 @@ export default function PlaybooksPage() {
       }
     } catch {
       setPlaybooks([]); setProposals([]);
+      setProposalCounts({ total: 0, pending: 0 });
       setExperimentSummary({});
       setExperimentAttribution({});
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [proposalOffset]);
 
   useEffect(() => {
     const id = setTimeout(() => { void load(); }, 0);
@@ -823,8 +833,9 @@ export default function PlaybooksPage() {
       playbook_id: id,
       reason: "Manually retired by user",
     });
-    await load();
+    setProposalOffset(0);
     setTab("proposals");
+    await load(0);
   };
 
   const handleApprove = async (proposalId: number) => {
@@ -846,12 +857,12 @@ export default function PlaybooksPage() {
   const active = playbooks.filter(p => p.status === "active");
   const candidates = playbooks.filter(p => p.status === "candidate");
   const retired = playbooks.filter(p => p.status === "deprecated");
-  const pending = proposals.filter(p => p.status === "pending");
+  const pending = proposalCounts.pending;
 
   const tabList: { key: Tab; label: string; count: number; icon: React.ReactNode }[] = [
     { key: "active",     label: "Active",     count: active.length,     icon: <Zap className="w-3.5 h-3.5" /> },
     { key: "candidates", label: "Candidates", count: candidates.length, icon: <Clock className="w-3.5 h-3.5" /> },
-    { key: "proposals",  label: "Proposals",  count: pending.length,    icon: <AlertTriangle className="w-3.5 h-3.5" /> },
+    { key: "proposals",  label: "Proposals",  count: pending,            icon: <AlertTriangle className="w-3.5 h-3.5" /> },
     { key: "retired",    label: "Retired",    count: retired.length,    icon: <CheckCircle className="w-3.5 h-3.5" /> },
   ];
 
@@ -881,7 +892,7 @@ export default function PlaybooksPage() {
         </div>
         <div className="flex items-center gap-2">
           <Link href="/playbooks/commercial" className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-300">Commercial readiness</Link>
-          <button onClick={load}
+          <button onClick={() => { void load(); }}
             className="p-2 text-slate-500 hover:text-slate-200 hover:bg-white/5 rounded-lg transition-colors">
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -907,7 +918,7 @@ export default function PlaybooksPage() {
         {[
           { label: "Active strategies", value: active.length, color: "text-[#00dc82]", icon: <TrendingUp className="w-4 h-4" /> },
           { label: "Candidates", value: candidates.length, color: "text-yellow-400", icon: <Clock className="w-4 h-4" /> },
-          { label: "Pending approvals", value: pending.length, color: "text-orange-400", icon: <AlertTriangle className="w-4 h-4" /> },
+          { label: "Pending approvals", value: pending, color: "text-orange-400", icon: <AlertTriangle className="w-4 h-4" /> },
           { label: "Total keywords", value: active.reduce((s, p) => s + (p.search_strategy?.keywords?.length || 0), 0), color: "text-slate-200", icon: <Search className="w-4 h-4" /> },
         ].map(item => (
           <Card key={item.label} className="glass-card">
@@ -973,14 +984,14 @@ export default function PlaybooksPage() {
       </Card>
 
       {/* Pending approval banner */}
-      {pending.length > 0 && tab !== "proposals" && (
+      {pending > 0 && tab !== "proposals" && (
         <div
           className="flex items-center gap-3 bg-orange-500/10 border border-orange-500/30 rounded-xl px-4 py-3 cursor-pointer hover:bg-orange-500/15 transition-colors"
           onClick={() => setTab("proposals")}
         >
           <AlertTriangle className="w-4 h-4 text-orange-400 flex-shrink-0" />
           <p className="text-sm text-orange-300">
-            <span className="font-semibold">{pending.length} proposal{pending.length > 1 ? "s" : ""} awaiting approval.</span>
+            <span className="font-semibold">{pending} proposal{pending > 1 ? "s" : ""} awaiting approval.</span>
             {" "}Review and approve to apply strategy changes.
           </p>
           <ChevronRight className="w-4 h-4 text-orange-400 ml-auto flex-shrink-0" />
@@ -1035,6 +1046,29 @@ export default function PlaybooksPage() {
                 onReject={handleReject}
               />
             ))
+          )}
+          {proposalCounts.total > 0 && (
+            <div className="flex items-center justify-between border-t border-[#1e2d45] pt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={proposalOffset === 0 || loading}
+                onClick={() => setProposalOffset(offset => Math.max(0, offset - PROPOSAL_PAGE_SIZE))}
+              >
+                Previous
+              </Button>
+              <span className="text-xs text-slate-500">
+                {proposalOffset + 1}-{proposalOffset + proposals.length} of {proposalCounts.total}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={proposalOffset + proposals.length >= proposalCounts.total || loading}
+                onClick={() => setProposalOffset(offset => offset + PROPOSAL_PAGE_SIZE)}
+              >
+                Next
+              </Button>
+            </div>
           )}
         </div>
       ) : (

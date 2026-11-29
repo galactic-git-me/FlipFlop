@@ -8,7 +8,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -39,7 +39,21 @@ KNOWN_NON_CATALOGUE_LISTING_IDS = {"206450130546"}
 @router.get("/review-queue")
 async def get_review_queue(db: AsyncSession = Depends(get_db)):
     result = await db.execute(
-        select(CatalogueVariant, Listing, PlaybookSlot)
+        select(
+            CatalogueVariant.id,
+            CatalogueVariant.listing_id,
+            CatalogueVariant.asset_media_review["main_photo_approved_url"].as_string(),
+            CatalogueVariant.slot_id,
+            CatalogueVariant.tier,
+            CatalogueVariant.display_price,
+            CatalogueVariant.auto_published_at,
+            Listing.title,
+            Listing.image_urls,
+            Listing.price,
+            Listing.gem_score,
+            PlaybookSlot.slot_type,
+            PlaybookSlot.playbook_id,
+        )
         .join(Listing, CatalogueVariant.listing_id == Listing.id)
         .join(PlaybookSlot, CatalogueVariant.slot_id == PlaybookSlot.id)
         .where(CatalogueVariant.status == "pending_review")
@@ -48,21 +62,33 @@ async def get_review_queue(db: AsyncSession = Depends(get_db)):
     rows = result.all()
     return [
         {
-            "id": v.id,
-            "listing_id": v.listing_id,
-            "listing_title": l.title,
-            "image_url": (v.asset_media_review or {}).get("main_photo_approved_url") or next(iter(media_urls(l.image_urls or [])), None),
-            "listing_price": l.price,
-            "gem_score": l.gem_score,
-            "slot_id": v.slot_id,
-            "slot_type": s.slot_type,
-            "playbook_id": s.playbook_id,
-            "tier": v.tier,
-            "display_price": v.display_price,
-            "auto_published_at": v.auto_published_at,
+            "id": row.id,
+            "listing_id": row.listing_id,
+            "listing_title": row.title,
+            "image_url": row[2] or next(iter(media_urls(row.image_urls or [])), None),
+            "listing_price": row.price,
+            "gem_score": row.gem_score,
+            "slot_id": row.slot_id,
+            "slot_type": row.slot_type,
+            "playbook_id": row.playbook_id,
+            "tier": row.tier,
+            "display_price": row.display_price,
+            "auto_published_at": row.auto_published_at,
         }
-        for v, l, s in rows
+        for row in rows
     ]
+
+
+@router.get("/review-queue/count")
+async def get_review_queue_count(db: AsyncSession = Depends(get_db)):
+    """Return the admin badge count without materializing the full queue."""
+    result = await db.execute(
+        select(func.count(CatalogueVariant.id))
+        .join(Listing, CatalogueVariant.listing_id == Listing.id)
+        .join(PlaybookSlot, CatalogueVariant.slot_id == PlaybookSlot.id)
+        .where(CatalogueVariant.status == "pending_review")
+    )
+    return {"count": result.scalar_one()}
 
 
 # IMPORTANT: approve-all MUST come before {variant_id}/approve — FastAPI matches

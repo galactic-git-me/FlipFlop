@@ -39,6 +39,24 @@ def test_incompatible_existing_column_is_not_silently_adopted():
             Operations(context).add_column("retained", sa.Column("value", sa.Integer))
 
 
+def test_safe_string_widening_is_adopted_but_narrower_existing_string_is_rejected():
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE retained (mpn VARCHAR(500))")
+        context = MigrationContext.configure(connection)
+        reconciliation.install_reconciliation(context)
+        # The current baseline can be wider than a historical revision.
+        Operations(context).add_column("retained", sa.Column("mpn", sa.String(100)))
+
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE retained (mpn VARCHAR(100))")
+        context = MigrationContext.configure(connection)
+        reconciliation.install_reconciliation(context)
+        with pytest.raises(RuntimeError, match="incompatible type"):
+            Operations(context).add_column("retained", sa.Column("mpn", sa.String(500)))
+
+
 def test_merge_parents_are_independent_heads():
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "alembic"))

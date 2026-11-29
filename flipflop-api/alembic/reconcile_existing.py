@@ -12,7 +12,20 @@ def install_reconciliation(context, *, empty_baseline=False):
     original_add_constraint = impl.add_constraint
 
     def check_column(table_name, expected, actual):
-        if context._compare_type(sa.Column(expected.name, actual["type"]), expected):
+        actual_type = actual["type"]
+        type_mismatch = context._compare_type(sa.Column(expected.name, actual_type), expected)
+        # A current model can widen a column before the historical Alembic
+        # revision that first introduced it is replayed on a clean baseline.
+        # A wider VARCHAR is compatible with the older revision's contract;
+        # a narrower one could truncate values and remains an error.
+        safe_string_widening = (
+            isinstance(actual_type, sa.String)
+            and isinstance(expected.type, sa.String)
+            and actual_type.length is not None
+            and expected.type.length is not None
+            and actual_type.length >= expected.type.length
+        )
+        if type_mismatch and not safe_string_widening:
             raise RuntimeError(f"Cannot reconcile {table_name}.{expected.name}: incompatible type")
         if not expected.nullable and actual["nullable"]:
             if not empty_baseline:

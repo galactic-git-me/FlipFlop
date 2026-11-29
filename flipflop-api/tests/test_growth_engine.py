@@ -1,13 +1,21 @@
 """Growth Engine Marketing MVP: publishing, approvals, flags, analytics."""
+import base64
+import hashlib
+import json
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
+
+import httpx
 import pytest
 from sqlalchemy import select
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl
 
 from app.models.growth import ContentAsset, SocialAccount, SocialPublication, SocialPost, SocialPostRevision
 from app.models.product import Product, ProductStatus, ProductType
 from app.services.growth_connectors import publish_fixture
 from app.services.growth_release import FeatureNotEnabled, get_active_release, require_capability
 from app.services import growth_social as social
+from app.services import social_platforms, social_token_crypto
 
 
 @pytest.mark.asyncio
@@ -17,6 +25,92 @@ async def test_fixture_publisher_is_idempotent():
     assert first["simulation_id"] == second["simulation_id"]
     assert first["status"] == "simulated"
     assert first["provider_post_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_x_oauth_uses_one_time_state_and_pkce(db, monkeypatch):
+    settings = SimpleNamespace(
+        social_meta_app_id="meta-app",
+        social_meta_app_secret="meta-secret",
+        social_meta_redirect_uri="https://api.example.test/api/growth/social/oauth/meta/callback",
+        social_x_client_id="x-client",
+        social_x_client_secret="",
+        social_x_redirect_uri="https://api.example.test/api/growth/social/oauth/x/callback",
+    )
+    monkeypatch.setattr(social_platforms, "get_settings", lambda: settings)
+    await social.ensure_seed(db)
+    account = (
+        await db.execute(select(SocialAccount).where(SocialAccount.platform == "x"))
+    ).scalar_one()
+
+    authorization_url = await social_platforms.start_oauth(db, "x", account.id)
+    params = parse_qs(urlparse(authorization_url).query)
+    verifier = account.oauth_code_verifier
+
+    assert params["client_id"] == ["x-client"]
+    assert params["code_challenge_method"] == ["S256"]
+    assert params["code_challenge"] == [
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .decode("ascii")
+        .rstrip("=")
+    ]
+    assert hashlib.sha256(params["state"][0].encode("utf-8")).hexdigest() == account.oauth_state_hash
+
+    consumed_account, consumed_verifier = await social_platforms._consume_oauth_state(
+        db, "x", params["state"][0]
+    )
+
+    assert consumed_account.id == account.id
+    assert consumed_verifier == verifier
+    assert account.oauth_state_hash == ""
+    with pytest.raises(social_platforms.SocialProviderError, match="expired or has already been used"):
+        await social_platforms._consume_oauth_state(db, "x", params["state"][0])
+
+
+@pytest.mark.asyncio
+async def test_x_live_publisher_creates_post_with_encrypted_token(monkeypatch):
+    monkeypatch.setattr(
+        social_token_crypto,
+        "get_settings",
+        lambda: SimpleNamespace(
+            social_token_encryption_key="test-encryption-key",
+            secret_key="",
+            secret_key_previous="",
+            app_env="test",
+        ),
+    )
+    account = SocialAccount(
+        platform="x",
+        provider_account_id="x-user-1",
+        capability="full_api",
+        access_token=social_token_crypto.encrypt_token("access-token"),
+    )
+
+    async def handle_request(request):
+        assert request.method == "POST"
+        assert request.url.path == "/2/tweets"
+        assert request.headers["Authorization"] == "Bearer access-token"
+        assert json.loads(request.content) == {
+            "text": "A verified build is available.\n\nhttps://theflipflop.shop/builds"
+        }
+        return httpx.Response(201, json={"data": {"id": "post-123"}})
+
+    transport = httpx.MockTransport(handle_request)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        social_platforms.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(transport=transport, **kwargs),
+    )
+
+    result = await social_platforms.publish_live(
+        account,
+        copy="A verified build is available.",
+        link_url="https://theflipflop.shop/builds",
+        media=[],
+    )
+
+    assert result == {"status": "published", "provider_post_id": "post-123", "error": ""}
 
 
 @pytest.mark.asyncio
@@ -35,6 +129,7 @@ async def test_post_approve_publish_and_duplicate_retry(db):
     accounts = (await db.execute(select(SocialAccount))).scalars().all()
     for account in accounts:
         account.status = "connected"
+        account.capability = "fixture"
     post = await social.create_post(
         db,
         {

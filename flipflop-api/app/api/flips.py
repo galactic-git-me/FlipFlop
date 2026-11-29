@@ -108,6 +108,7 @@ async def update_flip(flip_id: int, body: FlipUpdate, db: AsyncSession = Depends
     flip = await db.get(Flip, flip_id)
     if not flip:
         raise HTTPException(404, "Flip not found")
+    previous_stage = flip.stage
 
     if body.stage:
         flip.stage = body.stage
@@ -148,6 +149,14 @@ async def update_flip(flip_id: int, body: FlipUpdate, db: AsyncSession = Depends
         flip.recreate_price_step_pct = body.recreate_price_step_pct
 
     await db.flush()
+
+    if body.stage and body.stage != previous_stage and body.stage in {FlipStage.building, FlipStage.sold}:
+        listing = await db.get(Listing, flip.listing_id)
+        from app.services.orbital_tasks import enqueue_flip_build_phase, enqueue_flip_sale
+        if body.stage == FlipStage.building:
+            await enqueue_flip_build_phase(db, flip, listing)
+        else:
+            await enqueue_flip_sale(db, flip, listing, sale_platform=flip.sale_platform or "manual", sold_at=flip.sold_at)
 
     if flip.stage == FlipStage.sold and flip.actual_profit is not None:
         try:

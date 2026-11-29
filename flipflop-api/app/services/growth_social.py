@@ -28,6 +28,7 @@ from app.services.growth_connectors import (
     character_limit,
 )
 from app.services.growth_release import FeatureNotEnabled, get_active_release, require_capability
+from app.services import social_platforms
 
 VALID_TRANSITIONS = {
     "draft": {"review", "validation_failed"},
@@ -228,6 +229,7 @@ def serialize_account(row: SocialAccount) -> dict:
         "handle": row.handle,
         "status": status,
         "capability": row.capability,
+        "is_connected": bool(row.provider_account_id and row.access_token),
         "live_adapter_available": row.platform in LIVE_PUBLISHER_PLATFORMS,
         "health": row.health,
         "health_detail": row.health_detail,
@@ -495,30 +497,55 @@ async def publish_post(db: AsyncSession, post: SocialPost, actor: str = "system"
         raise ValueError("Post has no revision")
     from app.services.channel_images import prepare_channel_urls
     assets = await _assets_for(db, revision.media_asset_ids or [])
-    media_urls = []
+    if len(assets) != len(revision.media_asset_ids or []):
+        raise ValueError("One or more approved media assets are no longer available")
+    media_items: list[dict] = []
     for asset in assets:
         if asset.kind == "image" and (post.source_type in {"build", "manual_build", "product", "ready_to_ship"}
                                      or "/api/builds/" in asset.url or "/api/uploads/manual_builds/" in asset.url):
-            media_urls.extend(await prepare_channel_urls([asset.url], "social"))
+            urls = await prepare_channel_urls([asset.url], "social")
+            media_items.append({"kind": "image", "url": urls[0], "alt_text": asset.alt_text})
+        elif asset.kind in {"image", "video"}:
+            media_items.append(
+                {"kind": asset.kind, "url": social_platforms.public_media_url(asset.url), "alt_text": asset.alt_text}
+            )
         else:
-            media_urls.append(asset.url)
+            raise ValueError(f"{asset.title} is not a publishable image or video")
+    media_urls = [item["url"] for item in media_items]
+    link_url = revision.link_url
+    if post.tracking_link_id:
+        tracking_link = await db.get(TrackingLink, post.tracking_link_id)
+        if tracking_link is not None:
+            link_url = tracked_url(tracking_link)
     post.status = "publishing"
     accounts = (
         await db.execute(select(SocialAccount).where(SocialAccount.platform.in_(post.platforms or [])))
     ).scalars().all()
-    account_by_platform = {row.platform: row for row in accounts}
+    account_by_platform: dict[str, list[SocialAccount]] = {}
+    for row in accounts:
+        if row.status == "connected":
+            account_by_platform.setdefault(row.platform, []).append(row)
     any_failed = False
     any_unknown = False
     failure_messages: list[str] = []
     for platform in post.platforms or []:
-        account = account_by_platform.get(platform)
-        if account is None or account.capability == "analytics_only" or account.status != "connected":
+        connected_accounts = account_by_platform.get(platform, [])
+        if not connected_accounts:
             any_failed = True
             failure_messages.append(f"{platform} account is not connected for publishing")
             continue
+        if len(connected_accounts) != 1:
+            any_failed = True
+            failure_messages.append(f"Select exactly one connected {platform} account before publishing")
+            continue
+        account = connected_accounts[0]
         if account.capability == "assisted":
             any_failed = True
             failure_messages.append(f"{platform} requires assisted publication")
+            continue
+        if account.capability == "analytics_only":
+            any_failed = True
+            failure_messages.append(f"{platform} is configured for analytics only")
             continue
         key = f"post:{post.id}:rev:{revision.id}:{platform}"
         existing = (
@@ -526,7 +553,7 @@ async def publish_post(db: AsyncSession, post: SocialPost, actor: str = "system"
         ).scalar_one_or_none()
         if existing and existing.status == "published":
             continue
-        if existing and existing.status in {"timed_out", "unknown"}:
+        if existing and existing.status in {"timed_out", "unknown", "publishing"}:
             any_unknown = True
             continue
         copy = (revision.platform_variants or {}).get(platform) or revision.copy
@@ -538,12 +565,34 @@ async def publish_post(db: AsyncSession, post: SocialPost, actor: str = "system"
                 "confirmed_at": None,
             }
         elif account.capability == "full_api" and platform in LIVE_PUBLISHER_PLATFORMS:
-            result = {
-                "status": "failed",
-                "provider_post_id": "",
-                "error": "No live publisher adapter is registered for this account",
-                "confirmed_at": None,
-            }
+            publication = existing or SocialPublication(
+                post_id=post.id,
+                revision_id=revision.id,
+                account_id=account.id,
+                platform=platform,
+                idempotency_key=key,
+            )
+            publication.status = "publishing"
+            publication.error = ""
+            publication.attempted_at = _now()
+            if existing is None:
+                db.add(publication)
+            await db.flush()
+            await db.commit()
+            try:
+                result = await social_platforms.publish_live(
+                    account,
+                    copy=copy,
+                    link_url=link_url,
+                    media=media_items,
+                )
+            except social_platforms.SocialProviderError as exc:
+                result = {
+                    "status": "unknown" if exc.outcome_unknown else "failed",
+                    "provider_post_id": "",
+                    "error": str(exc),
+                    "confirmed_at": None,
+                }
         else:
             result = {
                 "status": "failed",
@@ -551,14 +600,15 @@ async def publish_post(db: AsyncSession, post: SocialPost, actor: str = "system"
                 "error": "No live publisher adapter is registered for this platform",
                 "confirmed_at": None,
             }
-        publication = existing or SocialPublication(
-            post_id=post.id,
-            revision_id=revision.id,
-            account_id=account.id,
-            platform=platform,
-            idempotency_key=key,
-        )
-        publication.status = result["status"] if result["status"] != "published" else "published"
+        if not (account.capability == "full_api" and platform in LIVE_PUBLISHER_PLATFORMS):
+            publication = existing or SocialPublication(
+                post_id=post.id,
+                revision_id=revision.id,
+                account_id=account.id,
+                platform=platform,
+                idempotency_key=key,
+            )
+        publication.status = result["status"]
         publication.provider_post_id = result["provider_post_id"]
         publication.error = result["error"]
         publication.attempted_at = _now()
@@ -575,6 +625,9 @@ async def publish_post(db: AsyncSession, post: SocialPost, actor: str = "system"
                     freshness_seconds=0,
                     source_record=result["provider_post_id"],
                 ))
+        elif result["status"] == "unknown":
+            any_unknown = True
+            failure_messages.append(result["error"] or f"{platform} publication result is unknown")
         else:
             any_failed = True
             if result["error"]:

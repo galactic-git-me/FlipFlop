@@ -1,8 +1,4 @@
-"""Growth Engine persistence — Marketing MVP plus shared governance tables.
-
-Later-phase entities (paid ads, newsletters, offers) are intentionally omitted
-until their phase PRDs are enabled in `growth_release_configuration`.
-"""
+"""Growth Engine persistence, approvals and bounded paid-ad draft workflow."""
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, Text, UniqueConstraint
@@ -66,6 +62,43 @@ class GrowthDispatchControl(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class PaidAdSpendPolicy(Base):
+    __tablename__ = "growth_paid_ad_spend_policy"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    daily_cap_minor: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    monthly_cap_minor: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="GBP", nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(120), default="system", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class PaidAdCampaign(Base):
+    __tablename__ = "growth_paid_ad_campaigns"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_growth_paid_campaign_idempotency"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    objective: Mapped[str] = mapped_column(String(40))
+    destination_url: Mapped[str] = mapped_column(String(2000))
+    creative_copy: Mapped[str] = mapped_column(Text, default="")
+    daily_budget_minor: Mapped[int] = mapped_column(Integer)
+    total_budget_minor: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default="GBP")
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(40), default="draft", index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_by: Mapped[str] = mapped_column(String(120))
+    approved_by: Mapped[str | None] = mapped_column(String(120))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    provider_campaign_id: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class SocialAccount(Base):
     __tablename__ = "growth_social_accounts"
 
@@ -78,6 +111,13 @@ class SocialAccount(Base):
     health: Mapped[str] = mapped_column(String(40), default="healthy")
     health_detail: Mapped[str] = mapped_column(Text, default="")
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    provider_account_id: Mapped[str] = mapped_column(String(200), default="")
+    access_token: Mapped[str] = mapped_column(Text, default="")
+    refresh_token: Mapped[str] = mapped_column(Text, default="")
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    oauth_state_hash: Mapped[str] = mapped_column(String(64), default="")
+    oauth_state_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    oauth_code_verifier: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

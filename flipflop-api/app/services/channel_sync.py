@@ -68,6 +68,16 @@ async def record_confirmed_sale(db, build, *, channel, order_id, sale_price, sou
             "external_listing_id": row.external_listing_id, "listing_url": row.listing_url,
             "order_id": str(order_id), "sale_price": sale_price, "source": source,
         }))
+    from app.services.orbital_tasks import enqueue_orbital_task_event
+    await enqueue_orbital_task_event(db, {
+        "event_id": f"sale:{order_id}",
+        "event_type": "sale.completed",
+        "order_id": str(order_id),
+        "product_type": "prebuilt",
+        "product_name": build.name or build.generated_title or "Prebuilt PC",
+        "channel": channel,
+        "occurred_at": datetime.utcnow().isoformat(),
+    })
     return row
 
 

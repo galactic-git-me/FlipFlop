@@ -33,6 +33,21 @@ acquisition release, real provider connectors, spend controls and profitability
 approval are still gated. The page disables the publish action when no full API
 publisher is connected. No external post or ad was created.
 
+### Paid advertising provider options — 29 November 2026
+
+The Advertising & Growth screen now provides direct setup links for Google
+Ads, Facebook Ads (Meta Ads Manager), Reddit Ads and ChatGPT Ads (OpenAI Ads
+Manager). These are provider account links only. FlipFlop does not connect the
+accounts, create campaigns, control spend, or import performance data. In-app
+campaign execution remains gated on verified connectors, spend controls,
+approval and profitability checks.
+
+Paid campaign drafts, GBP daily/monthly caps and an approval workflow are now
+implemented in source. Caps default to zero; approval only records operator
+approval and does not launch ads. The launch endpoint is hard-blocked while
+provider connectors are unavailable. Migration, API tests, runtime and account
+connection flows remain unverified/incomplete.
+
 ### Manual storefront withdrawal from Live Builds — 26 November 2026
 
 Live Builds now offers a confirmed FlipFlop.shop unpublish action for active

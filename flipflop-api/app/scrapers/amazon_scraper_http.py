@@ -1,42 +1,24 @@
 """
-Amazon UK Scraper - Direct HTTP with realistic browser headers
+Amazon UK Scraper - Direct HTTP client.
 
-Uses httpx with User-Agent and browser headers instead of Playwright,
-to avoid bot detection while keeping it lightweight.
+Uses a transparent standard HTTP client identity and stops on refusal/challenge.
 """
 
 import asyncio
 import httpx
+import re
 import structlog
-import random
+from urllib.parse import quote_plus
 from bs4 import BeautifulSoup
 from typing import Optional
 
 log = structlog.get_logger(__name__)
 
-# Realistic User-Agent strings to rotate
-USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-]
-
-
 def _get_headers() -> dict:
-    """Return headers that mimic a real browser request."""
+    """Identify this as a normal HTTP client; do not rotate or impersonate browsers."""
     return {
-        "User-Agent": random.choice(USER_AGENTS),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
         "Accept-Language": "en-GB,en;q=0.9",
-        "Accept-Encoding": "gzip, deflate, br",
-        "DNT": "1",
-        "Connection": "keep-alive",
-        "Upgrade-Insecure-Requests": "1",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "none",
-        "Cache-Control": "max-age=0",
     }
 
 
@@ -46,7 +28,7 @@ async def fetch_amazon_listings_http(
     max_price: float = 2500,
 ) -> list[dict]:
     """
-    Fetch Amazon UK listings using direct HTTP with browser-like headers.
+    Fetch Amazon UK listings using a standard HTTP client.
 
     Returns list of dicts with: title, price, url, image_urls, condition
     """
@@ -69,7 +51,7 @@ async def fetch_amazon_listings_http(
                     all_results.append(item)
         except Exception as exc:
             log.warning("amazon_http.term_error", term=term, error=str(exc))
-        await asyncio.sleep(random.uniform(1.0, 2.0))  # Rate limiting
+        await asyncio.sleep(1.5)  # Keep a bounded, predictable request cadence.
 
     log.info("amazon_http.done", fetched=len(all_results), terms=len(search_terms))
     return all_results
@@ -82,7 +64,7 @@ async def _search_amazon_term_http(
 ) -> list[dict]:
     """Search Amazon UK for a single term using direct HTTP."""
 
-    url = f"https://www.amazon.co.uk/s?k={term.replace(' ', '+')}&i=computers"
+    url = f"https://www.amazon.co.uk/s?k={quote_plus(term)}&i=computers"
     items = []
 
     max_retries = 2
@@ -92,17 +74,31 @@ async def _search_amazon_term_http(
                 resp = await client.get(url, headers=_get_headers())
 
             if resp.status_code != 200:
-                log.debug(
+                if resp.status_code in {401, 403, 429}:
+                    log.warning(
+                        "amazon_http.access_blocked",
+                        term=term,
+                        status=resp.status_code,
+                        reason="Amazon refused the request; no retry or alternate identity used",
+                    )
+                    break
+                log.warning(
                     "amazon_http.http_error",
                     term=term,
                     status=resp.status_code,
                     attempt=attempt + 1,
                 )
                 if attempt < max_retries - 1:
-                    await asyncio.sleep(2.0 + random.uniform(0, 2.0))
+                    await asyncio.sleep(2.0)
                 continue
 
             html = resp.text
+            lowered = html[:120_000].lower()
+            markers = ("captcha", "robot check", "enter the characters you see", "validatecaptcha", "sign in to continue", "cookie preferences", "privacy preferences", "consent preferences", "access denied")
+            matched_marker = next((marker for marker in markers if marker in lowered), None)
+            if matched_marker:
+                log.warning("amazon_http.access_challenge", term=term, status=resp.status_code, reason=matched_marker)
+                break
             if len(html) < 5000:  # Amazon pages are typically larger
                 log.debug(
                     "amazon_http.small_response",
@@ -121,6 +117,11 @@ async def _search_amazon_term_http(
             if items:  # Only log if we found results
                 log.debug("amazon_http.fetch_pass", term=term, found=len(items))
                 break  # Success
+            if not items:
+                card_count = len(soup.select('[data-component-type="s-search-result"]'))
+                text = soup.get_text(" ", strip=True).lower()
+                reason = "cards_present_but_extraction_failed" if card_count else "no_results" if "no results" in text or "did not match any products" in text else "unsupported_page_state"
+                log.warning("amazon_http.collection_empty", term=term, reason=reason, card_count=card_count, final_url=str(resp.url), title=soup.title.get_text(strip=True)[:120] if soup.title else "")
 
         except Exception as exc:
             log.debug(
@@ -146,16 +147,17 @@ def _extract_amazon_listings_from_html(
     # Amazon search results use data-component-type="s-search-result"
     for result in soup.find_all("div", {"data-component-type": "s-search-result"}):
         try:
-            # Title
-            title_el = result.find("h2")
+            # Search cards now include a brand h2 before the accessible
+            # product-name h2; prefer the latter to avoid the useless title "AMD".
+            title_el = result.select_one("h2[aria-label]") or result.find("h2")
             if not title_el:
                 continue
-            title = title_el.get_text(strip=True)[:200]
+            title = (title_el.get("aria-label") or title_el.get_text(strip=True))[:200]
             if not title:
                 continue
 
             # URL
-            link_el = result.find("a", {"class": "a-link-normal"})
+            link_el = result.select_one('a[href*="/dp/"], a[href*="/gp/product/"]')
             if not link_el:
                 continue
             href = link_el.get("href", "")
@@ -171,12 +173,22 @@ def _extract_amazon_listings_from_html(
             seen.add(url_key)
 
             # Price
-            price_el = result.find("span", {"class": "a-price-whole"})
-            if not price_el:
+            price_el = result.select_one(".a-price .a-offscreen")
+            if price_el:
+                price_text = price_el.get_text(strip=True).replace(",", "")
+            else:
+                whole_el = result.select_one(".a-price-whole")
+                if not whole_el:
+                    continue
+                whole = re.sub(r"\D", "", whole_el.get_text())
+                fraction_el = result.select_one(".a-price-fraction")
+                fraction = re.sub(r"\D", "", fraction_el.get_text())[:2] if fraction_el else ""
+                price_text = f"{whole}.{fraction}" if fraction else whole
+            price_match = re.search(r"\d[\d,]*(?:\.\d+)?", price_text)
+            if not price_match:
                 continue
-            price_text = price_el.get_text(strip=True).replace("£", "").replace(",", "")
             try:
-                price = float(price_text)
+                price = float(price_match.group(0).replace(",", ""))
             except (ValueError, TypeError):
                 continue
 

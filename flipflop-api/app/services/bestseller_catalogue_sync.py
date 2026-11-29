@@ -6,8 +6,10 @@ new products stay pending until the Playbook approval workflow validates them.
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal,InvalidOperation
 import re
+from types import SimpleNamespace
 from urllib.parse import urlsplit
-from sqlalchemy import select, text, func
+from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy.orm import load_only
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.catalogue import CatalogueVariant, PlaybookSlot, CaseCatalogue
 from app.models.listing import Listing
@@ -256,7 +258,11 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
                 slot=PlaybookSlot(playbook_id=parent.id,slot_type=role)
                 db.add(slot);by_slot[parent.id,role]=slot
     await db.flush()
-    pairs={(row.listing_id,row.slot_id):row for row in (await db.execute(select(CatalogueVariant).where(
+    pairs={(row.listing_id,row.slot_id):row for row in (await db.execute(select(CatalogueVariant).options(load_only(
+        CatalogueVariant.id, CatalogueVariant.listing_id, CatalogueVariant.slot_id,
+        CatalogueVariant.status, CatalogueVariant.display_price, CatalogueVariant.curated_for_builds,
+        CatalogueVariant.custom_for_builds, CatalogueVariant.reviewed_at, CatalogueVariant.reviewed_by,
+    )).where(
         CatalogueVariant.slot_id.in_([s.id for s in by_slot.values()]),
     ))).scalars().all()}
     # Finish the remote official-download check before locking hardware rows.
@@ -357,11 +363,57 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
     # Reconcile rather than accumulate membership. Preserve all rows, media and
     # historic orders; products can return without paying for another model.
     included = {listing.id: role for _, role, listing in prepared}
-    all_rows = (await db.execute(select(CatalogueVariant, Listing, PlaybookSlot)
+    category_expr = Listing.raw_specs["bestseller"]["category"].as_string()
+    pinned_role_expr = Listing.raw_specs["curated_range_pin"]["role"].as_string()
+    pinned_reason_expr = Listing.raw_specs["curated_range_pin"]["reason"].as_string()
+    reconcile_rows = [
+        PlaybookSlot.slot_type.like("os%"),
+        and_(
+            CatalogueVariant.curated_for_builds.is_(True),
+            or_(category_expr.is_(None), category_expr == "", category_expr.in_(refreshed_categories)),
+        ),
+        and_(
+            pinned_role_expr.in_(("cpu", "motherboard", "gpu", "ram", "storage", "psu", "cooling", "case")),
+            pinned_reason_expr.is_not(None),
+        ),
+    ]
+    if included:
+        reconcile_rows.append(CatalogueVariant.listing_id.in_(included))
+
+    # This deprecated flag must be cleared globally, but loading every joined
+    # CatalogueVariant/Listing row just to set it false was ballooning memory.
+    await db.execute(
+        update(CatalogueVariant)
+        .where(CatalogueVariant.custom_for_builds.is_(True))
+        .values(custom_for_builds=False)
+    )
+    raw_specs = Listing.raw_specs
+    all_rows = (await db.execute(select(
+        CatalogueVariant,
+        Listing.id.label("listing_id"),
+        raw_specs["bestseller"]["category"].as_string().label("bestseller_category"),
+        raw_specs["curated_range_pin"]["role"].as_string().label("pinned_role"),
+        raw_specs["curated_range_pin"]["reason"].as_string().label("pinned_reason"),
+        raw_specs["catalogue_deleted"].is_not(None).label("catalogue_deleted"),
+        PlaybookSlot.slot_type.label("slot_type"),
+    ).options(load_only(
+        CatalogueVariant.id, CatalogueVariant.listing_id, CatalogueVariant.slot_id,
+        CatalogueVariant.status, CatalogueVariant.curated_for_builds, CatalogueVariant.custom_for_builds,
+    ))
         .join(Listing, Listing.id == CatalogueVariant.listing_id)
-        .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id))).all()
+        .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
+        .where(or_(*reconcile_rows)))).all()
     removed = 0
-    for variant, listing, slot in all_rows:
+    for variant, listing_id, category, pinned_role, pinned_reason, is_deleted, slot_type in all_rows:
+        listing_specs = {}
+        if category is not None:
+            listing_specs["bestseller"] = {"category": category}
+        if pinned_role is not None or pinned_reason is not None:
+            listing_specs["curated_range_pin"] = {"role": pinned_role, "reason": pinned_reason}
+        if is_deleted:
+            listing_specs["catalogue_deleted"] = True
+        listing = SimpleNamespace(id=listing_id, raw_specs=listing_specs)
+        slot = SimpleNamespace(slot_type=slot_type)
         variant.custom_for_builds = False  # Deprecated membership; both journeys use Curated.
         if slot.slot_type=='wireless_adapter':
             # This is an authored connectivity extra sourced from its exact

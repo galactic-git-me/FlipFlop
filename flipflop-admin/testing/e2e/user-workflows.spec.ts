@@ -196,6 +196,7 @@ async function installWorkflowMocks(page: Page) {
 
     if (path === "/api/playbooks" && method === "GET") return json(route, 200, []);
     if (path === "/api/playbooks/proposals" && method === "GET") return json(route, 200, []);
+    if (path === "/api/playbooks/proposals/counts" && method === "GET") return json(route, 200, { total: 0, pending: 0 });
     if (path === "/api/alerts" && method === "GET") return json(route, 200, []);
     if (path === "/api/sources/health" && method === "GET") return json(route, 200, { avg_health_score: 100, items: [] });
     if (path === "/api/listings" && method === "GET") return json(route, 200, []);

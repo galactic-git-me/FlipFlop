@@ -75,7 +75,7 @@ class GemRadarListingObservation(Base):
     # Manufacturer Part Number — another stable canonical identifier extracted
     # from Browse API productSummary.mpn. Used as a backup when GTIN is unavailable.
     # Indexed for batch price lookups.
-    mpn: Mapped[str | None] = mapped_column(String(100), index=True, nullable=True)
+    mpn: Mapped[str | None] = mapped_column(String(500), index=True, nullable=True)
     # Product model number from vendor API (e.g. eBay productSummary.modelNumber).
     # Stable across title variants, used as 3rd-priority matching key after GTIN/MPN.
     # Example: "100-10000108​4WOF" for AMD Ryzen 9 9800X3D.

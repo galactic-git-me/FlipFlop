@@ -27,7 +27,7 @@ from typing import Optional
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
@@ -120,6 +120,8 @@ async def get_active_keywords(db: AsyncSession = Depends(get_db)):
 @router.get("/proposals", response_model=list[ProposalOut])
 async def list_proposals(
     status: Optional[str] = Query(None, description="pending|approved|rejected"),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
     q = (
@@ -129,6 +131,7 @@ async def list_proposals(
     )
     if status:
         q = q.where(PlaybookProposal.status == status)
+    q = q.limit(limit).offset(offset)
     result = await db.execute(q)
     proposals = result.scalars().all()
 
@@ -142,6 +145,19 @@ async def list_proposals(
             d.playbook_name = (p.proposed_data or {}).get("name")
         out.append(d)
     return out
+
+
+@router.get("/proposals/counts")
+async def proposal_counts(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(PlaybookProposal.status, func.count())
+        .group_by(PlaybookProposal.status)
+    )
+    by_status = {status: count for status, count in result.all()}
+    return {
+        "total": sum(by_status.values()),
+        "pending": by_status.get("pending", 0),
+    }
 
 
 @router.get("/experiments/summary")

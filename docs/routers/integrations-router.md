@@ -3,6 +3,7 @@
 - `flipflop-api/app/services/` and `flipflop-api/app/routes/` — external-service adapters and API entry points.
 - `../integrations/ebay_listing_improvements.md`, `../integrations/oauth_setup.md`, and `../integrations/cross_listing_implementation_prompt.md` — marketplace and listing workflows.
 - `../integrations/apify_temu_setup.md` and `../guides/cases_3d_sourcing_guide.md` — sourcing and scraper integrations.
+- `../integrations/full-pc-market-research.md` — operator full-build valuation evidence, source limits, and isolation from Playbook pricing.
 - `../integrations/reselling_center_workflow.md` and `../integrations/listing_template_guide.md` — selling and listing operations.
 - `deploy/` and `docker-compose*.yml` — integration-specific runtime wiring and environment boundaries.
 

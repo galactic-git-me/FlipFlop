@@ -9,8 +9,11 @@ Requires: APIFY_API_TOKEN environment variable
 import asyncio
 import structlog
 import os
+import math
+import re
 from typing import Optional
 import httpx
+from urllib.parse import urlencode
 
 log = structlog.get_logger(__name__)
 
@@ -30,15 +33,18 @@ async def fetch_vinted_listings(
     search_terms: list[str] | None = None,
     min_price: float = 10,
     max_price: float = 2500,
-) -> list[dict]:
+    *,
+    include_outcome: bool = False,
+) -> list[dict] | dict:
     """
     Fetch Vinted listings using Apify API.
 
     Returns list of dicts with: title, price, url, condition, image_urls, seller_name
     """
     if not VintedScraperConfig.apify_api_token:
-        log.warning("vinted.apify_token_missing")
-        return []
+        log.error("vinted.source_unavailable", reason="APIFY_API_TOKEN not configured; collection not attempted")
+        empty_result = {"items": [], "status": "source_failed", "reason": "APIFY_API_TOKEN is not configured."}
+        return empty_result if include_outcome else []
 
     terms = search_terms or [
         "graphics card", "GPU", "DDR4 RAM", "DDR5 RAM",
@@ -47,22 +53,29 @@ async def fetch_vinted_listings(
 
     all_results = []
     seen_urls = set()
+    term_outcomes = []
 
     async with httpx.AsyncClient(timeout=VintedScraperConfig.timeout_seconds) as client:
         for term in terms:
             try:
                 items = await _run_apify_vinted_search(client, term, min_price, max_price)
+                term_outcomes.append({"term": term, "status": "captured" if items else "source_failed" if getattr(items, "source_failed", False) else "no_results", "reason": "Listings collected." if items else "Search completed with no matching listings."})
                 for item in items:
                     url = item.get("url", "")
                     if url and url not in seen_urls:
                         seen_urls.add(url)
                         all_results.append(item)
             except Exception as exc:
+                term_outcomes.append({"term": term, "status": "source_failed", "reason": str(exc)[:250]})
                 log.warning("vinted.term_error", term=term, error=str(exc))
             await asyncio.sleep(0.5)
 
     log.info("vinted.done", fetched=len(all_results), terms=len(terms))
-    return all_results
+    statuses = {row["status"] for row in term_outcomes}
+    status = "captured" if all_results else "source_failed" if "source_failed" in statuses else "no_results"
+    reason = "Listings collected." if all_results else "; ".join(row["reason"] for row in term_outcomes if row["reason"]) or "Search completed with no matching listings."
+    result = {"items": all_results, "status": status, "reason": reason, "term_outcomes": term_outcomes}
+    return result if include_outcome else all_results
 
 
 async def _run_apify_vinted_search(
@@ -78,7 +91,7 @@ async def _run_apify_vinted_search(
     input_data = {
         "startUrls": [
             {
-                "url": f"https://www.vinted.co.uk/catalog?search_text={term}&order=newest_first"
+                "url": "https://www.vinted.co.uk/catalog?" + urlencode({"search_text": term, "order": "newest_first"})
             }
         ],
         "maxItems": VintedScraperConfig.max_results_per_run,
@@ -95,7 +108,7 @@ async def _run_apify_vinted_search(
         )
 
         if response.status_code != 201:
-            log.warning("vinted.apify_run_failed", term=term, status=response.status_code)
+            log.warning("vinted.source_failed", term=term, stage="start_run", status=response.status_code)
             return []
 
         run_data = response.json()
@@ -152,7 +165,7 @@ async def _get_apify_results(
                     )
                 break
             elif status in ("FAILED", "ABORTED"):
-                log.warning("vinted.apify_run_failed", run_id=run_id, status=status)
+                log.warning("vinted.source_failed", term=term, run_id=run_id, status=status)
                 break
 
             await asyncio.sleep(2)
@@ -161,6 +174,8 @@ async def _get_apify_results(
             log.warning("vinted.apify_poll_error", run_id=run_id, error=str(exc))
             await asyncio.sleep(2)
 
+    if not items and attempt + 1 >= max_attempts:
+        log.warning("vinted.source_failed", term=term, reason="Apify run did not reach a terminal state before polling limit")
     return items
 
 
@@ -187,11 +202,15 @@ async def _fetch_dataset_items(
 
         data = response.json()
         raw_items = data if isinstance(data, list) else data.get("items", [])
+        if not raw_items:
+            log.info("vinted.no_results", term=term, dataset_id=dataset_id)
 
         for item in raw_items:
             parsed = _parse_vinted_item(item, term, min_price, max_price)
             if parsed:
                 items.append(parsed)
+        if raw_items and not items:
+            log.warning("vinted.results_rejected", term=term, dataset_id=dataset_id, returned=len(raw_items), reason="title_url_price_or_range_validation")
 
     except Exception as exc:
         log.warning("vinted.dataset_fetch_error", dataset_id=dataset_id, error=str(exc))
@@ -208,19 +227,25 @@ def _parse_vinted_item(
     """Parse Apify result into our listing format."""
 
     title = item.get("title", "") or item.get("name", "")
-    price_str = item.get("price", "") or ""
+    raw_price = item.get("price", "")
     url = item.get("url", "")
 
-    if not title or not url:
+    if not isinstance(title, str) or not title.strip() or not isinstance(url, str) or not url:
         return None
 
-    # Parse price (handle £ symbol and commas)
-    try:
-        price_val = float(price_str.replace("£", "").replace(",", "").strip())
-    except (ValueError, AttributeError):
+    # Actors have returned either a number or currency-decorated text. Accept
+    # GBP only; do not turn a foreign-currency amount into a UK price.
+    if isinstance(raw_price, (int, float)) and not isinstance(raw_price, bool):
+        price_val = float(raw_price)
+    elif isinstance(raw_price, str):
+        match = re.fullmatch(r"\s*(?:£|￡|GBP\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:GBP)?\s*", raw_price, re.IGNORECASE)
+        if not match:
+            return None
+        price_val = float(match.group(1).replace(",", ""))
+    else:
         return None
 
-    if not (min_price <= price_val <= max_price):
+    if not math.isfinite(price_val) or not (min_price <= price_val <= max_price):
         return None
 
     return {

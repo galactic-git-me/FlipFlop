@@ -1,6 +1,7 @@
 """A bounded-query main-photo inventory shared by the grid and bulk approval."""
-from sqlalchemy import or_, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from types import SimpleNamespace
 
 from app.models.catalogue import CatalogueVariant, PlaybookSlot
 from app.models.listing import Listing
@@ -14,17 +15,35 @@ from app.config import get_settings
 
 
 async def catalogue_photo_inventory(db: AsyncSession, selected_ids: list[int] | None = None) -> list[dict]:
-    query = select(CatalogueVariant, PlaybookSlot.slot_type).join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id).where(
+    # This queue can contain the whole curated catalogue. Project only fields
+    # used below instead of hydrating every CatalogueVariant ORM column (which
+    # includes large review payloads and unrelated metadata).
+    query = select(
+        CatalogueVariant.id.label("id"),
+        CatalogueVariant.listing_id.label("listing_id"),
+        CatalogueVariant.asset_media_review.label("asset_media_review"),
+        CatalogueVariant.curated_for_builds.label("curated_for_builds"),
+        PlaybookSlot.slot_type.label("slot_type"),
+    ).join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id).where(
         CatalogueVariant.curated_for_builds.is_(True),
         ~PlaybookSlot.slot_type.in_(("os", "os_secondary")),
         CatalogueVariant.status.in_(("active", "pending_review")),
     )
     if selected_ids is not None:
         query = query.where(CatalogueVariant.listing_id.in_(select(CatalogueVariant.listing_id).where(CatalogueVariant.id.in_(selected_ids))))
-    variants = (await db.execute(query.order_by(CatalogueVariant.id))).all()
+    variant_rows = (await db.execute(query.order_by(CatalogueVariant.id))).mappings().all()
+    variants = [
+        (SimpleNamespace(**{key: row[key] for key in ("id", "listing_id", "asset_media_review", "curated_for_builds")}), row["slot_type"])
+        for row in variant_rows
+    ]
     if not variants:
         return []
-    listings = {item.id: item for item in (await db.execute(select(Listing).where(Listing.id.in_({variant.listing_id for variant, _ in variants})))).scalars()}
+    listing_rows = (await db.execute(select(
+        Listing.id.label("id"), Listing.raw_specs.label("raw_specs"),
+        Listing.image_urls.label("image_urls"), Listing.url.label("url"),
+        Listing.external_id.label("external_id"), Listing.title.label("title"),
+    ).where(Listing.id.in_({variant.listing_id for variant, _ in variants})))).mappings().all()
+    listings = {row["id"]: SimpleNamespace(**row) for row in listing_rows}
     groups: dict[tuple[int, str], list] = {}
     for variant, category in variants:
         if (listings[variant.listing_id].raw_specs or {}).get("catalogue_deleted"):
@@ -145,6 +164,50 @@ async def catalogue_photo_inventory(db: AsyncSession, selected_ids: list[int] | 
     ).order_by(Component3DAsset.version.desc(), Component3DAsset.id.desc()))).scalars().all()
     return group_media_inventory(result, [{"id": a.id, "status": a.status.value, "review_decision": a.review_decision, "is_active": a.is_active,
         "glb_ref": a.glb_ref, "category": a.category, "family_key": a.family_key, "review_batch_id": a.review_batch_id} for a in family_assets])
+
+
+async def catalogue_photo_inventory_count(db: AsyncSession) -> int:
+    """Count photo-review groups for the global badge without building galleries/assets."""
+    specs = Listing.raw_specs
+    imported = specs["catalogue_imported_photos"]
+    product_capture = specs["playbook_product_capture"]["product_image_urls"]
+    amazon_capture = specs["playbook_amazon_catalog_capture"]["product_image_urls"]
+
+    def nonempty_json_array(value):
+        # CASE prevents json_array_length from being called for non-array JSON.
+        return case(
+            (func.json_typeof(value) == "array", func.json_array_length(value)),
+            else_=0,
+        ) > 0
+
+    has_images = or_(
+        nonempty_json_array(Listing.image_urls),
+        nonempty_json_array(imported),
+        nonempty_json_array(product_capture)
+        & (specs["playbook_product_capture"]["url"].as_string() == Listing.url),
+        nonempty_json_array(amazon_capture)
+        & (specs["playbook_amazon_catalog_capture"]["url"].as_string() == Listing.url),
+        CatalogueVariant.asset_media_review["family_selected_photo_url"].as_string().is_not(None),
+    )
+    category = case(
+        (PlaybookSlot.slot_type == "storage_secondary", "storage"),
+        else_=PlaybookSlot.slot_type,
+    )
+    approved_url = CatalogueVariant.asset_media_review["main_photo_approved_url"].as_string()
+    groups = (select(CatalogueVariant.listing_id, category.label("category"))
+        .join(Listing, Listing.id == CatalogueVariant.listing_id)
+        .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
+        .where(
+            CatalogueVariant.curated_for_builds.is_(True),
+            CatalogueVariant.status.in_(("active", "pending_review")),
+            ~PlaybookSlot.slot_type.in_(("os", "os_secondary")),
+            has_images,
+            specs["catalogue_deleted"].is_(None),
+        )
+        .group_by(CatalogueVariant.listing_id, category)
+        .having(~func.bool_or(approved_url.is_not(None)))
+        .subquery())
+    return int((await db.execute(select(func.count()).select_from(groups))).scalar_one())
 
 
 async def catalogue_generation_queue(db: AsyncSession) -> list[dict]:

@@ -21,7 +21,8 @@ def upgrade() -> None:
     )
     op.execute(
         "INSERT INTO growth_dispatch_control (id, is_paused, reason, updated_by) "
-        "VALUES (1, TRUE, 'Publishing remains paused until a live provider is verified', 'system')"
+        "VALUES (1, TRUE, 'Publishing remains paused until a live provider is verified', 'system') "
+        "ON CONFLICT (id) DO NOTHING"
     )
 
 

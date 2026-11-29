@@ -38,6 +38,7 @@ async function installApiMocks(page: Page) {
     if (path === '/api/parts/cases' && method === 'GET') return json(route, 200, []);
     if (path === '/api/playbooks' && method === 'GET') return json(route, 200, []);
     if (path === '/api/playbooks/proposals' && method === 'GET') return json(route, 200, []);
+    if (path === '/api/playbooks/proposals/counts' && method === 'GET') return json(route, 200, { total: 0, pending: 0 });
     if (path === '/api/playbooks/experiments/summary' && method === 'GET') return json(route, 200, { variants: {} });
     if (path === '/api/playbooks/experiments/attribution' && method === 'GET') return json(route, 200, { window_days: 14, variants: {} });
     if (path === '/api/build-wizard/playbooks' && method === 'GET') return json(route, 200, []);

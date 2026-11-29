@@ -1,0 +1,6 @@
+[33m> 44b9704f7[m[33m ([m[1;31morigin/dev[m[33m)[m Merge pull request #197 from galactic-git-me/fix/dev-preflight-empty-branch-output-20261128
+[33m> c9748b192[m[33m ([m[1;31morigin/fix/dev-preflight-empty-branch-output-20261128[m[33m, [m[1;32mfix/dev-preflight-empty-branch-output-20261128[m[33m)[m fix(dev): normalize empty detached branch output
+[33m> 0a3367614[m Merge pull request #196 from galactic-git-me/fix/dev-runtime-path-normalization-20261128
+[33m> ad647ba80[m[33m ([m[1;31morigin/fix/dev-runtime-path-normalization-20261128[m[33m, [m[1;32mfix/dev-runtime-path-normalization-20261128[m[33m)[m fix(dev): normalize runtime worktree path checks
+[33m> ff9456377[m fix(dev): guard git metadata output in launcher (#195)
+[33m> 200b4804b[m Automate DEV verification and LIVE promotion (#194)

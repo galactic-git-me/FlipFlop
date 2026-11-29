@@ -43,6 +43,18 @@ This is implemented and packaged for DEV. Authenticated browser collection from
 each vendor, and deployment of both the API and extension to LIVE, remain
 separate verification/release work.
 
+### Full-PC valuation (separate workflow)
+
+The admin route `/playbooks/commercial/market-research` researches a complete
+user-entered PC build for operator valuation. It is intentionally separate from
+the cell-scoped component evidence above: sold whole-PC transactions, active
+whole-PC asking prices, complete-retailer listings, component prices, and
+third-party estimates are not interchangeable evidence. It stores
+`research_only` snapshots and never sets or updates a Playbook price. Sources
+are operator-opened and captured; unvisited, blocked, consent, sign-in, empty,
+and unsupported results remain explicit. See
+[`../integrations/full-pc-market-research.md`](../integrations/full-pc-market-research.md).
+
 1. Recommended build: authored name and sourced component recommendation.
 2. Market and target pricing: approved selling price, proposed Standard price,
    exact-build sold evidence, active-market comparison and walk-away threshold.

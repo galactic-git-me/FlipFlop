@@ -10,7 +10,14 @@ class ConfiguratorCatalogueVisibility(Base):
 
     id = Column(Integer, primary_key=True)
     playbook_slot_id = Column(Integer, ForeignKey("playbook_slots.id"), nullable=False, index=True)
-    catalogue_variant_id = Column(Integer, ForeignKey("catalogue_variants.id"), nullable=False, index=True)
+    # This curation row has no meaning without its variant. Let the listing ->
+    # variant cascade remove dependent visibility rows during catalogue cleanup.
+    catalogue_variant_id = Column(
+        Integer,
+        ForeignKey("catalogue_variants.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     is_publicly_visible = Column(Boolean, default=False, nullable=False)
     display_order = Column(Integer, default=0)
     updated_by = Column(Integer, ForeignKey("customers.id"), nullable=True)

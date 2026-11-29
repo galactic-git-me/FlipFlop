@@ -784,6 +784,19 @@ async def update_order_status(
                 occurred_at=order.delivered_at,
             ))
 
+    if old_status != OrderStatus.BUILDING and new_status == OrderStatus.BUILDING:
+        fulfilment_type = str((order.specs or {}).get("fulfilment_type") or "").lower().replace("-", "_")
+        if fulfilment_type in {"prebuilt", "ready_to_ship", "ready_to_ship_prebuilt"}:
+            from app.services.orbital_tasks import enqueue_orbital_task_event
+            await enqueue_orbital_task_event(db, {
+                "event_id": f"build-phase:{order.order_id}",
+                "event_type": "build.phase_started",
+                "order_id": order.order_id,
+                "product_type": "prebuilt",
+                "product_name": str((order.specs or {}).get("product_name") or (order.specs or {}).get("build_name") or "Prebuilt PC")[:180],
+                "occurred_at": datetime.utcnow().isoformat(),
+            })
+
     await db.commit()
     await db.refresh(order)
 

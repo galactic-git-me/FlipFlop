@@ -1,4 +1,5 @@
 from app.models.listing import Listing, ListingStatus
+from app.models.growth import PaidAdCampaign, PaidAdSpendPolicy
 from app.models.browser_listing_job import BrowserListingJob
 from app.models.flip import Flip, FlipStage
 from app.models.part import Part, PartCategory
@@ -63,6 +64,7 @@ from app.models.inventory_reservation import InventoryReservation
 from app.models.inventory_event import InventoryEvent
 from app.models.inventory_unit import InventoryUnit, InventoryReorderRule
 from app.models.listing_publish_event import ListingPublishEvent
+from app.models.orbital_task_outbox import OrbitalTaskOutbox
 from app.models.demand_metrics_snapshot import DemandMetricsSnapshot
 from app.models.demand_alert import DemandAlert
 from app.models.demand_export_audit import DemandExportAudit
@@ -256,6 +258,7 @@ __all__ = [
     "CustomerProblemShipment",
     "WarrantyReserve", "WarrantyClaim",
     "ShipmentTrackingEvent",
+    "OrbitalTaskOutbox",
     "PortalAccessGrant",
     "ComponentManual",
     "OrderCheckoutSnapshot",

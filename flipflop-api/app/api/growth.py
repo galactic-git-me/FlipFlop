@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +14,9 @@ from app.models.growth import ApprovalRequest, ContentAsset, GrowthAuditEvent, G
 from app.models.admin_user import AdminUser
 from app.routes.admin_auth import get_current_admin
 from app.services import growth_social as social
+from app.services import growth_ads as ads
+from app.services import social_platforms
+from app.config import get_settings
 from app.services.growth_release import FeatureNotEnabled, get_active_release, serialize_release
 
 router = APIRouter(prefix="/growth", tags=["growth"])
@@ -45,6 +49,74 @@ async def command_centre(db: AsyncSession = Depends(get_db)):
 async def accounts(db: AsyncSession = Depends(get_db)):
     await social.ensure_seed(db)
     return {"items": await social.list_accounts(db)}
+
+
+@router.post("/social/oauth/{platform}/start", dependencies=[Depends(get_current_admin)])
+async def start_social_oauth(
+    platform: str,
+    payload: dict[str, Any] | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    await social.ensure_seed(db)
+    account_id = (payload or {}).get("account_id")
+    if account_id is not None and (not isinstance(account_id, int) or isinstance(account_id, bool)):
+        raise HTTPException(422, "account_id must be an integer")
+    try:
+        return {"url": await social_platforms.start_oauth(db, platform, account_id)}
+    except social_platforms.SocialProviderError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _social_callback_url(**params: str) -> str:
+    settings = get_settings()
+    admin_url = (settings.admin_frontend_url or settings.frontend_url).rstrip("/")
+    return f"{admin_url}/advertising-growth?{urlencode(params)}"
+
+
+@router.get("/social/oauth/meta/callback")
+async def meta_social_oauth_callback(
+    code: str | None = Query(None),
+    state: str | None = Query(None),
+    error: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    if error or not code or not state:
+        return RedirectResponse(_social_callback_url(social_error="meta_authorization_cancelled"))
+    try:
+        count = await social_platforms.complete_oauth(db, "meta", code, state)
+    except social_platforms.SocialProviderError:
+        return RedirectResponse(_social_callback_url(social_error="meta_connection_failed"))
+    return RedirectResponse(_social_callback_url(social_connected="meta", social_accounts=str(count)))
+
+
+@router.get("/social/oauth/x/callback")
+async def x_social_oauth_callback(
+    code: str | None = Query(None),
+    state: str | None = Query(None),
+    error: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    if error or not code or not state:
+        return RedirectResponse(_social_callback_url(social_error="x_authorization_cancelled"))
+    try:
+        await social_platforms.complete_oauth(db, "x", code, state)
+    except social_platforms.SocialProviderError:
+        return RedirectResponse(_social_callback_url(social_error="x_connection_failed"))
+    return RedirectResponse(_social_callback_url(social_connected="x", social_accounts="1"))
+
+
+@router.post("/social/accounts/{account_id}/disconnect", dependencies=[Depends(get_current_admin)])
+async def disconnect_social_account(
+    account_id: int,
+    admin: AdminUser = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    account = await db.get(SocialAccount, account_id)
+    if account is None:
+        raise HTTPException(404, "Social account not found")
+    await social_platforms.disconnect_account(account)
+    await social.audit(db, "account.disconnected", admin.email, "social_account", account.id)
+    return social.serialize_account(account)
 
 
 @router.get("/assets", dependencies=[Depends(get_current_admin)])
@@ -158,6 +230,71 @@ async def analytics(db: AsyncSession = Depends(get_db)):
     return await social.analytics_summary(db)
 
 
+@router.get("/paid-ads/spend-policy", dependencies=[Depends(get_current_admin)])
+async def paid_ad_spend_policy(db: AsyncSession = Depends(get_db)):
+    return ads.serialize_policy(await ads.get_policy(db))
+
+
+@router.put("/paid-ads/spend-policy", dependencies=[Depends(get_current_admin)])
+async def update_paid_ad_spend_policy(payload: dict[str, Any], admin: AdminUser = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    daily = payload.get("daily_cap_minor")
+    monthly = payload.get("monthly_cap_minor")
+    if any(not isinstance(value, int) or isinstance(value, bool) for value in (daily, monthly)):
+        raise HTTPException(422, "Spend caps must be integer pence")
+    try:
+        policy = await ads.set_policy(db, daily_cap_minor=daily, monthly_cap_minor=monthly, actor=admin.email)
+        return ads.serialize_policy(policy)
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/paid-ads/campaigns", dependencies=[Depends(get_current_admin)])
+async def list_paid_ad_campaigns(db: AsyncSession = Depends(get_db)):
+    rows = (await db.execute(select(ads.PaidAdCampaign).order_by(ads.PaidAdCampaign.created_at.desc()))).scalars().all()
+    return {"items": [ads.serialize_campaign(row) for row in rows]}
+
+
+@router.post("/paid-ads/campaigns", dependencies=[Depends(get_current_admin)])
+async def create_paid_ad_campaign(payload: dict[str, Any], request: Request, admin: AdminUser = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    key = request.headers.get("Idempotency-Key", "")
+    try:
+        row = await ads.create_campaign(db, payload, actor=admin.email, idempotency_key=key)
+        return ads.serialize_campaign(row)
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/paid-ads/campaigns/{campaign_id}/submit", dependencies=[Depends(get_current_admin)])
+async def submit_paid_ad_campaign(campaign_id: int, admin: AdminUser = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    row = await db.get(ads.PaidAdCampaign, campaign_id)
+    if row is None:
+        raise HTTPException(404, "Paid campaign not found")
+    try:
+        return ads.serialize_campaign(await ads.submit_campaign(db, row, actor=admin.email))
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/paid-ads/campaigns/{campaign_id}/approval", dependencies=[Depends(get_current_admin)])
+async def decide_paid_ad_campaign(campaign_id: int, payload: dict[str, Any], admin: AdminUser = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
+    row = await db.get(ads.PaidAdCampaign, campaign_id)
+    if row is None:
+        raise HTTPException(404, "Paid campaign not found")
+    approve = payload.get("approve")
+    if not isinstance(approve, bool):
+        raise HTTPException(422, "approve must be a boolean")
+    try:
+        return ads.serialize_campaign(await ads.decide_campaign(db, row, approve=approve, actor=admin.email, reason=str(payload.get("reason") or "")))
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/paid-ads/campaigns/{campaign_id}/launch", dependencies=[Depends(get_current_admin)])
+async def launch_paid_ad_campaign(campaign_id: int):
+    # Hard stop until a provider adapter passes the paid-acquisition launch gate.
+    raise HTTPException(409, {"code": "PAID_AD_CONNECTOR_UNAVAILABLE", "detail": "No verified paid-ad connector is enabled. Campaign remains approved but will not spend."})
+
+
 @router.post("/dispatch-control", dependencies=[Depends(get_current_admin)])
 async def update_dispatch_control(payload: dict[str, Any], admin: AdminUser = Depends(get_current_admin), db: AsyncSession = Depends(get_db)):
     paused = payload.get("is_paused")
@@ -181,8 +318,26 @@ async def disable_social_account(account_id: int, payload: dict[str, Any], admin
     if not isinstance(enabled, bool):
         raise HTTPException(422, "enabled must be a boolean")
     if enabled:
-        if account.capability != "full_api":
+        if (
+            account.capability != "full_api"
+            or account.platform not in social_platforms.SUPPORTED_PLATFORMS
+            or not account.provider_account_id
+            or not account.access_token
+        ):
             raise HTTPException(409, "A verified live provider connection is required before an account can be enabled")
+        siblings = (
+            await db.execute(
+                select(SocialAccount).where(
+                    SocialAccount.platform == account.platform,
+                    SocialAccount.id != account.id,
+                    SocialAccount.status == "connected",
+                )
+            )
+        ).scalars().all()
+        for sibling in siblings:
+            sibling.status = "disabled"
+            sibling.health = "disabled"
+            sibling.health_detail = "Another account for this platform was selected."
         account.status = "connected"
         account.health = "healthy"
         account.health_detail = "Enabled by administrator"

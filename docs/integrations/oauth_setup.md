@@ -362,6 +362,79 @@ Replace with your actual domain:
 
 Update OAuth apps in Google Console and GitHub to use production redirect URI.
 
+## Social Publishing Connections
+
+The Growth Engine can publish approved posts to Facebook Pages, Instagram
+professional accounts linked to a Page, and X accounts. OAuth tokens are
+encrypted in the API database using `SOCIAL_TOKEN_ENCRYPTION_KEY`, or the
+stable application `SECRET_KEY` when the dedicated key is not set. Never put
+provider tokens in frontend environment variables or commit them.
+
+### Provider application setup
+
+Create a Meta app with Facebook Login and an X developer app with OAuth 2.0
+authorization code flow enabled. Register these exact callback URLs in the
+provider applications:
+
+```text
+https://<api-host>/api/growth/social/oauth/meta/callback
+https://<api-host>/api/growth/social/oauth/x/callback
+```
+
+For local development, the API defaults to `http://localhost:18000` for both
+callback URLs. Meta requires `pages_show_list`, `pages_read_engagement`, and
+`pages_manage_posts` for Page publishing; video publishing additionally
+requires the permissions Meta lists for the Video API. Instagram publishing
+requires `instagram_basic` and `instagram_content_publish`, and the account
+must be a professional account linked to a Facebook Page. Meta may require
+App Review and Advanced Access before accounts outside the app's test roles can
+connect. The Growth Engine lists discovered Pages and linked Instagram
+accounts; enable only the intended account.
+
+For X, configure a Web App/Automated App OAuth 2.0 client and allow the
+`tweet.read`, `tweet.write`, `users.read`, `media.write`, and `offline.access`
+scopes. X API access and pricing are controlled by X; the app must have access
+to the post and media endpoints.
+
+### API environment
+
+Set these variables in the API runtime, not in the admin frontend:
+
+```env
+SOCIAL_META_APP_ID=
+SOCIAL_META_APP_SECRET=
+SOCIAL_META_REDIRECT_URI=https://<api-host>/api/growth/social/oauth/meta/callback
+SOCIAL_X_CLIENT_ID=
+SOCIAL_X_CLIENT_SECRET=
+SOCIAL_X_REDIRECT_URI=https://<api-host>/api/growth/social/oauth/x/callback
+SOCIAL_TOKEN_ENCRYPTION_KEY=
+SOCIAL_PUBLIC_MEDIA_BASE_URL=https://www.theflipflop.shop
+```
+
+`SOCIAL_X_CLIENT_SECRET` is needed for confidential X clients and should be
+left blank for a public client. `SOCIAL_PUBLIC_MEDIA_BASE_URL` must serve the
+API's approved `/api/builds` and `/api/uploads` assets over public HTTPS so
+Meta can retrieve Instagram media. Video publishing accepts a single MP4 up to
+100 MB per post; the platform-specific video processing and upload flow is
+handled server-side.
+
+Apply the database migration with `alembic upgrade head`, then open
+Advertising & Growth and connect each account with its button. A newly
+connected account is disabled until explicitly enabled. The global publishing
+pause remains in place until an operator resumes it. Posts still require
+review and approval; after dispatch resumes, approved scheduled posts may
+publish at their configured time. Connecting an account does not publish
+existing drafts.
+
+Provider references:
+
+- [Meta Pages API posts](https://developers.facebook.com/documentation/pages-api/posts)
+- [Meta Instagram content publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing)
+- [Meta Video API publishing](https://developers.facebook.com/documentation/video-api/guides/publishing)
+- [X OAuth 2.0 authorization code with PKCE](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code.md)
+- [X chunked media upload](https://docs.x.com/x-api/media/quickstart/media-upload-chunked.md)
+- [X create post](https://docs.x.com/x-api/posts/create-post.md)
+
 ## References
 
 - [Google OAuth 2.0 Documentation](https://developers.google.com/identity/protocols/oauth2)

@@ -710,6 +710,7 @@ function qs(params?: Record<string, string | undefined>): string {
 }
 
 export const api = {
+  researchFullPcMarket: (value: { cpu: string; gpu: string; ram: string; storage: string; motherboard?: string; psu?: string; case?: string; cooler?: string; search_terms: string[]; captures: { source: string; evidence_type: string; title: string; url: string; item_price: number; postage: number | null; currency: string; condition: string; availability: string; specification_match: string; confirmed_sold: boolean; best_offer_accepted: boolean }[]; source_outcomes: { source: string; status: string; reason: string }[] }) => request<{ specification_hash: string; captured_at: string; search_terms: string[]; sources: { source: string; source_url?: string; retailer_links?: { host: string; url: string }[]; evidence_type: string; status: string; reason: string; items: { title: string; url: string; item_price: number; postage: number | null; captured_at: string; condition: string; availability: string; specification_match: string }[] }[]; suggested_selling_price_estimate: number | null; estimated_selling_price: number | null; estimate_basis: string }>("/configurator/research-market-price", { method: "POST", body: JSON.stringify(value) }),
   getStorefrontPolicies: () => request<{ policies: Record<string, { title: string; content: string }> }>("/settings/storefront-policies"),
   saveStorefrontPolicies: (value: { policies: Record<string, { title: string; content: string }> }) => request<{ policies: Record<string, { title: string; content: string }> }>("/settings/storefront-policies", { method: "PUT", body: JSON.stringify(value) }),
   marketingCopy: {
@@ -2259,10 +2260,11 @@ export const api = {
       request<void>(`/playbooks/${id}`, { method: "DELETE" }),
     activeKeywords: () => request<string[]>("/playbooks/active-keywords"),
     proposals: {
-      list: (status?: string) =>
+      list: (status?: string, limit = 100, offset = 0) =>
         request<import("./types").PlaybookProposal[]>(
-          `/playbooks/proposals${status ? `?status=${status}` : ""}`
+          `/playbooks/proposals${qs({ status, limit: String(limit), offset: String(offset) })}`
         ),
+      counts: () => request<{ total: number; pending: number }>("/playbooks/proposals/counts"),
       create: (data: Record<string, unknown>) =>
         request<import("./types").PlaybookProposal>("/playbooks/proposals", {
           method: "POST",
@@ -2477,6 +2479,8 @@ export const api = {
 
   catalogue: {
     reviewQueue: () => request<unknown[]>("/catalogue/review-queue"),
+    reviewQueueCount: async () =>
+      (await request<{ count: number }>("/catalogue/review-queue/count")).count,
     approve: (id: number) =>
       request<unknown>(`/catalogue/variants/${id}/approve`, { method: "POST" }),
     reject: (id: number, reason: string) =>

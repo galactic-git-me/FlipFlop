@@ -19,6 +19,7 @@ import structlog
 
 from app.services.component_models import CANONICAL_MODELS
 from app.services.component_search import (
+    COMPONENT_SEARCH_TIMEOUT_SECONDS,
     ComponentListing,
     search_component_all_sources,
 )
@@ -116,7 +117,7 @@ async def get_live_prices_for_category(
                         min_price=_CATEGORY_MIN_PRICE.get(category, 15.0),
                         max_price=_COMPONENT_SEARCH_MAX_PRICE,
                     ),
-                    timeout=15.0,
+                    timeout=COMPONENT_SEARCH_TIMEOUT_SECONDS,
                 )
             except asyncio.TimeoutError:
                 log.warning("live_prices.multi_source_timeout", model=model_name)

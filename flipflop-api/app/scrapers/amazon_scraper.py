@@ -8,6 +8,7 @@ Requires: Playwright browser environment
 
 import asyncio
 import random
+from urllib.parse import quote_plus
 import structlog
 from typing import Optional
 from app.services.playwright_scraper import managed_playwright, _launch_browser
@@ -57,7 +58,7 @@ async def _search_amazon_term(
 ) -> list[dict]:
     """Search Amazon UK for a single term using Playwright."""
 
-    url = f"https://www.amazon.co.uk/s?k={term.replace(' ', '+')}&i=computers"
+    url = f"https://www.amazon.co.uk/s?k={quote_plus(term)}&i=computers"
     items = []
 
     async with managed_playwright() as p:
@@ -73,11 +74,19 @@ async def _search_amazon_term(
 
         page = await context.new_page()
         try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page_state = await page.evaluate("""() => ({title:document.title, text:document.body?.innerText?.slice(0,10000) || '', resultCount:document.querySelectorAll('[data-component-type=\\"s-search-result\\"]').length})""")
+            challenge_text = (page_state.get("title", "") + " " + page_state.get("text", "")).lower()
+            if any(marker in challenge_text for marker in ("enter the characters you see", "robot check", "validatecaptcha", "automated access")):
+                log.warning("amazon.access_challenge", term=term, status=response.status if response else None, title=page_state.get("title", "")[:120])
+                return []
+            if response and response.status in {401, 403, 429}:
+                log.warning("amazon.access_blocked", term=term, status=response.status, final_url=page.url)
+                return []
             try:
                 await page.wait_for_selector('[data-component-type="s-search-result"]', timeout=12000)
             except Exception:
-                log.debug("amazon.selector_timeout", term=term)
+                log.warning("amazon.results_selector_missing", term=term, status=response.status if response else None, final_url=page.url, title=page_state.get("title", "")[:120], result_count=page_state.get("resultCount", 0))
 
             await asyncio.sleep(random.uniform(1.5, 2.5))
 
@@ -135,6 +144,16 @@ async def _search_amazon_term(
                 });
                 return out.slice(0, 20);
             }""")
+            if not raw:
+                state = await page.evaluate("""() => ({title:document.title, text:document.body?.innerText?.slice(0,8000) || '', cards:document.querySelectorAll('[data-component-type=\\"s-search-result\\"]').length})""")
+                text_state = (state.get("title", "") + " " + state.get("text", "")).lower()
+                if state.get("cards", 0):
+                    reason = "cards_present_but_extraction_failed"
+                elif "no results" in text_state or "did not match any products" in text_state:
+                    reason = "no_results"
+                else:
+                    reason = "unsupported_page_state"
+                log.warning("amazon.collection_empty", term=term, reason=reason, final_url=page.url, title=state.get("title", "")[:120])
 
             # Parse results
             for item in raw:

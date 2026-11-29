@@ -41,16 +41,11 @@ const specs: QueueSpec[] = [
     id: "catalogue-photos", tab: "images", title: "Catalogue photos",
     description: "Usable captured product photos whose main image has not been approved.",
     href: "/catalogue/3d-assets", loadCount: async () => {
-      const response = await fetch("/api/assets-3d/catalogue/photo-queue", { cache: "no-store" });
+      const response = await fetch("/api/assets-3d/catalogue/photo-queue/count", { cache: "no-store" });
       if (!response.ok) throw new Error(`Photo queue returned ${response.status}`);
-      const rows: Array<{ listing_id: number; category: string; main_photo_approved?: boolean; main_photo_url?: string | null; listing_image_urls?: string[] }> = await response.json();
-      if (!Array.isArray(rows)) throw new Error("Photo queue returned an invalid payload");
-      const unique = new Map<string, typeof rows[number]>();
-      for (const row of rows) {
-        const key = `${row.listing_id}:${row.category}`;
-        if (!unique.has(key)) unique.set(key, row);
-      }
-      return [...unique.values()].filter(row => !row.main_photo_approved && Boolean(row.main_photo_url || row.listing_image_urls?.length)).length;
+      const payload: { count?: number } = await response.json();
+      if (!Number.isInteger(payload.count) || (payload.count ?? -1) < 0) throw new Error("Photo queue returned an invalid count");
+      return payload.count!;
     },
   },
   {
@@ -90,7 +85,7 @@ const specs: QueueSpec[] = [
   {
     id: "legacy-playbook", tab: "pricing", title: "Playbook proposals",
     description: "Older Playbook proposals awaiting an explicit approve or reject decision.",
-    href: "/playbooks?tab=proposals", loadCount: async () => (await api.playbooks.proposals.list("pending")).length,
+    href: "/playbooks?tab=proposals", loadCount: async () => (await api.playbooks.proposals.counts()).pending,
   },
   {
     id: "market-pricing", tab: "pricing", title: "Market price evidence",
@@ -132,7 +127,7 @@ const specs: QueueSpec[] = [
   {
     id: "catalogue-products", tab: "playbook", title: "Catalogue products",
     description: "Catalogue variants waiting for approval before they can be used in builds.",
-    href: "/catalogue?scope=curated&status=pending_review", loadCount: async () => (await api.catalogue.reviewQueue()).length,
+    href: "/catalogue?scope=curated&status=pending_review", loadCount: () => api.catalogue.reviewQueueCount(),
   },
   {
     id: "linked-suppliers", tab: "playbook", title: "Linked supplier listings",

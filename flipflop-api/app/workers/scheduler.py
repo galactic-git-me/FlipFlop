@@ -96,6 +96,7 @@ _job_history: dict[str, deque[dict]] = {
     "email_monitor": deque(maxlen=50),
     "ebay_sales_tracker": deque(maxlen=50),
     "channel_sync": deque(maxlen=50),
+    "orbital_task_event_delivery": deque(maxlen=50),
     "warranty_reserve": deque(maxlen=50),
     "dispatch_notification_retry": deque(maxlen=50),
     "customer_problem_notification_retry": deque(maxlen=50),
@@ -828,6 +829,19 @@ def start_scheduler():
         max_instances=1,
         coalesce=True,
         next_run_time=now + timedelta(minutes=1),
+    )
+
+    from app.services.orbital_tasks import deliver_pending_orbital_task_events
+    scheduler.add_job(
+        _run_job_with_history,
+        trigger=IntervalTrigger(minutes=1),
+        id="orbital_task_event_delivery",
+        name="Deliver FlipFlop sale and build events to Orbital Tasks",
+        kwargs={"job_id": "orbital_task_event_delivery", "fn": deliver_pending_orbital_task_events},
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=now + timedelta(seconds=30),
     )
 
     scheduler.add_job(

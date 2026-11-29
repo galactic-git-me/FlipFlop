@@ -41,7 +41,7 @@ from app.services.component_family_classifier import KNOWN_FAMILY_BUCKETS
 from app.services.media_sync import sync_to_public_media
 from app.services.meshy_generation import build_prompt, generate_multi_image_asset, poll_multi_image_asset
 from app.services.curated_media_pipeline import MediaPipelineError, select_component_photo
-from app.services.catalogue_photo_inventory import catalogue_generation_queue, catalogue_photo_inventory
+from app.services.catalogue_photo_inventory import catalogue_generation_queue, catalogue_photo_inventory, catalogue_photo_inventory_count
 from app.services.shared_variant_assets import component_slot_type, component_slot_types
 from app.services.component_media_identity import media_members, media_key, media_family, media_asset_filter, group_media_inventory, family_label
 
@@ -1345,6 +1345,11 @@ async def auto_prepare_variant_asset(
 @router.get("/catalogue/photo-queue")
 async def get_catalogue_photo_inventory(db: AsyncSession = Depends(get_db)):
     return await catalogue_photo_inventory(db)
+
+
+@router.get("/catalogue/photo-queue/count")
+async def get_catalogue_photo_inventory_count(db: AsyncSession = Depends(get_db)):
+    return {"count": await catalogue_photo_inventory_count(db)}
 
 
 @router.get("/catalogue/generation-queue")

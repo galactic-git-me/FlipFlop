@@ -30,11 +30,18 @@ async def run_pending_playbook_compatibility_reviews(limit=3):
     """
     now=datetime.now(timezone.utc)
     claimed=[]
+    # This worker only processes a small batch. Filter its JSON eligibility in
+    # SQL and cap the candidate set so a large pending-proposal backlog cannot
+    # materialize every proposal and payload in process memory on each run.
+    candidate_limit=max(1,limit)*100
     async with AsyncSessionLocal() as db:
         rows=(await db.execute(select(PlaybookProposal).where(
             PlaybookProposal.status=='pending', PlaybookProposal.action=='UPDATE',
+            PlaybookProposal.demand_signals['source'].as_string()=='catalogue_playbook_service_v1',
+            PlaybookProposal.proposed_data['compatibility_review']['status'].as_string().in_(
+                {'review_pending','review_unavailable'}),
         ).order_by(PlaybookProposal.updated_at,PlaybookProposal.id)
-            .with_for_update(skip_locked=True))).scalars().all()
+            .limit(candidate_limit).with_for_update(skip_locked=True))).scalars().all()
         for proposal in rows:
             if len(claimed)>=limit:
                 break

@@ -1,4 +1,4 @@
-"""Social provider adapters. MVP ships fixture connectors with documented capability."""
+"""Social provider capabilities and the deterministic non-live test connector."""
 from __future__ import annotations
 
 import hashlib
@@ -11,15 +11,15 @@ PLATFORM_LIMITS = {
 }
 
 PLATFORM_CAPS = {
-    "facebook": "fixture",
-    "instagram": "fixture",
-    "x": "fixture",
+    "facebook": "full_api",
+    "instagram": "full_api",
+    "x": "full_api",
     "linkedin": "assisted",
 }
 
 # Add a platform here only alongside an implemented provider adapter and its
 # separately verified credential/status contract.
-LIVE_PUBLISHER_PLATFORMS: frozenset[str] = frozenset()
+LIVE_PUBLISHER_PLATFORMS: frozenset[str] = frozenset({"facebook", "instagram", "x"})
 
 
 def character_limit(platform: str) -> int:

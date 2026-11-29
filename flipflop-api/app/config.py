@@ -123,6 +123,16 @@ class Settings(BaseSettings):
     amazon_sp_api_endpoint: str = "https://sellingpartnerapi-eu.amazon.com"
     amazon_sp_api_sandbox_endpoint: str = "https://sandbox.sellingpartnerapi-eu.amazon.com"
     amazon_sp_api_product_type: str = "COMPUTER"
+
+    social_meta_app_id: str = ""
+    social_meta_app_secret: str = ""
+    social_meta_redirect_uri: str = "http://localhost:18000/api/growth/social/oauth/meta/callback"
+    social_x_client_id: str = ""
+    social_x_client_secret: str = ""
+    social_x_redirect_uri: str = "http://localhost:18000/api/growth/social/oauth/x/callback"
+    social_token_encryption_key: str = ""
+    social_public_media_base_url: str = "https://www.theflipflop.shop"
+
     ebay_message_poll_interval_seconds: int = 300
     ebay_sales_poll_interval_seconds: int = 300
     ebay_walkaway_margin_pct: float = 0.15
