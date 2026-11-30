@@ -132,6 +132,7 @@ class PlaybookRebuildTests(IsolatedAsyncioTestCase):
     async def test_stored_fact_rebuild_reuses_sync_and_never_runs_the_remote_default_sync(self):
         from app.services.playbook_service import run_playbook_rebuild
         session=AsyncMock()
+        session.execute=AsyncMock(return_value=NS(scalars=lambda:NS(all=lambda:[])))
         context=AsyncMock()
         context.__aenter__.return_value=session
         sync_result={'created':0}
