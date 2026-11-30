@@ -14,6 +14,12 @@ def mvp_enabled(parent):
     return bool(((parent.pricing_model or {}).get("mvp_autonomy") or {}).get("enabled"))
 
 
+def unsupported_enabled_delivery_mode(policy, mode_assessments):
+    """Return only an enabled pace whose current quote is no longer offerable."""
+    return next((mode for mode in policy.enabled_modes
+        if not (mode_assessments.get(mode) or {}).get('offerable')), None)
+
+
 def trusted_url(url, domains=DEFAULT_SUPPLIERS):
     try:
         parsed = urlsplit(url or "")
@@ -228,11 +234,9 @@ async def withdraw_unsafe_offers(db, parents):
                 quote=assessment["modes"].get("standard") or {}
                 if not quote.get("offerable") or Decimal(str(quote.get("price_gbp")))!=Decimal(str(segment.selling_price)):
                     reason="The published price no longer matches the current safe Standard quote"
-                for mode in ('fast_track', 'standard', 'flexible'):
-                    mode_quote = assessment['modes'].get(mode) or {}
-                    if mode not in policy.enabled_modes or not mode_quote.get('offerable'):
-                        reason=f'The published {mode.replace("_", " ")} price is no longer supported by current source and fulfilment evidence'
-                        break
+                unsupported_mode=unsupported_enabled_delivery_mode(policy,assessment['modes'])
+                if unsupported_mode:
+                    reason=f'The published {unsupported_mode.replace("_", " ")} price is no longer supported by current source and fulfilment evidence'
             except (ValidationError,InvalidOperation,TypeError,ValueError):
                 reason="The published commercial policy cannot be validated"
             if reason:

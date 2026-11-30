@@ -266,7 +266,7 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
         # Compatibility and other persisted evidence must be reviewed by the
         # scheduled worker after the proposal transaction commits. Do not keep
         # the database transaction open while local inference is running.
-        pending_review_ids=[row['id'] for row in result['offers']
+        pending_review_ids=[row['cell_id'] for row in result['offers']
             if (row.get('compatibility_review') or {}).get('status')=='review_pending']
         parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
         from app.services.playbook_mvp import restore_replacements_only

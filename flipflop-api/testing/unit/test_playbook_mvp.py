@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime,timedelta,timezone
 from types import SimpleNamespace
 from decimal import Decimal as D
-from app.services.playbook_mvp import trusted_url,publication_limit_reason,source_facts_can_be_verified,mvp_mode,mvp_enabled
+from app.services.playbook_mvp import trusted_url,publication_limit_reason,source_facts_can_be_verified,mvp_mode,mvp_enabled,unsupported_enabled_delivery_mode
 from app.schemas.commercial_quote import CellCommercialPolicy
 from app.services.playbook_commercial_quote import quote_delivery_modes,PartEvidence
 from app.services.commerce_pricing import SupplierOffer,Condition
@@ -51,6 +51,13 @@ class MvpChecks(unittest.TestCase):
         self.assertFalse(result["modes"]["fast_track"]["offerable"])
         self.assertFalse(result["modes"]["flexible"]["offerable"])
         self.assertIsNone(result["modes"]["fast_track"]["price_gbp"])
+
+    def test_live_audit_checks_only_enabled_delivery_modes(self):
+        policy=SimpleNamespace(enabled_modes=["standard"])
+        assessments={"standard":{"offerable":True},"fast_track":{"offerable":False},"flexible":{"offerable":False}}
+        self.assertIsNone(unsupported_enabled_delivery_mode(policy,assessments))
+        policy.enabled_modes=["standard","fast_track"]
+        self.assertEqual(unsupported_enabled_delivery_mode(policy,assessments),"fast_track")
 
 class AsyncMvpChecks(unittest.IsolatedAsyncioTestCase):
     async def test_paused_autonomy_does_not_withdraw_offers_or_touch_database(self):

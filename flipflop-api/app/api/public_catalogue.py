@@ -647,7 +647,17 @@ async def public_list_cases(db: AsyncSession = Depends(get_db)):
 
 
 @router.get('/playbooks/{playbook_id}/curated-slots')
-async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_db), build_id: str | None = None):
+async def public_curated_slots_endpoint(
+    playbook_id: int, db: AsyncSession = Depends(get_db), build_id: str | None = None,
+):
+    """Apply HTTP cache policy without changing the list contract used internally."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    slots=await public_curated_slots(playbook_id,db,build_id)
+    return JSONResponse(content=jsonable_encoder(slots),headers={'Cache-Control':'no-store'})
+
+
+async def public_curated_slots(playbook_id: int, db: AsyncSession, build_id: str | None = None):
     from app.services.curated_build_policy import curated_slots, definitions
     definition = None
     if build_id:
@@ -749,9 +759,7 @@ async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_
                         "availability": variant.status,
                     })
             slot["variants_by_tier"] = {"budget": [], "mid": choices, "high": []}
-    from fastapi.encoders import jsonable_encoder
-    from fastapi.responses import JSONResponse
-    return JSONResponse(content=jsonable_encoder(slots), headers={'Cache-Control': 'no-store'})
+    return slots
 
 
 async def live_cell_source_blocker(db, segment):
