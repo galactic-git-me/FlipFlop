@@ -208,6 +208,13 @@ def _product_capture_attempt_epoch(listing):
         return 0.0
 
 
+def playbook_capture_batch_limit(limit, selected_listing_count, *, explicitly_targeted=False):
+    """Keep routine capture bounded while covering selected Playbook parts first."""
+    if explicitly_targeted:
+        return limit
+    return max(limit, min(selected_listing_count, 256))
+
+
 def amazon_catalog_capture_refresh_due(previous,now):
     """Refresh Amazon catalogue attributes monthly, and retry access failures weekly."""
     try:
@@ -1283,9 +1290,12 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         previous=(listing.raw_specs or {}).get('playbook_product_capture') or {}
         if not force and not product_capture_refresh_due(previous,now): continue
         if supported_product_url(listing.url): pending.append(listing)
-    # Prioritize Windows 11 catalogue products, then exact authored CPU/GPU
-    # models whose bestseller pages omitted a price. Those exact pages can be
-    # captured independently; rank price remains demand evidence only.
+    # Prioritize Windows 11 catalogue products and exact authored CPU/GPU
+    # models whose bestseller pages omitted a price. Also prioritize every
+    # exact product currently selected by a pending Playbook proposal before
+    # the broad unpriced-bestseller pool: those are the components whose
+    # captured supplier facts determine whether the authored builds can be
+    # priced and published. Rank price remains demand evidence only.
     from app.services.benchmark_normaliser import normalise_cpu, normalise_gpu
     from app.services.curated_build_policy import definitions as playbook_definitions
     from app.models.benchmark import HardwareBenchmark
@@ -1339,7 +1349,8 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             4 if listing.price is None and exact_authored_target(listing,missing_targets) else
             5 if listing.price is None and _benchmark_qualified_missing_alternative(
                 listing,missing_targets,benchmark_index,target_constraints) else
-            6 if listing.price is None and exact_authored_target(listing) else 7)
+            6 if listing.price is None and exact_authored_target(listing) else
+            7 if listing.id in source_roles else 8)
 
     # Within each importance tier, give untouched and oldest-attempted pages
     # first access to the bounded capture budget. A gated page must not starve
@@ -1358,7 +1369,14 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                 'capture_elapsed_seconds':round(perf_counter()-started,3),
                 'queue_wait_seconds':round(started-queued_at,3)}
             return listing,result
-    batch=pending[:limit]
+    # The regular 64-page cap is useful for background catalogue discovery,
+    # but it can starve selected Playbook parts when hundreds of unpriced
+    # bestseller rows are eligible. Expand only enough to cover the unique
+    # selected proposal listings, with a hard ceiling to keep refreshes
+    # bounded. Explicitly targeted callers retain their requested limit.
+    batch_limit = playbook_capture_batch_limit(
+        limit, len(source_roles), explicitly_targeted=listing_ids is not None)
+    batch=pending[:batch_limit]
     if batch and any((urlsplit(listing.url).hostname or '').lower().endswith('amazon.co.uk')
                      or (urlsplit(listing.url).hostname or '').lower().endswith('gamers-outlet.net')
                      or (urlsplit(listing.url).hostname or '').lower() in {'cclonline.com','www.cclonline.com'}

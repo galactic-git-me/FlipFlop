@@ -65,6 +65,15 @@ def test_exact_fact_queue_honours_explicit_listing_ids_outside_the_automatic_que
     assert playbook_capture_listing_ids(proposals,requested_listing_ids={13219})=={13219}
 
 
+def test_capture_batch_expands_for_selected_build_parts_but_keeps_a_hard_cap():
+    from app.services.playbook_product_capture import playbook_capture_batch_limit
+
+    assert playbook_capture_batch_limit(64, 180) == 180
+    assert playbook_capture_batch_limit(64, 0) == 64
+    assert playbook_capture_batch_limit(64, 400) == 256
+    assert playbook_capture_batch_limit(64, 180, explicitly_targeted=True) == 64
+
+
 def test_retained_capture_uses_the_last_failed_attempt_for_retry_cooldown():
     from app.services.playbook_product_capture import PARSER_VERSION, product_capture_refresh_due
     now=datetime(2026,10,15,12,tzinfo=timezone.utc)
