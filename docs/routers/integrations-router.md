@@ -8,13 +8,19 @@
 
 ## Google Merchant Center / Shopping
 
-The Cross-listing page submits only a live FlipFlop.shop build with its saved
-asking price, listing text, and public HTTPS photos. Product inputs use the
-stable `FF-BUILD-{build_id}` offer ID; repeated submissions replace the same
-input. Google review is asynchronous, so an API-accepted item is not necessarily
-approved or visible yet. The API worker reconciles price, content, images, and
-reservation stock every two minutes, and deletes the input after a confirmed
-sale or withdrawal. Failed withdrawals remain queued for retry.
+Google Shopping auto-submits purchasable Ready-to-Ship products and made-to-order
+curated Playbook cells without a per-item Cross-listing approval. Ready-to-Ship
+products use the stable `FF-BUILD-{build_id}` offer ID, canonical
+`/ready-to-ship/{product_id}` page, and current storefront price, title,
+description, and public HTTPS photos. Curated cells are sourced from the public
+curated-build projection (the same publication and price gate used by the
+storefront), use `FF-CURATED-{cell_id}`, and link to `/curated/{cell_id}`. A live
+cell is a saleable made-to-order offer even before a physical ManualBuild exists;
+the purchase triggers fulfillment. Unpublished, unavailable, invalidly priced,
+or otherwise non-orderable offers are excluded and previously submitted inputs
+are withdrawn. The worker reconciles automatically every two minutes. Google
+eligibility review remains asynchronous, so an API-accepted item is not
+necessarily approved or visible yet.
 
 Before enabling writes, verify the shop domain and account policies, enable
 Merchant API in the dedicated Google Cloud project, create a service account,
@@ -37,11 +43,13 @@ save its returned ID in the live API environment before enabling product
 writes. `GOOGLE_MERCHANT_FEED_LABEL=GB` and
 `GOOGLE_MERCHANT_CONTENT_LANGUAGE=en` match the UK product inputs.
 
-Andromeda production supplies account `5845592785`, data source `10788861723`,
-and enables live product writes. The production GitHub environment must contain
+Andromeda production supplies account `5845592785`, data source `10788861723`.
+Live product writes must be enabled in the guarded production release. The
+production GitHub environment must contain
 `GOOGLE_MERCHANT_SERVICE_ACCOUNT_JSON`; deployment copies it to
 `/home/mac/.secrets/flipflop/google-merchant-service-account.json` with
 owner-only access and mounts it read-only into the API container. Deployment
-also verifies the Merchant API connection and write gate. It does not
-bulk-publish products: an operator selects builds on Cross-listing, and the
-two-minute reconciler then keeps each submitted product aligned with inventory.
+also verifies the Merchant API connection and write gate. It does not require an
+operator to individually select products; the two-minute reconciler discovers
+eligible prebuilt and curated offers automatically.
+

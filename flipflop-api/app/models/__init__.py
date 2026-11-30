@@ -63,6 +63,7 @@ from app.models.inventory_reservation import InventoryReservation
 from app.models.inventory_event import InventoryEvent
 from app.models.inventory_unit import InventoryUnit, InventoryReorderRule
 from app.models.listing_publish_event import ListingPublishEvent
+from app.models.google_merchant_curated_listing import GoogleMerchantCuratedListing
 from app.models.demand_metrics_snapshot import DemandMetricsSnapshot
 from app.models.demand_alert import DemandAlert
 from app.models.demand_export_audit import DemandExportAudit
@@ -261,6 +262,8 @@ __all__ = [
     "OrderCheckoutSnapshot",
     "AISetupPurchase",
     "NewsletterSubscription",
+    "GoogleMerchantCuratedListing",
     "SupplierOfferEvidence", "PriceQuoteSnapshot", "WorkshopCapacityEvidence",
     "WorkshopCapacityReservation", "WorkshopCapacityReservationEvent",
 ]
+

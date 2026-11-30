@@ -336,7 +336,11 @@ async def publish_google_merchant(build_id: int, body: GoogleMerchantPublishIn, 
         await db.flush()
     row.status = "publishing"
     try:
-        submission = await client.upsert_build(build, body.images or None)
+        submission = await client.upsert_build(
+            build,
+            body.images or None,
+            storefront_product=product,
+        )
         row.external_listing_id = submission.offer_id
         row.listing_url = submission.product_url
         row.status = "published"
@@ -344,6 +348,7 @@ async def publish_google_merchant(build_id: int, body: GoogleMerchantPublishIn, 
         row.withdrawn_at = None
         row.last_recreate_status = "success"
         row.last_recreate_message = "Submitted to Merchant Center; Google eligibility and visibility are still processing."
+        row.last_recreate_at = datetime.utcnow()
         db.add(ListingPublishEvent(
             channel_listing_id=row.id,
             event_type="google_product_submitted",
@@ -369,6 +374,7 @@ async def publish_google_merchant(build_id: int, body: GoogleMerchantPublishIn, 
         row.status = "failed"
         row.last_recreate_status = "failed"
         row.last_recreate_message = str(exc)[:500]
+        row.last_recreate_at = datetime.utcnow()
         db.add(ListingPublishEvent(
             channel_listing_id=row.id,
             event_type="google_product_submit_failed",
@@ -615,3 +621,4 @@ def _amazon_asin(payload: dict) -> str | None:
                 if isinstance(value, str) and value.strip():
                     return value.strip()
     return None
+

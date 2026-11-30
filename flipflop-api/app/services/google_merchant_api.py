@@ -90,6 +90,7 @@ def product_input_for_build(
     settings: Any | None = None,
     image_urls: list[str] | None = None,
     availability: str = "IN_STOCK",
+    storefront_product: Any | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Build a truthful UK product input from a live canonical build."""
     settings = settings or get_settings()
@@ -98,15 +99,31 @@ def product_input_for_build(
     if not product_id:
         raise GoogleMerchantError("Publish the FlipFlop.shop product first so Google has a purchasable product page.")
 
-    price = getattr(build, "ebay_price", None)
+    # The public product is the price and copy source Google must match.
+    # eBay fields are only a compatibility fallback for the legacy manual call.
+    price = (
+        getattr(storefront_product, "price", None)
+        if storefront_product is not None
+        else getattr(build, "ebay_price", None)
+    )
     if price is None or price <= 0:
         raise GoogleMerchantError("Set a saved listing price before submitting this build to Merchant Center.")
     amount = Decimal(str(price)).quantize(Decimal("0.01"))
     if not amount.is_finite() or amount <= 0:
         raise GoogleMerchantError("The saved listing price is invalid.")
 
-    title = (getattr(build, "generated_title", None) or getattr(build, "name", "")).strip()
-    description = _plain_text(getattr(build, "generated_description", None) or "")
+    title = (
+        getattr(storefront_product, "title", None)
+        if storefront_product is not None
+        else None
+    ) or getattr(build, "generated_title", None) or getattr(build, "name", "")
+    title = title.strip()
+    description_source = (
+        getattr(storefront_product, "description", None)
+        if storefront_product is not None
+        else None
+    ) or getattr(build, "generated_description", None) or ""
+    description = _plain_text(description_source)
     if not title or not description:
         raise GoogleMerchantError("A listing title and description are required.")
     photos = [
@@ -114,7 +131,12 @@ def product_input_for_build(
         for photo in (getattr(build, "photos", None) or [])
         if isinstance(photo, dict) and photo.get("kind", "photo") == "photo"
     ]
-    hero = (getattr(build, "hero_photo_url", None) or "").strip()
+    hero = (
+        getattr(storefront_product, "hero_photo_url", None)
+        if storefront_product is not None
+        else None
+    ) or getattr(build, "hero_photo_url", None) or ""
+    hero = hero.strip()
     chosen_images = list(dict.fromkeys(image_urls or (([hero] if hero else []) + photos)))
     if not chosen_images or len(chosen_images) > 10 or not all(_public_https_url(url) for url in chosen_images):
         raise GoogleMerchantError("At least one publicly reachable HTTPS product image is required; local/private image URLs cannot be sent to Google.")
@@ -147,6 +169,61 @@ def product_input_for_build(
         "feedLabel": settings.google_merchant_feed_label,
         "offerId": offer_id,
         "productAttributes": attrs,
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return payload, fingerprint
+
+
+def product_input_for_curated_offer(offer: dict[str, Any], settings: Any | None = None) -> tuple[dict[str, Any], str]:
+    """Create a Merchant input for a live made-to-order Playbook cell."""
+    settings = settings or get_settings()
+    cell_id = str(offer.get("id") or "").strip()
+    price = offer.get("price_gbp")
+    try:
+        amount = Decimal(str(price)).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError):
+        raise GoogleMerchantError("The curated Playbook offer has no valid published price.")
+    if not cell_id or not amount.is_finite() or amount <= 0:
+        raise GoogleMerchantError("The curated Playbook offer has no valid published price or identifier.")
+
+    segment = str(offer.get("segment") or "").strip()
+    tier = str(offer.get("tier") or "").strip()
+    name = str(offer.get("name") or "").strip()
+    title = " ".join(part for part in (segment, tier, "curated desktop PC", name) if part)
+    description_parts = [str(offer.get("description") or "").strip()]
+    if offer.get("use"):
+        description_parts.append(f"Designed for: {str(offer['use']).strip()}")
+    components = offer.get("components")
+    if isinstance(components, dict) and components:
+        description_parts.append("Published starting configuration: " + "; ".join(
+            f"{str(key).replace('_', ' ').title()}: {str(value).strip()}"
+            for key, value in components.items() if value
+        ))
+    description_parts.append("Made to order after purchase. Starting specification and price; customer-selected options may change the final configuration and total.")
+    description = _plain_text(" ".join(part for part in description_parts if part))
+    image_url = str(offer.get("image_url") or "").strip()
+    product_url = f"{settings.google_merchant_store_url.rstrip('/')}/curated/{cell_id}"
+    if not title or not description or not _public_https_url(image_url) or not _public_https_url(product_url):
+        raise GoogleMerchantError("The curated Playbook offer needs a title, description, public HTTPS product page and image.")
+    payload = {
+        "contentLanguage": settings.google_merchant_content_language,
+        "feedLabel": settings.google_merchant_feed_label,
+        "offerId": f"FF-CURATED-{cell_id}",
+        "productAttributes": {
+            "title": title[:150],
+            "description": description[:5000],
+            "link": product_url,
+            "imageLink": image_url,
+            "availability": "IN_STOCK",
+            "price": {"amountMicros": str(int(amount * 1_000_000)), "currencyCode": "GBP"},
+            "condition": "NEW",
+            "identifierExists": False,
+            "brand": "FlipFlop",
+            "googleProductCategory": "Electronics > Computers > Desktop Computers",
+            "excludedDestinations": ["Shopping_ads", "Display_ads", "Local_inventory_ads"],
+        },
     }
     fingerprint = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -293,12 +370,18 @@ class GoogleMerchantAPI:
         build: Any,
         image_urls: list[str] | None = None,
         availability: str = "IN_STOCK",
+        storefront_product: Any | None = None,
     ) -> MerchantSubmission:
         if not self.enabled_for_writes:
             raise GoogleMerchantError("Google Merchant writes are not enabled in this LIVE API environment.")
         product_id = getattr(build, "storefront_product_id", None)
         payload, fingerprint = product_input_for_build(
-            build, product_id, self.settings, image_urls, availability
+            build,
+            product_id,
+            self.settings,
+            image_urls,
+            availability,
+            storefront_product=storefront_product,
         )
         source_name = f"accounts/{self.account_id}/dataSources/{self.data_source_id}"
         response = await self._request(
@@ -317,6 +400,30 @@ class GoogleMerchantAPI:
             product_url=payload["productAttributes"]["link"],
             payload_hash=fingerprint,
             selected_images=selected_images,
+            response=response,
+        )
+
+    async def upsert_curated_offer(self, offer: dict[str, Any]) -> MerchantSubmission:
+        """Insert or replace the stable Merchant input for a live Playbook cell."""
+        if not self.enabled_for_writes:
+            raise GoogleMerchantError("Google Merchant writes are not enabled in this LIVE API environment.")
+        payload, fingerprint = product_input_for_curated_offer(offer, self.settings)
+        source_name = f"accounts/{self.account_id}/dataSources/{self.data_source_id}"
+        response = await self._request(
+            "POST",
+            f"/products/v1/accounts/{self.account_id}/productInputs:insert",
+            params={"dataSource": source_name},
+            body=payload,
+        )
+        input_name = str(response.get("name") or "") or (
+            f"accounts/{self.account_id}/productInputs/{payload['contentLanguage']}~{payload['feedLabel']}~{payload['offerId']}"
+        )
+        return MerchantSubmission(
+            offer_id=payload["offerId"],
+            input_name=input_name,
+            product_url=payload["productAttributes"]["link"],
+            payload_hash=fingerprint,
+            selected_images=[payload["productAttributes"]["imageLink"]],
             response=response,
         )
 
@@ -342,3 +449,4 @@ class GoogleMerchantAPI:
             if exc.status_code == 404:
                 return False
             raise
+

@@ -47,6 +47,36 @@ def test_product_input_uses_saved_price_public_page_and_selected_images(build, m
     assert len(fingerprint) == 64
 
 
+def test_product_input_matches_live_storefront_product(build, merchant_settings):
+    product = SimpleNamespace(
+        price=1499.95,
+        title="Curated Ryzen Gaming PC",
+        description="<p>Curated and tested for 1440p gaming.</p>",
+        hero_photo_url="https://cdn.theflipflop.shop/curated-2.jpg",
+    )
+
+    payload, _ = product_input_for_build(
+        build,
+        42,
+        merchant_settings,
+        storefront_product=product,
+    )
+
+    attrs = payload["productAttributes"]
+    assert attrs["price"] == {"amountMicros": "1499950000", "currencyCode": "GBP"}
+    assert attrs["title"] == "Curated Ryzen Gaming PC"
+    assert attrs["description"] == "Curated and tested for 1440p gaming."
+    assert attrs["imageLink"] == "https://cdn.theflipflop.shop/curated-2.jpg"
+    assert attrs["link"] == "https://www.theflipflop.shop/ready-to-ship/42"
+
+
+def test_product_input_does_not_use_ebay_price_when_storefront_price_is_missing(build, merchant_settings):
+    product = SimpleNamespace(price=None, title="Curated PC", description="On sale")
+
+    with pytest.raises(GoogleMerchantError, match="saved listing price"):
+        product_input_for_build(build, 42, merchant_settings, storefront_product=product)
+
+
 @pytest.mark.parametrize("availability", ["IN_STOCK", "OUT_OF_STOCK"])
 def test_availability_is_part_of_synced_product_input(build, merchant_settings, availability):
     payload, _ = product_input_for_build(build, 42, merchant_settings, availability=availability)
@@ -68,3 +98,4 @@ def test_product_input_rejects_sold_build(build, merchant_settings):
     build.status = "sold"
     with pytest.raises(GoogleMerchantError, match="Sold builds"):
         product_input_for_build(build, 42, merchant_settings)
+
