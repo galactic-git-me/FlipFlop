@@ -99,6 +99,7 @@ jobs:
         shell: pwsh
         env:
           FLIPFLOP_WORKTREE_REPO: ${{ vars.FLIPFLOP_WORKTREE_REPO }}
+          FLIPFLOP_DEV_STOREFRONT_REPO: ${{ vars.FLIPFLOP_DEV_STOREFRONT_REPO }}
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Deploying validated commit $env:EXPECTED_COMMIT to the Prometheus DEV host."
