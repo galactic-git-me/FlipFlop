@@ -62,6 +62,7 @@ export async function proxy(request: NextRequest) {
   if (pathname !== "/login" && !playwrightTestMode && (!session || !token)) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("reason", token ? "session_invalid" : "session_missing");
+    loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return clearLegacyAdminCookie(NextResponse.redirect(loginUrl));
   }
 

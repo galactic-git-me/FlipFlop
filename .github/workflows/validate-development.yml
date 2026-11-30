@@ -91,6 +91,9 @@ jobs:
               },
             });
             core.setOutput('check_run_id', String(check.data.id));
+      - name: Verify attached DEV runtime worktree recovery
+        shell: pwsh
+        run: ./scripts/testing/test_deploy_development_worktree.ps1
       - name: Deploy validated commit to DEV and verify runtime source
         id: deploy
         shell: pwsh
