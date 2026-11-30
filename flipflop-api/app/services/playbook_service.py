@@ -250,6 +250,7 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
     """Recalculate proposals from persisted catalogue facts without remote collection."""
     import asyncio
     from app.database import AsyncSessionLocal
+    pending_review_ids=[]
     # Exact-page captures may have supplied a current price after the previous
     # catalogue sync. Link those persisted offers before rebuilding so an
     # operator-triggered rebuild does not require another retailer scrape.
@@ -259,12 +260,39 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
         # links supplier captures. Commit those links before the slower
         # proposal rebuild so other refresh workers can make progress.
         await db.commit()
-        result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,catalogue_sync=catalogue_sync,maintain_live_offers=False),
+        result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,catalogue_sync=catalogue_sync,
+            maintain_live_offers=False,defer_compatibility=True),
             timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
+        # Compatibility and other persisted evidence must be reviewed by the
+        # scheduled worker after the proposal transaction commits. Do not keep
+        # the database transaction open while local inference is running.
+        pending_review_ids=[row['id'] for row in result['offers']
+            if (row.get('compatibility_review') or {}).get('status')=='review_pending']
+        parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
+        from app.services.playbook_mvp import restore_replacements_only
+        result['replacement_restoration']=await restore_replacements_only(db,parents,result['offers'])
+        replacement_ids=set(result['replacement_restoration']['restored'])
+        if replacement_ids:
+            from app.services.playbook_mvp import maintain_offers
+            maintenance=await maintain_offers(db,parents,[offer for offer in result['offers']
+                if offer.get('cell_id') in replacement_ids])
+            result['replacement_restoration']={**result['replacement_restoration'],**maintenance}
         await db.commit()
+    if pending_review_ids:
+        from app.services.playbook_compatibility_worker import run_pending_playbook_compatibility_reviews
+        review_summary={'claimed':0,'results':{}}
+        while review_summary['claimed']<len(pending_review_ids):
+            batch=await run_pending_playbook_compatibility_reviews(
+                min(3,len(pending_review_ids)-review_summary['claimed']))
+            review_summary['claimed']+=batch['claimed']
+            for status,count in batch['results'].items():
+                review_summary['results'][status]=review_summary['results'].get(status,0)+count
+            if not batch['claimed']:
+                break
+        result['compatibility_review']=review_summary
     return {'cells':result['cells'],'complete_hardware':result['complete_hardware'],
         'ready_for_approval':result['ready_for_approval'],'catalogue_sync':catalogue_sync,
-        'maintenance':result.get('maintenance'),
+        'maintenance':result.get('maintenance'),'replacement_restoration':result.get('replacement_restoration'),
         'published':bool((result.get('maintenance') or {}).get('published'))}
 
 
@@ -756,6 +784,10 @@ def _plausible_role_candidate(role,title):
                 and re.search(r'\b(?:am[45]|lga\s*\d{4,5}|atx|micro[- ]?atx|mini[- ]?itx)\b',text,re.I)))
         return board and not re.search(r'\b(?:socket\s+protector|tray\s+only|replacement\s+socket|cover\s+only|repair\s+kit)\b',text,re.I)
     if role=='ram':
+        # Keep laptop SO-DIMM listings from consuming the desktop RAM
+        # bestseller quota before the eligible top-ten range is selected.
+        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook)\b',text,re.I):
+            return False
         if re.search(r'\b(?:processor|motherboard|mainboard)\b',text,re.I):
             return False
         capacity=bool(re.search(r'\b\d+\s*gb\b|\b\d+\s*x\s*\d+\s*gb\b',text,re.I))
@@ -2867,7 +2899,7 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             return result
     from app.services.playbook_mvp import maintain_offers
     maintenance=(await maintain_offers(db,parents,offers) if maintain_live_offers else
-        {'published':[], 'paused':[], 'exceptions':[], 'skipped':'proposal_only_rebuild'})
+        {'published':[], 'restored':[], 'paused':[], 'exceptions':[], 'skipped':'proposal_only_rebuild'})
     return {'maintenance':maintenance,'catalogue_sync':sync,'cells':len(offers),'complete_hardware':sum(row['complete_hardware'] for row in offers),
         'ready_for_approval':sum(not row['blockers'] for row in offers),'offers':offers}
 

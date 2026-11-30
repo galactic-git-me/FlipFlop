@@ -663,6 +663,16 @@ async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_
         ))).scalar_one_or_none()
         from app.services.curated_publication import publication_snapshot, PublicationError
         try:
+            from app.services.playbook_mvp import audit_live_playbook_availability
+            parents = (await db.execute(select(Playbook))).scalars().all()
+            audit = await audit_live_playbook_availability(db, {row.name: row for row in parents})
+            if any(item['cell_id'] == definition['id'] for item in audit['paused']):
+                raise PublicationError('This Playbook cell is temporarily unavailable while its inventory is refreshed')
+            if segment and segment.is_live:
+                reason = await live_cell_source_blocker(db, segment)
+                if reason:
+                    await pause_live_cell_for_source_failure(db, segment, parents, definition, reason)
+                    raise PublicationError('This Playbook cell is temporarily unavailable while its inventory is refreshed')
             snapshot = publication_snapshot(definition, segment,
                 await public_playbook_slots(playbook_id, db), await public_list_cases(db))
         except PublicationError as exc:
@@ -739,7 +749,59 @@ async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_
                         "availability": variant.status,
                     })
             slot["variants_by_tier"] = {"budget": [], "mid": choices, "high": []}
-    return slots
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    return JSONResponse(content=jsonable_encoder(slots), headers={'Cache-Control': 'no-store'})
+
+
+async def live_cell_source_blocker(db, segment):
+    """Recheck exact supplier stock evidence on the customer request path."""
+    from sqlalchemy import select
+    from app.services.commercial_readiness import source_preview_many
+    from app.services.curated_build_policy import definitions
+    from app.services.playbook_mvp import live_cell_component_roles
+    definition = next((row for row in definitions()['builds']
+        if row['segment'] == segment.customer_type and row['tier'] == segment.budget_level), None)
+    if definition is None:
+        return 'The live cell has no authored definition'
+    selected = segment.components if isinstance(segment.components, dict) else {}
+    required, allowed_roles = live_cell_component_roles(definition, selected)
+    ids = [int(value) for value in selected.values() if str(value).isdigit()]
+    rows = (await db.execute(select(CatalogueVariant, Listing).join(
+        Listing, Listing.id == CatalogueVariant.listing_id).where(CatalogueVariant.id.in_(ids)))).all() if ids else []
+    if required-set(selected) or len(rows) != len(selected):
+        return 'A required component or catalogue link is missing'
+    if any(role not in allowed_roles for role in selected):
+        return 'The selected BOM no longer matches the authored requirements'
+    if any(variant.status != 'active' or getattr(listing.status, 'value', listing.status) != 'active'
+        for variant, listing in rows):
+        return 'A selected component or source listing is no longer active'
+    sources = await source_preview_many(db, [listing for _, listing in rows])
+    for _, listing in rows:
+        source = sources.get(listing.id) or {}
+        if not source.get('fresh') or not source.get('active_listing') or source.get('stock_status') != 'available':
+            return 'A selected component lacks fresh exact-source in-stock evidence'
+    return None
+
+
+async def pause_live_cell_for_source_failure(db, segment, parents, definition, reason):
+    from app.services.playbook_book import record_cell_event
+    before = {'is_live': True, 'availability_status': segment.availability_status, 'checkout_enabled': False}
+    segment.is_live = False
+    segment.availability_status = 'out_of_stock'
+    parent = next((row for row in parents if row.name == segment.customer_type), None)
+    if parent:
+        pricing = dict(parent.pricing_model or {})
+        policies = dict(pricing.get('commercial_cells') or {})
+        policy = dict(policies.get(definition['id']) or {})
+        policy['checkout_enabled'] = False
+        policies[definition['id']] = policy
+        parent.pricing_model = {**pricing, 'commercial_cells': policies}
+    record_cell_event(db, definition['id'], 'offer_paused', reason, before,
+        {'is_live': False, 'availability_status': 'out_of_stock', 'checkout_enabled': False}, 0)
+    await db.commit()
+    from app.services.playbook_service import enqueue_scheduled_playbook_rebuild
+    await enqueue_scheduled_playbook_rebuild('customer request detected stale Playbook inventory')
 
 
 class ProductCopyRequest(BaseModel):
@@ -771,10 +833,28 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
     from app.services.curated_build_policy import definitions, curated_slots
     from app.services.ship_naming import enrich_curated_build_with_ship_name
     from app.services.curated_media import media_urls
+    from fastapi.responses import JSONResponse
+    from app.services.playbook_mvp import audit_live_playbook_availability
+
+    parents = (await db.execute(select(Playbook))).scalars().all()
+    audit = await audit_live_playbook_availability(db, {row.name: row for row in parents})
     
     cell_segments = (await db.execute(select(CuratedBuildSegment).where(CuratedBuildSegment.is_live.is_(True)))).scalars().all()
     if not cell_segments:
-        return []
+        return JSONResponse(content=[], headers={'Cache-Control': 'no-store'})
+    still_live = []
+    definitions_by_key = {(row['segment'], row['tier']): row for row in definitions()['builds']}
+    for cell in cell_segments:
+        reason = await live_cell_source_blocker(db, cell)
+        if reason:
+            definition = definitions_by_key.get((cell.customer_type, cell.budget_level))
+            if definition:
+                await pause_live_cell_for_source_failure(db, cell, parents, definition, reason)
+            continue
+        still_live.append(cell)
+    cell_segments = still_live
+    if not cell_segments:
+        return JSONResponse(content=[], headers={'Cache-Control': 'no-store'})
     playbooks = await public_list_playbooks(db)
     cases = await public_list_cases(db)
     by_name = {p['name']: p for p in playbooks}
@@ -867,6 +947,8 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
             continue
         from app.services.curated_publication import publication_snapshot, PublicationError
         try:
+            if any(item['cell_id'] == definition['id'] for item in audit['paused']):
+                continue
             snapshot = publication_snapshot(definition, cell, catalogue.get(pb['id'], []), cases)
         except PublicationError:
             continue
@@ -887,7 +969,8 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
         build_data['listing_videos'] = [video for identity in (cell.bestseller_components or {}).values() if isinstance(identity, dict)
             for video in approved_videos_by_match.get((str(identity.get('category') or ''), str(identity.get('cpk') or '')), [])] if cell else []
         result.append(enrich_curated_build_with_ship_name(build_data))
-    return result
+    from fastapi.encoders import jsonable_encoder
+    return JSONResponse(content=jsonable_encoder(result), headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/software-options')
