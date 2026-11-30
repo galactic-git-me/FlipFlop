@@ -686,3 +686,59 @@ async def test_queued_rebuild_does_not_cancel_an_active_supplier_refresh(monkeyp
     finish.set()
     await asyncio.wait_for(task,timeout=1)
     assert run.status=='succeeded'
+
+
+
+def _price_review_offer(item_gbp, *, url='https://supplier.example/cpu', postage_verified=True):
+    pace_options={mode:[{'role':'cpu','variant_id':7,'sources':[{
+        'url':url,'item_gbp':str(item_gbp),'delivery_gbp':'0.00',
+        'postage_verified':postage_verified,
+    }]}] for mode in ('standard','fast_track','flexible')}
+    delivery_products={mode:{'recommended_price_gbp':'500.00'}
+        for mode in ('standard','fast_track','flexible')}
+    return {'component_pace_options':pace_options,'delivery_products':delivery_products}
+
+
+def test_landed_cost_change_at_five_percent_does_not_require_review():
+    before=_price_review_offer('100.00')
+    current=_price_review_offer('105.00')
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is False
+    assert result['changes']==[]
+
+
+def test_landed_cost_change_over_five_percent_requires_review_for_each_pace():
+    before=_price_review_offer('100.00')
+    current=_price_review_offer('105.01')
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is True
+    assert {row['mode'] for row in result['changes']}=={'standard','fast_track','flexible'}
+    assert all(row['review_reason']=='landed_cost_change_over_threshold' for row in result['changes'])
+    assert all(row['old_build_price_gbp']=='500.00' and row['new_build_price_gbp']=='500.00'
+        for row in result['changes'])
+
+
+def test_same_cost_supplier_listing_change_does_not_require_price_review():
+    before=_price_review_offer('100.00',url='https://supplier.example/old')
+    current=_price_review_offer('100.00',url='https://supplier.example/new')
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is False
+    assert result['changes']==[]
+
+
+def test_same_cost_component_variant_change_does_not_require_price_review():
+    before=_price_review_offer('100.00')
+    current=_price_review_offer('100.00')
+    for options in current['component_pace_options'].values():
+        options[0]['variant_id']=8
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is False
+    assert result['changes']==[]
+
+
+def test_unverified_postage_change_requires_review_even_when_item_move_is_small():
+    before=_price_review_offer('100.00',postage_verified=False)
+    current=_price_review_offer('101.00',postage_verified=False)
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is True
+    assert all(row['review_reason']=='landed_cost_evidence_incomplete' for row in result['changes'])

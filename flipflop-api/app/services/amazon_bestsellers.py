@@ -694,7 +694,7 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
     if not results["ok"]:
         results["reason"] = f"pagination_failed: {results['categories']}/{len(selected_lists)} lists completed, {results['errors']} errors"
     log.info("bestsellers.components_complete", **results)
-    if reconcile_catalogue and results["categories"]:
+    if reconcile_catalogue and results.get("ok") is True:
         from app.services.bestseller_catalogue_sync import sync_bestseller_catalogues
         from app.services.playbook_service import enqueue_scheduled_playbook_rebuild
         async with AsyncSessionLocal() as catalogue_db:

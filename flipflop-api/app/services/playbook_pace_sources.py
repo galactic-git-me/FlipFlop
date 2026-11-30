@@ -5,10 +5,10 @@ from sqlalchemy import select
 from app.services.commerce_pricing import FulfilmentMode
 
 
-_FALLBACK_ARRIVAL_ESTIMATES = {
-    'vendor_default', 'general_supplier_default', 'prime_default',
-    'saved_vendor_default', 'configured_vendor_default', 'owner_fallback',
-}
+
+
+_EXPLICIT_LISTING_ARRIVAL_ESTIMATES={'listing_estimate','retailer_page_displayed_estimate',
+    'retailer_page_estimate','structured_product_offer_calendar_days','structured_offer_calendar'}
 
 
 def _arrival_precedence(source):
@@ -19,7 +19,7 @@ def _arrival_precedence(source):
     """
     days=source.get('delivery_working_days')
     explicit=(isinstance(days,int) and not isinstance(days,bool) and days>=0
-        and source.get('delivery_estimate_source') not in _FALLBACK_ARRIVAL_ESTIMATES)
+        and source.get('delivery_estimate_source') in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES)
     try:
         observed=datetime.fromisoformat(str(source.get('observed_at') or '').replace('Z','+00:00'))
         if observed.tzinfo is None:
@@ -41,8 +41,8 @@ def _record_choice(choices,source):
 
 async def component_pace_sources(parts,policy,db):
     from app.services.playbook_service import (_current_suggested_supplier_source,
-        _supplier_arrival_estimate,_supplier_fact_is_approvable)
-    from app.services.playbook_commercial_quote import supplier_meets_delivery_commitment
+        _supplier_fact_is_approvable)
+
     from app.services.commercial_quote_evidence import supplier_identity
     from app.services.commerce_pricing import SupplierOffer,Condition,FulfilmentMode,supplier_allowed
     from app.models.commerce_evidence import SupplierOfferEvidence
@@ -84,8 +84,10 @@ async def component_pace_sources(parts,policy,db):
             if source:options.append(source)
         for source in options:
             if not _supplier_fact_is_approvable({**part,'source_url':source.get('url')},source):continue
-            days,estimate_source=_supplier_arrival_estimate(part,source)
-            entry={**source,'delivery_working_days':days,'delivery_estimate_source':estimate_source}
+            days=source.get('delivery_working_days')
+
+            entry={**source,'delivery_working_days':days,
+                'delivery_estimate_source':source.get('delivery_estimate_source')}
             _record_choice(choices,entry)
         key=(f"case:{part['case_catalogue_id']}" if part.get('role')=='case' and part.get('case_catalogue_id')
              else f"variant:{part['variant_id']}")
@@ -113,10 +115,11 @@ async def component_pace_sources(parts,policy,db):
                 'supplier_confidence':str(row.supplier_confidence),
                 'delivery_working_days':row.delivery_working_days,
                 'delivery_estimate_source':row.delivery_estimate_source}
-            if source['delivery_working_days'] is None:
-                days,estimate_source=_supplier_arrival_estimate(part,source)
-                source['delivery_working_days']=days
-                source['delivery_estimate_source']=estimate_source
+
+
+
+
+
             # The reviewed evidence row is the same source the quote engine
             # consumes, so it supersedes a duplicate Gem Radar card for this URL.
             _record_choice(choices,source)
@@ -152,15 +155,26 @@ async def component_pace_sources(parts,policy,db):
                 vendor=supplier_identity(source.get('source'),source['url'])
                 software=part['role'].startswith('os')
                 condition=Condition(source.get('condition') or 'new')
+                source_days=source.get('delivery_working_days')
+                if isinstance(source_days,bool) or (source_days is not None and not isinstance(source_days,int)):
+                    source_days=None
                 offer=SupplierOffer(vendor,source.get('channel') or ('software' if software else 'retail'),condition,
                     Decimal(source['item_gbp']),Decimal(source.get('delivery_gbp') or 0),Decimal(0),Decimal(0),
-                    source['observed_at'],bool(source.get('stock_confirmed',True)),True,source['delivery_working_days'],
+                    source['observed_at'],bool(source.get('stock_confirmed',True)),True,source_days,
                     Decimal(source.get('supplier_confidence') or '1'))
                 if not supplier_allowed(fulfilment,offer):continue
                 if policy is None:continue
-                if (source['delivery_working_days'] is None
-                        or source['delivery_working_days'] < 0):continue
-                if mode!='flexible' and not supplier_meets_delivery_commitment(source['delivery_working_days'],policy.modes[mode]):continue
+                days=source_days
+                if isinstance(days,bool) or (days is not None and not isinstance(days,int)):
+                    days=None
+                if days is not None and days < 0:continue
+                # Pace eligibility is listing-specific. Flexible carries no
+                # arrival cap or customer promise; the other modes require an
+                # explicit fresh listing ETA rather than a synthesized default.
+                if mode=='standard' and (days is None or days>5 or
+                        source.get('delivery_estimate_source') not in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES):continue
+                if mode=='fast_track' and (days is None or days>1 or
+                        source.get('delivery_estimate_source') not in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES):continue
                 eligible.append({k:source.get(k) for k in ('url','source','item_gbp','delivery_gbp','postage_verified',
                     'postage_assumption','delivery_working_days','delivery_estimate_source','observed_at','observation_id','fingerprint',
                     'listing_ends_at')})
