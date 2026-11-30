@@ -18,8 +18,9 @@ FlipFlop has two runtime environments, not three:
    success for a push to `dev`, the repository-scoped Windows runner deploys
    that exact commit to the DEV host using a reusable detached runtime
    worktree; the primary developer checkout is left untouched. It requires a
-   clean/current storefront checkout, starts the DEV API/admin/storefront, then
-   verifies the API and admin source SHA and storefront health. Manual workflow
+   clean/current storefront `origin/dev` checkout, starts the DEV API/admin/storefront, then
+   verifies API/admin source SHA, storefront source SHA, policy content and
+   public product/media readiness. Manual workflow
    dispatch validates without deploying.
    Feature work still requires an isolated preview environment.
 4. After DEV runtime verification, automation opens or updates a promotion PR

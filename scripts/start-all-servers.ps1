@@ -129,15 +129,11 @@ function Assert-DevCheckout {
     }
 }
 
-function Assert-DefaultBranchCheckout([string]$Path, [string]$Label) {
-    $defaultRef = (@(& git -C $Path symbolic-ref --quiet refs/remotes/origin/HEAD 2>$null) -join '').Trim()
-    if ($LASTEXITCODE -ne 0 -or $defaultRef -notmatch '^refs/remotes/origin/(.+)$') {
-        throw "Could not determine $Label's origin default branch; refusing to start mixed-source DEV."
-    }
-    $defaultBranch = $Matches[1]
+function Assert-StorefrontDevCheckout([string]$Path, [string]$Label) {
+    $defaultBranch = 'dev'
     $branch = (@(& git -C $Path branch --show-current 2>$null) -join '').Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -ne $defaultBranch) {
-        throw "$Label must use its origin default branch '$defaultBranch' for DEV. Current branch: $(if ($branch) { $branch } else { 'detached HEAD' }). No services or ports were changed."
+        throw "$Label must use its development branch '$defaultBranch' for DEV. Current branch: $(if ($branch) { $branch } else { 'detached HEAD' }). No services or ports were changed."
     }
     & git -C $Path fetch --quiet origin "${defaultBranch}:refs/remotes/origin/${defaultBranch}"
     if ($LASTEXITCODE -ne 0) { throw "Could not refresh $Label origin/$defaultBranch; refusing stale DEV startup." }
@@ -322,7 +318,7 @@ function Start-DevelopmentServer {
 }
 
 Assert-DevCheckout
-if (-not $NoFrontend) { Assert-DefaultBranchCheckout -Path $storefrontRoot -Label 'FlipFlop.shop storefront' }
+if (-not $NoFrontend) { Assert-StorefrontDevCheckout -Path $storefrontRoot -Label 'FlipFlop.shop storefront' }
 Assert-DevelopmentPrerequisites
 $sourceBranch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
 $sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'dev' } else { $sourceBranch }
@@ -417,7 +413,7 @@ if ($GemRadarStandalone) {
 }
 
 if (-not $NoAdmin) {
-    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- -p 4312 -H 127.0.0.1"
+    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p 4312 -H 127.0.0.1"
     $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port 4312 -Color Green
 }
 

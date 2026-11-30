@@ -21,6 +21,9 @@ function expectedRequestOrigin(request: NextRequest): string {
 // that can attach it to the outgoing request.
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  // Release probes need JSON source metadata, never a successful login page.
+  // This endpoint contains no credentials or customer/business data.
+  if (pathname === '/build-info' && request.method === 'GET') return NextResponse.next();
   // This switch exists only for local Playwright runs. Never let a deployment
   // environment setting disable the admin session checks.
   const playwrightTestMode =

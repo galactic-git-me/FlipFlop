@@ -27,7 +27,7 @@ public_router = APIRouter(prefix="/public", tags=["public-business-details"])
 storefront_public_router = APIRouter(prefix="/public", tags=["public-storefront-settings"])
 
 DEFAULT_TRUST_MESSAGES = [
-    {"title": "🛡️ Trust & Protection 🛡️", "text": "Buy with confidence! Free UK delivery, 28-day returns, 12-month flipflop warranty and insured shipping. We've got you covered!", "audience": "all", "expires_at": None, "enabled": True, "priority": False},
+    {"title": "🛡️ Trust & Protection 🛡️", "text": "Buy with confidence! Free UK delivery, clear build-specific return terms, 12-month flipflop warranty and insured shipping. We've got you covered!", "audience": "all", "expires_at": None, "enabled": True, "priority": False},
     {"title": "🖥️ Three Ways to Buy 🖥️", "text": "Your PC. Your rules! Choose Ready-to-Go, Curated-for-You or Built-by-You. Your perfect machine starts here!", "audience": "all", "expires_at": None, "enabled": True},
     {"title": "⚡ Delivery Flexibility ⚡", "text": "Need speed or want savings? Fast Track, Standard or Flexible delivery. You choose the pace, we'll handle the rest!", "audience": "all", "expires_at": None, "enabled": True},
     {"title": "🎨 Personalisation & 3D Builder 🎨", "text": "Don't just buy a PC. Make it yours! Customise every detail and see your dream machine come alive in our 3D builder!", "audience": "all", "expires_at": None, "enabled": True},

@@ -1831,6 +1831,7 @@ export default function BuildDetailPage() {
                     <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-400/80">{faq.category}</span>
                     <span className="mt-0.5 block text-sm font-semibold text-slate-100">{faq.question}</span>
                     <textarea
+                      readOnly={faq.id === 'returns'}
                       value={faqAnswerOverrides[faq.id] ?? faq.answer}
                       onChange={(event) => {
                         setFaqUsesDefaults(false);
@@ -1840,7 +1841,8 @@ export default function BuildDetailPage() {
                       aria-label={`Answer for ${faq.question}`}
                       className="mt-2 w-full resize-y rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-xs leading-relaxed text-slate-300 outline-none transition-colors focus:border-cyan-400/50 focus:ring-2 focus:ring-cyan-400/20"
                     />
-                    {faqAnswerOverrides[faq.id] !== undefined && (
+                    {faq.id === 'returns' && <span className="mt-1 block text-xs text-slate-400">Uses the saved build return window and shared customer policy. Update those settings to change this answer.</span>}
+                    {faq.id !== 'returns' && faqAnswerOverrides[faq.id] !== undefined && (
                       <button
                         type="button"
                         onClick={() => setFaqAnswerOverrides((current) => {
