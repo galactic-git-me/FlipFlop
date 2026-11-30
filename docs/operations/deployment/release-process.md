@@ -20,8 +20,10 @@ FlipFlop has two runtime environments, not three:
    worktree; the primary developer checkout is left untouched. It requires a
    clean/current storefront `origin/dev` checkout, starts the DEV API/admin/storefront, then
    verifies API/admin source SHA, storefront source SHA, policy content and
-   public product/media readiness. Manual workflow
-   dispatch validates without deploying.
+   public product/media readiness. Set `FLIPFLOP_DEV_STOREFRONT_REPO` to a
+   separate clean storefront checkout when preserving local changes in the
+   default sibling checkout. Manual workflow dispatch validates without
+   deploying.
    Feature work still requires an isolated preview environment.
 4. After DEV runtime verification, automation opens or updates a promotion PR
    from `dev` to `main` and queues auto-merge. The main PR's required `checks`

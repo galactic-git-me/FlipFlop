@@ -55,11 +55,16 @@ build on GitHub-hosted CI. After a successful push to `dev`, it uses the
 repository-scoped Windows runner labelled `flipflop-coding-cleanup` to run
 `scripts/deploy-development.ps1`. The script preserves the primary checkout,
 updates only its fixed detached runtime worktree to the exact validated
-`origin/dev` commit, requires the sibling storefront checkout to be clean and
-current, starts the DEV services, and verifies the API and admin report that
-SHA while the storefront responds. Manual workflow dispatch validates only and
-does not deploy. A missing/offline runner, runtime edits, or source mismatch
-leaves the deployment job pending or failed; it never overwrites local changes.
+`origin/dev` commit, and requires the selected storefront checkout to be clean
+and current. Set the repository Actions variable
+`FLIPFLOP_DEV_STOREFRONT_REPO` to a separate clean `FlipFlop.shop` checkout when
+the sibling checkout contains local work that must be preserved; when unset,
+the sibling checkout remains the default. Deployment validation and the DEV
+launcher use the same selected path. The workflow starts DEV services and
+verifies the API/admin source SHA plus storefront health. Manual workflow
+dispatch validates only and does not deploy. A missing/offline runner, runtime
+edits, or source mismatch leaves deployment pending or failed; it never
+overwrites local changes.
 
 After the exact DEV commit has passed its runtime check, open a pull request
 for `main` only when its tracked source tree matches `dev`. This PR and its
