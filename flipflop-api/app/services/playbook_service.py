@@ -290,6 +290,44 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
             if not batch['claimed']:
                 break
         result['compatibility_review']=review_summary
+        # Replacements that were awaiting a durable compatibility result were
+        # intentionally not restored during the proposal transaction above.
+        # Reload the saved reviews and re-run the narrow prior-live restoration
+        # gate now that the advisory worker has committed its result.
+        async with AsyncSessionLocal() as db:
+            parents={row.name:row for row in (await db.execute(select(Playbook).where(
+                Playbook.status=='active'))).scalars().all()}
+            proposals=(await db.execute(select(PlaybookProposal).where(
+                PlaybookProposal.status=='pending',PlaybookProposal.action=='UPDATE'))).scalars().all()
+            proposals_by_cell={}
+            for proposal in proposals:
+                data=proposal.proposed_data if isinstance(proposal.proposed_data,dict) else {}
+                cell_id=data.get('cell_id')
+                if cell_id and (proposal.demand_signals or {}).get('source')==SOURCE:
+                    proposals_by_cell[cell_id]=proposal
+            for offer in result['offers']:
+                proposal=proposals_by_cell.get(offer.get('cell_id'))
+                if proposal:
+                    data=proposal.proposed_data if isinstance(proposal.proposed_data,dict) else {}
+                    offer['compatibility_review']=deepcopy(data.get('compatibility_review') or {})
+            from app.services.playbook_mvp import restore_replacements_only
+            late_restoration=await restore_replacements_only(db,parents,result['offers'])
+            late_ids=set(late_restoration['restored'])
+            if late_ids:
+                from app.services.playbook_mvp import maintain_offers
+                maintenance=await maintain_offers(db,parents,[offer for offer in result['offers']
+                    if offer.get('cell_id') in late_ids])
+                late_restoration={**late_restoration,**maintenance}
+            await db.commit()
+            existing=result.get('replacement_restoration') or {'restored':[],'blocked':[]}
+            result['replacement_restoration']={
+                **existing,
+                'restored':list(dict.fromkeys(existing.get('restored',[])+late_restoration.get('restored',[]))),
+                'blocked':existing.get('blocked',[])+late_restoration.get('blocked',[]),
+                'published':late_restoration.get('published',[]),
+                'paused':late_restoration.get('paused',[]),
+                'exceptions':late_restoration.get('exceptions',[]),
+            }
     return {'cells':result['cells'],'complete_hardware':result['complete_hardware'],
         'ready_for_approval':result['ready_for_approval'],'catalogue_sync':catalogue_sync,
         'maintenance':result.get('maintenance'),'replacement_restoration':result.get('replacement_restoration'),

@@ -72,11 +72,11 @@ class AsyncMvpChecks(unittest.IsolatedAsyncioTestCase):
         second=next(row for row in definitions()["builds"] if row["segment"]==first["segment"] and row["id"]!=first["id"])
         rows=[first,second]
         parent=SimpleNamespace(id=1,pricing_model={"mvp_autonomy":{"profile":"matrix_mvp","enabled":True,"budget_ceilings":{row["id"]:1000 for row in rows}}})
-        offers=[{"cell_id":row["id"],"segment":row["segment"],"blockers":[],"revision_sha256":"a"*64,"delivery_products":{"standard":{"recommended_price_gbp":"900"}},"components":[{"source_url":"https://amazon.co.uk/product"}]} for row in rows]
+        offers=[{"cell_id":row["id"],"segment":row["segment"],"tier":row["tier"],"blockers":[],"revision_sha256":"a"*64,"delivery_products":{"standard":{"recommended_price_gbp":"900"}},"components":[{"source_url":"https://amazon.co.uk/product"}]} for row in rows]
         proposals=[SimpleNamespace(id=index+1,proposed_data={"cell_id":row["id"]},demand_signals={"source":SOURCE}) for index,row in enumerate(rows)]
         @asynccontextmanager
         async def savepoint():yield
-        db=SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda:SimpleNamespace(all=lambda:proposals))),refresh=AsyncMock(),begin_nested=savepoint)
+        db=SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda:SimpleNamespace(all=lambda:proposals),scalar_one_or_none=lambda:None)),refresh=AsyncMock(),begin_nested=savepoint)
         with patch("app.services.playbook_mvp.withdraw_unsafe_offers",new=AsyncMock(return_value=[])), patch("app.services.playbook_service.approve_proposal",new=AsyncMock(side_effect=[HTTPException(409,"Source changed"),{}])) as approve, patch("app.api.assets_admin.approve_variant_media",new=AsyncMock()) as photos, patch("app.api.assets_admin.publish_review_batch",new=AsyncMock()) as models:
             result=await maintain_offers(db,{first["segment"]:parent},offers)
             self.assertEqual(result["published"],[second["id"]])
