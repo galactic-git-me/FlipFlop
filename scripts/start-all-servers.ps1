@@ -13,6 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
 
 function Write-Host {
     [CmdletBinding()]
@@ -46,7 +47,7 @@ trap {
 }
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$storefrontRoot = Join-Path (Split-Path -Parent $projectRoot) 'FlipFlop.shop'
+$storefrontRoot = Resolve-DevStorefrontPath -RepositoryRoot $projectRoot
 $logsDir = Join-Path $projectRoot 'logs'
 $apiRoot = Join-Path $projectRoot 'flipflop-api'
 $launcherRunId = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
