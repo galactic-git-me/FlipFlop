@@ -52,8 +52,9 @@ def test_marketplace_build_portal_uses_recorded_delivery_when_reserve_is_deferre
         selected_faq_answer_overrides={},
         delivery_min_days=1,
         delivery_max_days=3,
+        return_days=30,
     )
-    monkeypatch.setattr(orders_api, "selected_faqs", lambda *_args: [])
+    monkeypatch.setattr(orders_api, "selected_faqs", lambda *_args, **_kwargs: [])
 
     hub = orders_api._manual_build_customer_hub(build, warranty_reserve=None)
 

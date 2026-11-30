@@ -1,4 +1,5 @@
 import json
+from app.services.customer_commitments import returns_summary
 import asyncio
 import re
 import uuid
@@ -728,8 +729,9 @@ def _description_with_selected_faqs(description: str, build: ManualBuild) -> str
         description,
         flags=re.DOTALL,
     )
-    items = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides)
-    return without_old + (render_ebay_faq_html(items) if items else "")
+    items = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days)
+    from app.services.customer_commitments import refresh_listing_policy
+    return refresh_listing_policy(without_old, build) + (render_ebay_faq_html(items) if items else "")
 
 _IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
@@ -1737,12 +1739,12 @@ async def get_build_faqs(build_id: int, db: AsyncSession = Depends(get_db)):
     if not build:
         raise HTTPException(404, "Build not found")
 
-    effective = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides)
+    effective = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days)
     return {
-        "bank": FAQ_BANK,
+        "bank": [{**faq, 'answer': returns_summary(build)} if faq['id'] == 'returns' else faq for faq in FAQ_BANK],
         "selected_ids": [item["id"] for item in effective],
         "uses_defaults": build.selected_faq_ids is None,
-        "answer_overrides": build.selected_faq_answer_overrides or {},
+        "answer_overrides": {**(build.selected_faq_answer_overrides or {}), 'returns': returns_summary(build)},
         "maximum": 10,
     }
 
@@ -1780,10 +1782,10 @@ async def update_build_faqs(
             await db.execute(select(Product).where(Product.id == build.storefront_product_id))
         ).scalar_one_or_none()
         if product:
-            product.selected_faqs = selected_faqs(build.id, body.selected_ids, cleaned_overrides)
+            product.selected_faqs = selected_faqs(build.id, body.selected_ids, cleaned_overrides, return_days=build.return_days)
     build.updated_at = datetime.utcnow()
     await db.flush()
-    return {"selected_ids": body.selected_ids, "answer_overrides": cleaned_overrides, "selected_faqs": selected_faqs(build.id, body.selected_ids, cleaned_overrides)}
+    return {"selected_ids": body.selected_ids, "answer_overrides": cleaned_overrides, "selected_faqs": selected_faqs(build.id, body.selected_ids, cleaned_overrides, return_days=build.return_days)}
 
 
 @router.get("/dispatch-zone")
@@ -6024,6 +6026,7 @@ async def list_on_storefront(
         product_result = await db.execute(select(Product).where(Product.id == build.storefront_product_id))
         product = product_result.scalar_one_or_none()
         if product:
+            was_listed = product.status == ProductStatus.LISTED
             product.price = body.price
             product.status = ProductStatus.LISTED
             product.hero_photo_url = build.hero_photo_url
@@ -6033,7 +6036,7 @@ async def list_on_storefront(
             product.item_specifics = _direct_storefront_item_specifics(build)
             product.platform_category_id = _PC_BUILD_PLATFORM_CATEGORY_ID
             product.platform_category_name = _PC_BUILD_PLATFORM_CATEGORY_NAME
-            product.selected_faqs = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides)
+            product.selected_faqs = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days)
             product.playbook_id = assignment.get("playbook_id")
             product.fulfilment_type = "prebuilt"
             product.handling_min_days = 1
@@ -6043,6 +6046,9 @@ async def list_on_storefront(
             await db.flush()
             from app.services.channel_listing_identity import save_confirmed_identity
             await save_confirmed_identity(db, build, "flipflop_shop", product.id, f"https://www.theflipflop.shop/ready-to-ship/{product.id}")
+            if not was_listed:
+                from app.services.growth_social import create_build_launch_drafts
+                await create_build_launch_drafts(db, product, build_id=product.build_id or build.id)
             return ListOnStorefrontResult(product_id=product.id, build_id=product.build_id, storefront_url=f"/ready-to-ship/{product.id}")
 
     orchestration_build = Build(
@@ -6067,7 +6073,7 @@ async def list_on_storefront(
         item_specifics=_direct_storefront_item_specifics(build),
         platform_category_id=_PC_BUILD_PLATFORM_CATEGORY_ID,
         platform_category_name=_PC_BUILD_PLATFORM_CATEGORY_NAME,
-        selected_faqs=selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides),
+        selected_faqs=selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days),
         playbook_id=assignment.get("playbook_id"),
         fulfilment_type="prebuilt",
         handling_min_days=1,
@@ -6085,6 +6091,8 @@ async def list_on_storefront(
 
     from app.services.channel_listing_identity import save_confirmed_identity
     await save_confirmed_identity(db, build, "flipflop_shop", product.id, f"https://www.theflipflop.shop/ready-to-ship/{product.id}")
+    from app.services.growth_social import create_build_launch_drafts
+    await create_build_launch_drafts(db, product, build_id=orchestration_build.id)
     return ListOnStorefrontResult(product_id=product.id, build_id=orchestration_build.id, storefront_url=f"/ready-to-ship/{product.id}")
 
 
@@ -6119,7 +6127,6 @@ async def withdraw_from_storefront(build_id: int, body: WithdrawStorefrontReques
     product.status = ProductStatus.WITHDRAWN
     product.updated_at = now
     product.reserved_until = None
-    product.checkout_addresses = None
 
     listing_result = await db.execute(
         select(ProductListing).where(

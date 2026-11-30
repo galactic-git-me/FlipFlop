@@ -73,7 +73,7 @@ const CLASSIFICATION_COLORS = ["#f97316", "#3b82f6", "#a78bfa", "#22c55e", "#eab
 const DEFAULTS: AppSettings = {
   approved_vendors: ["eBay UK", "Amazon UK", "AWD-IT", "Overclockers UK", "Scan", "Computer Orbit", "Bargain Hardware", "Newegg UK", "Ebuyer", "Very", "Vinted", "AliExpress", "PCPartPicker UK", "Google Shopping", "Currys", "Tesco", "CCL", "Box.co.uk", "Corsair UK", "Joybuy UK", "CPC Farnell", "CeX"],
   storefront_trust_messages: [
-    { title: '🛡️ Trust & Protection 🛡️', text: "Buy with confidence! Free UK delivery, 28-day returns, 12-month flipflop warranty and insured shipping. We've got you covered!", audience: 'all', expires_at: null, enabled: true, priority: false },
+    { title: '🛡️ Trust & Protection 🛡️', text: "Buy with confidence! Free UK delivery, clear build-specific return terms, 12-month flipflop warranty and insured shipping. We've got you covered!", audience: 'all', expires_at: null, enabled: true, priority: false },
     { title: '🖥️ Three Ways to Buy 🖥️', text: 'Your PC. Your rules! Choose Ready-to-Go, Curated-for-You or Built-by-You. Your perfect machine starts here!', audience: 'all', expires_at: null, enabled: true },
     { title: '⚡ Delivery Flexibility ⚡', text: "Need speed or want savings? Fast Track, Standard or Flexible delivery. You choose the pace, we'll handle the rest!", audience: 'all', expires_at: null, enabled: true },
     { title: '🎨 Personalisation & 3D Builder 🎨', text: "Don't just buy a PC. Make it yours! Customise every detail and see your dream machine come alive in our 3D builder!", audience: 'all', expires_at: null, enabled: true },
@@ -858,7 +858,7 @@ export default function SettingsPage() {
                 <span className="text-sm text-slate-300">Returns accepted (row 13/14)</span>
                 <Toggle checked={settings.returns_accepted} onChange={() => setSettings(p => ({ ...p, returns_accepted: !p.returns_accepted }))} />
               </div>
-              <label className="text-xs text-slate-500 block">Returns window (days)</label>
+              <label className="text-xs text-slate-500 block">Marketplace default return window (days) — saved builds retain their own window</label>
               <input
                 type="number"
                 min={14}

@@ -592,5 +592,185 @@
     "reason": "no_exact_official_pdf",
     "component": "Lian Li DAN Cases B4 Wood Edition Micro-ATX PC Case, Walnut/Black | 21.3L SFF chassis, 358mm 4-slot GPU, ATX/SFX PSU, 360mm A",
     "retry_after": "2026-12-25T17:59:13.248756"
+  },
+  "8941e5b888fcd40eb8bc1b48eee07212663488a502435e342bb73099b3209f0e": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "AMD Wraith Stealth Socket AM4 4-Pin Connector CPU Cooler with Aluminum Heatsink & 3.93-Inch Fan (Slim)",
+    "retry_after": "2026-12-25T19:34:28.244811"
+  },
+  "0ed06ef77d97318b47b24890cb2524cff4a5d159ec60796a859bfb12dcd6397c": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Thermalright Assassin X120 Refined SE CPU Air Cooler, 4 Heatpipes, TL-C12C PWM Fan, for AMD AM4/AM5 Intel 1700/1150/1151/1200",
+    "retry_after": "2026-12-25T19:34:28.244811"
+  },
+  "7960e7e625eaaf43011a18806c0de01b86c9acc9583c2f485d85193b5b4faaa6": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ARCTIC Liquid Freezer III Pro 360 A-RGB - AIO CPU Cooler, 3 x 120 mm Water Cooling, 38 mm Radiator, PWM Pump, VRM Fan, AMD AM",
+    "retry_after": "2026-12-25T19:34:28.244811"
+  },
+  "d63e424106bf010ab3bb556469e68f072d4bfff3126131d44030f74e8b14e8f4": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ARCTIC Liquid Freezer III Pro 360 - AIO CPU Cooler, 3 x 120 mm Water Cooling, 38 mm Radiator, PWM Pump, VRM Fan, AMD AM5/AM4,",
+    "retry_after": "2026-12-25T21:39:47.914380"
+  },
+  "f638b731e995ad0e554b8eb870b1772cffa8484615595fbf2b95ece45b1456b3": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Corsair NAUTILUS 360 RS LCD Liquid CPU Cooler \u2013 2.1\" IPS LCD Screen, 360mm AIO, Low-Noise, Daisy-Chain, Intel LGA 1851/1700,",
+    "retry_after": "2026-12-25T21:39:47.914380"
+  },
+  "b97fde3ab832d9da6ed8c57002f5a7af3afaa16985f2854148495801f7262314": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD Ryzensets 7 7800X3D Processor with 3D V Cache technology (integrated Radeon Graphics, 8 cores/16 threads, 120W TDP, AM5 S",
+    "retry_after": "2026-12-25T21:39:47.914380"
+  },
+  "38489795df22e315a1ba910b41f254847791261c826c0143a7cf6cb82424d193": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD Ryzensets 7 9700X Processor (8 Cores/16 Threads) 65W DTP, AM5 socket, 40MB Cache, Up to 5.5 GHz max boost frequency, no c",
+    "retry_after": "2026-12-26T01:08:59.266003"
+  },
+  "22534304d489fd333bfbcae53694c70dd2a0c3442734a76167bbb39d831818ff": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD Ryzensets 9 9950X Processor (integrated radeon graphics, 16 Cores/32 Threads, 170 W DTP, AM5 Socket, 80MB Cache, Up to 5.",
+    "retry_after": "2026-12-26T01:08:59.266003"
+  },
+  "5fb6b3fa8bf6454698c96fc72d56f2a76fb4d36cf51392824cdc28c31f8bd73a": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD RYZEN \u2122 7 9800X 3D Desktop Processor (8-core/16-thread, 104MB cache, up to 5.2 GHz max boost)",
+    "retry_after": "2026-12-26T01:08:59.266003"
+  },
+  "7a0083e9940ada4b9ff5b98ea45e17c29824637c39a7e6c8bf5b30e4d5d7a4e4": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD RYZEN\u2122 7 9850X3D",
+    "retry_after": "2026-12-26T03:35:40.004322"
+  },
+  "92f8c498f9a10d809889042cedc9b7d375146a66ef54220f64f5045043c1b3b2": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Intel Core Ultra 5 Processor 250K Plus, up to 5.3 GHz, LGA1851 Socket, PCIe 5.0, DDR5 Support, 125W TDP",
+    "retry_after": "2026-12-26T03:35:40.004322"
+  },
+  "690b4dd5c5c5723cec807a2f1a72a1b808a0c4e67ed45e061f47e4bfccfbcc7a": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Intel Core Ultra 7 Processor 270K Plus, up to 5.5 GHz, LGA1851 Socket, PCIe 5.0, DDR5 Support, 125W TDP",
+    "retry_after": "2026-12-26T03:35:40.004322"
+  },
+  "3486cb557f56be91904a6b6d141c062c4146b5b857fc4dcf0d47eb7a3359d607": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD Ryzen 7 5800X3D Processeur 10TH ANNIVERSARY (8 Cores/16 Threads, Socket AM4, 105W TDP, 100 Mo Cache, up to 4.5 GHz Freque",
+    "retry_after": "2026-12-26T06:53:16.067428"
+  },
+  "2deb93162c8ce57feaf50cbef0694c02802512bf3820fe18454d299f23f9ecf6": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS Prime Radeon RX 9070 XT White OC Edition 16GB GDDR6 Gaming Graphics Card (AMD Radeon RX9070XT RDNA 4, 2.5-Slot, PCIe 5.0",
+    "retry_after": "2026-12-26T06:53:16.067428"
+  },
+  "893f2356d0a362fc17f8f133678323c8c0c4715a034a7ff89ee74e43e8f2599f": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Gigabyte GeForce RTX 5080 GAMING OC 16G Graphics Card - 16GB GDDR7, 256bit, PCI-E 5.0, 2730MHz Core Clock, 3 x DisplayPort, 1",
+    "retry_after": "2026-12-26T06:53:16.067428"
+  },
+  "fd4e5ec79a6e5af65cd26f4b4b81c27e55deff78cf451b4315cb92d9e7229760": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "AMD Ryzensets 9 9900X Processor (radeon graphics integrated, 12 Cores/24 Threads, 120W DTP, AM5 Socket, 76MB Cache, Up to 5.6",
+    "retry_after": "2026-12-27T10:39:08.110822"
+  },
+  "dfa9a82a5674abe4bb54dafe2c02b1e56ba2ca7f75c159ce4b728edf79d383d4": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS GeForce RTX 3050 6G DUAL OC Gaming Graphics Card - 1537MHz Boost Clock, GDDR6, PCIe Gen 4, DLSS 2, 3 x DP v1.4a, 1 x HDM",
+    "retry_after": "2026-12-27T10:39:08.110822"
+  },
+  "9b644c87db8af93e935579dbf45d0d29b52ce7b74122c1db66638116591f3e65": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI GeForce RTX 5050 8G VENTUS 2X OC Graphics Card - RTX 5050 GPU, 8GB GDDR6 (20Gbps/128-bit), PCIe 5.0 - DUAL-Fan Thermal De",
+    "retry_after": "2026-12-27T10:39:08.110822"
+  },
+  "22b2c428730e3ec472dc050fe288c9497ea5d98d54637beeca447a0d61fb7f0c": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "PowerColor Reaper AMD Radeon RX 9070 16GB GDDR6 Graphics Card",
+    "retry_after": "2026-12-27T11:15:46.318049"
+  },
+  "489b3a1dc2dbaf5dba930b78bea98feda8d092e2e42eedcf0aa41aaa71281a75": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI GeForce RTX 5050 8G SHADOW 2X OC Graphics Card - RTX 5050 GPU, 8GB GDDR6 (20Gbps/128-bit), PCIe 5.0 - DUAL-Fan Thermal De",
+    "retry_after": "2026-12-27T11:15:46.318049"
+  },
+  "1d3406876acc5cf273365e7729075ea46c80eb825cd281afc68b9640be986c0c": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI B550M PRO-VDH WIFI Motherboard M-ATX - Ryzen 5000, AM4, DDR4, Wi-Fi 6",
+    "retry_after": "2026-12-27T11:15:46.318049"
+  },
+  "eeaf9cf7d7b730e7da59563c7230adc9513c152f7ed69fa245b09d790e327bc3": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI B850 GAMING PLUS WIFI6E Motherboard, ATX - Supports AMD Ryzen 9000/8000 / 7000 Processors, AM5 - DDR5 Memory Boost 8200+",
+    "retry_after": "2026-12-27T11:20:03.831934"
+  },
+  "567d0531b3307a40cfde5f3aa73ce9658522c9aa71817008b5401d2305a77cd2": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS ROG STRIX B550-F GAMING WIFI II ATX Motherboard Socket AM4 AMD B550 Chipset -90MB19V0-M0EAY0",
+    "retry_after": "2026-12-27T11:20:03.831934"
+  },
+  "a5f69d689ae1d4103a17cb2172e504ed274f6b455efb3543bc55600cc4ec0bd7": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator Motherboard | PCIe\u00ae 5.0 x16, 16+2+2 power stages, DDR5, dual USB4\u00ae",
+    "retry_after": "2026-12-27T11:20:03.831934"
+  },
+  "b7237e863f7d1fd242194ff15564b810a4d13f7708593e8e995293bf3e9df0fa": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "NZXT H9 Flow RGB+ - Dual-Chamber ATX PC Case - Black",
+    "retry_after": "2026-12-27T18:54:09.074925"
+  },
+  "70ee347fcd4c095cc6c044598bbbd746a0e921a1caa31b29a7478daacb13e4e2": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "CiT F3 Gaming PC Case \u2013 Micro-ATX Computer Case with Mesh Front & Tempered Glass Side Panels - 3 x 120mm ARGB Fans Included -",
+    "retry_after": "2026-12-27T18:54:09.074925"
+  },
+  "0d75962e481e1c8e49265332b1dfabd6f539f58df9e80c44c4c6c0abcc74f17a": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR 3500X LX-R RGB iCUE LINK Panoramic Mid-Tower PC Case \u2013 3x Pre-Installed LX120-R RGB Fans, Includes iCUE LINK System H",
+    "retry_after": "2026-12-27T18:54:09.074925"
+  },
+  "3ec5d77f59ef55a9e44e3d931c599c729f11222bf133ca9a1fb4d0132cefa389": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Sapphire technology Pulse AMD Radeon RX 9060 XT Gaming OC, 16GB Dual HDMI-DP",
+    "retry_after": "2026-12-27T19:46:50.287459"
+  },
+  "56cb0e5a18a000bcbcb086f3b415a8f060ebac462f81c337f0146ff52bba39c7": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS ROG Crosshair X870E Hero, AMD ATX motherboard, 18+2+2 power stages, DDR5 slots, PCIe 5.0 with full support for next-gen",
+    "retry_after": "2026-12-27T19:46:50.287459"
+  },
+  "a2b6f2f8229f6a9a187825030473746fc476b84c656a917bdd194e4c5fe5bb98": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS PRIME X870-P WIFI AMD ATX motherboard, 14+2+1(80A) power stages,PCIe 5.0 x16 slot with full support for next-gen graphic",
+    "retry_after": "2026-12-27T19:46:50.287459"
   }
 }
