@@ -50,7 +50,9 @@ Write-Host "[DEV] Push received for commit $ExpectedCommit; validating exact ori
 function Invoke-Git([string[]]$Arguments, [string]$WorkingDirectory = $repo) {
     $output = & git -C $WorkingDirectory @Arguments 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed in $WorkingDirectory`: $($output -join "`n")" }
-    return ($output -join "`n").Trim()
+    # Preserve leading spaces: `git status --porcelain` encodes the first
+    # status column there, and the runtime-cache allowlist parses both columns.
+    return ($output -join "`n").TrimEnd()
 }
 
 if ([System.IO.Path]::GetFullPath((Invoke-Git @('rev-parse', '--show-toplevel'))).TrimEnd('\') -ine $repo) {

@@ -12,7 +12,19 @@ def returns_summary(build=None) -> str:
     days = return_window_days(build)
     text = read_policies()['policies']['returns']['content']
     if days > 14:
-        text = re.sub(r'within 14 days (after|of) delivery', f'within {days} days after delivery', text, flags=re.I)
+        text, replacements = re.subn(
+            r'within\s+\d+\s+days?\s+(?:after|of)\s+delivery',
+            f'within {days} days after delivery',
+            text,
+            flags=re.I,
+        )
+        if not replacements:
+            text = (
+                f'This specific build has an extended cancellation notice period '
+                f'of {days} days after delivery. If the general policy below states '
+                f'a shorter period, this longer period applies to this build.\n\n'
+                + text
+            )
     return text
 
 
