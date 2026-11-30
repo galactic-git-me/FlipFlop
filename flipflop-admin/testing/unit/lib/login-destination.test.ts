@@ -16,6 +16,7 @@ describe("safe login destination", () => {
     "https://attacker.example/",
     "//attacker.example/",
     "/\\attacker.example/",
+    "/internal/..//attacker.example/",
   ])("falls back to admin home for unsafe destination %s", (requestedPath) => {
     expect(safeLoginDestination(requestedPath, origin)).toBe("/");
   });

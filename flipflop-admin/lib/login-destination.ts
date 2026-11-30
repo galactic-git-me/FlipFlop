@@ -3,7 +3,10 @@ export function safeLoginDestination(requestedPath: string | null, origin: strin
 
   try {
     const candidate = new URL(requestedPath, origin);
-    if (candidate.origin !== origin) return "/";
+    // URL normalization can produce a protocol-relative-looking pathname even
+    // when the parsed origin matches; returning that path would escape when
+    // passed to location.replace().
+    if (candidate.origin !== origin || candidate.pathname.startsWith("//")) return "/";
     return `${candidate.pathname}${candidate.search}${candidate.hash}`;
   } catch {
     return "/";
