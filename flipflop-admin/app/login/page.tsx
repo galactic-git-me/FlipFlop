@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { safeLoginDestination } from "@/lib/login-destination";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -34,9 +35,15 @@ export default function LoginPage() {
         return;
       }
 
+      // Return to the internal page the operator requested. Resolve against this
+      // origin and reject cross-origin URLs so the login flow cannot be used as
+      // an open redirect.
+      const requestedPath = new URLSearchParams(window.location.search).get("next");
+      const destination = safeLoginDestination(requestedPath, window.location.origin);
+
       // Force a fresh document request so proxy.ts verifies the cookie just issued
       // by the route handler before rendering any protected page.
-      window.location.replace("/");
+      window.location.replace(destination);
     } catch {
       setError("Could not reach the server. Is the backend running?");
     } finally {
