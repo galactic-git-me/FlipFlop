@@ -103,7 +103,6 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     if ($unexpectedRuntimeChanges.Count -gt 0) {
         throw "DEV runtime worktree has local changes; preserving them and refusing deployment: $runtime"
     }
-    if (-not [string]::IsNullOrWhiteSpace((Invoke-Git @('branch', '--show-current') $runtime))) { throw 'DEV runtime worktree must remain detached.' }
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
     foreach ($runtimeStatePath in $changedRuntimeStatePaths) {
         $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
@@ -114,7 +113,8 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
     if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
-    if ($runtimeHead -cne $ExpectedCommit) { Invoke-Git @('checkout', '--detach', $ExpectedCommit) $runtime | Write-Host }
+    . (Join-Path $PSScriptRoot 'lib\Ensure-DetachedDevelopmentWorktree.ps1')
+    Ensure-DetachedDevelopmentWorktree -RuntimePath $runtime -ExpectedCommit $ExpectedCommit | Write-Host
 }
 
 function Ensure-Junction([string]$Target, [string]$Source) {
