@@ -82,17 +82,20 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     if (-not $runtimeIsRegistered) { throw "Runtime path exists but is not a registered worktree; refusing to modify it: $runtime" }
-    $runtimeStatePath = 'flipflop-api/data/component-manual-discovery.json'
+    $runtimeStatePaths = @(
+        'flipflop-api/data/component-manual-discovery.json'
+        'flipflop-api/data/ai_generated_builds.json'
+    )
     $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
     $unexpectedRuntimeChanges = @()
-    $hasGeneratedRuntimeState = $false
+    $changedRuntimeStatePaths = @()
     foreach ($entry in ($runtimeStatus -split "`r?`n")) {
         if ([string]::IsNullOrWhiteSpace($entry)) { continue }
         if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
         $changeCode = $entry.Substring(0, 2)
         $changePath = $entry.Substring(3).Trim('"')
-        if ($changePath -ceq $runtimeStatePath -and $changeCode -ceq ' M') {
-            $hasGeneratedRuntimeState = $true
+        if ($runtimeStatePaths -ccontains $changePath -and $changeCode -ceq ' M') {
+            $changedRuntimeStatePaths += $changePath
             continue
         }
         $unexpectedRuntimeChanges += $entry
@@ -102,7 +105,7 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     }
     if (-not [string]::IsNullOrWhiteSpace((Invoke-Git @('branch', '--show-current') $runtime))) { throw 'DEV runtime worktree must remain detached.' }
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
-    if ($hasGeneratedRuntimeState) {
+    foreach ($runtimeStatePath in $changedRuntimeStatePaths) {
         $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
         $targetStateBlob = Invoke-Git @('rev-parse', "$($ExpectedCommit):$runtimeStatePath") $runtime
         if ($currentStateBlob -cne $targetStateBlob) {
