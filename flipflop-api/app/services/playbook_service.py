@@ -2847,7 +2847,7 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
         previous=next((row for row in history if (row.demand_signals or {}).get('source')==SOURCE
             and (row.proposed_data or {}).get('cell_id')==definition['id']),None)
         unchanged=bool(previous and (previous.proposed_data or {}).get('revision_sha256')==offer['revision_sha256'])
-        if unchanged and previous.status!='pending':
+        if unchanged and previous.status=='approved':
             # A previously approved offer can be paused by the source watchdog.
             # If its supplier evidence recovers without changing the commercial
             # revision, recreate a pending review proposal so restoration still
@@ -2860,6 +2860,11 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             if not (managed.get('approved_revision_sha256') and paused_segment and not paused_segment.is_live):
                 offers.append(offer)
                 continue
+        elif unchanged and previous.status!='pending':
+            # Preserve an operator's explicit rejection (or other resolved
+            # state); only an approved offer may enter recovery review again.
+            offers.append(offer)
+            continue
         from app.services.compatibility_llm_review import compatibility_evidence_fingerprint
         cached_review=(previous.proposed_data or {}).get('compatibility_review') if previous else None
         reuse_review=bool(cached_review and cached_review.get('validation_version') in {8,9} and (defer_compatibility
