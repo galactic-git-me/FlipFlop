@@ -2848,8 +2848,18 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             and (row.proposed_data or {}).get('cell_id')==definition['id']),None)
         unchanged=bool(previous and (previous.proposed_data or {}).get('revision_sha256')==offer['revision_sha256'])
         if unchanged and previous.status!='pending':
-            offers.append(offer)
-            continue
+            # A previously approved offer can be paused by the source watchdog.
+            # If its supplier evidence recovers without changing the commercial
+            # revision, recreate a pending review proposal so restoration still
+            # passes the same compatibility and approval gates.
+            from app.models.curated_build_segment import CuratedBuildSegment
+            managed=((parent.pricing_model or {}).get('managed_offers') or {}).get(definition['id']) or {}
+            paused_segment=(await db.execute(select(CuratedBuildSegment).where(
+                CuratedBuildSegment.customer_type==definition['segment'],
+                CuratedBuildSegment.budget_level==definition['tier']))).scalar_one_or_none()
+            if not (managed.get('approved_revision_sha256') and paused_segment and not paused_segment.is_live):
+                offers.append(offer)
+                continue
         from app.services.compatibility_llm_review import compatibility_evidence_fingerprint
         cached_review=(previous.proposed_data or {}).get('compatibility_review') if previous else None
         reuse_review=bool(cached_review and cached_review.get('validation_version') in {8,9} and (defer_compatibility

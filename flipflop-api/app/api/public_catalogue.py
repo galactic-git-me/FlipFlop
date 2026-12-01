@@ -836,12 +836,10 @@ async def public_product_copy(body: ProductCopyRequest, db: AsyncSession = Depen
         raise HTTPException(status_code=503, detail="Product details are temporarily unavailable. Please try again.") from exc
 
 
-@router.get('/curated-builds')
 async def public_curated_builds(db: AsyncSession = Depends(get_db)):
     from app.services.curated_build_policy import definitions, curated_slots
     from app.services.ship_naming import enrich_curated_build_with_ship_name
     from app.services.curated_media import media_urls
-    from fastapi.responses import JSONResponse
     from app.services.playbook_mvp import audit_live_playbook_availability
 
     parents = (await db.execute(select(Playbook))).scalars().all()
@@ -849,7 +847,7 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
     
     cell_segments = (await db.execute(select(CuratedBuildSegment).where(CuratedBuildSegment.is_live.is_(True)))).scalars().all()
     if not cell_segments:
-        return JSONResponse(content=[], headers={'Cache-Control': 'no-store'})
+        return []
     still_live = []
     definitions_by_key = {(row['segment'], row['tier']): row for row in definitions()['builds']}
     for cell in cell_segments:
@@ -862,7 +860,7 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
         still_live.append(cell)
     cell_segments = still_live
     if not cell_segments:
-        return JSONResponse(content=[], headers={'Cache-Control': 'no-store'})
+        return []
     playbooks = await public_list_playbooks(db)
     cases = await public_list_cases(db)
     by_name = {p['name']: p for p in playbooks}
@@ -977,8 +975,16 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
         build_data['listing_videos'] = [video for identity in (cell.bestseller_components or {}).values() if isinstance(identity, dict)
             for video in approved_videos_by_match.get((str(identity.get('category') or ''), str(identity.get('cpk') or '')), [])] if cell else []
         result.append(enrich_curated_build_with_ship_name(build_data))
+    return result
+
+
+@router.get('/curated-builds')
+async def public_curated_builds_endpoint(db: AsyncSession = Depends(get_db)):
+    """Keep HTTP cache policy at the route boundary; internal callers get a list."""
     from fastapi.encoders import jsonable_encoder
-    return JSONResponse(content=jsonable_encoder(result), headers={'Cache-Control': 'no-store'})
+    from fastapi.responses import JSONResponse
+    builds = await public_curated_builds(db)
+    return JSONResponse(content=jsonable_encoder(builds), headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/software-options')
