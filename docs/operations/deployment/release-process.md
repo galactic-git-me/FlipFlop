@@ -20,8 +20,10 @@ FlipFlop has two runtime environments, not three:
    worktree; the primary developer checkout is left untouched. It requires a
    clean/current storefront `origin/dev` checkout, starts the DEV API/admin/storefront, then
    verifies API/admin source SHA, storefront source SHA, policy content and
-   public product/media readiness. Manual workflow
-   dispatch validates without deploying.
+   public product/media readiness. Set `FLIPFLOP_DEV_STOREFRONT_REPO` to a
+   separate clean storefront checkout when preserving local changes in the
+   default sibling checkout. Manual workflow dispatch validates without
+   deploying.
    Feature work still requires an isolated preview environment.
 4. After DEV runtime verification, automation opens or updates a promotion PR
    from `dev` to `main` and queues auto-merge. The main PR's required `checks`
@@ -29,10 +31,14 @@ FlipFlop has two runtime environments, not three:
    source parity and runs repository checks. This prevents a newer, not-yet-
    deployed DEV commit from being promoted by an older open PR.
 5. When the promotion PR merges, automation tags that exact merge commit with
-   the next `vMAJOR.MINOR.PATCH` version. The tag starts release checks and the
-   LIVE deployment workflow. Release and deployment checks verify that the tag
-   is on `main`, matches current `origin/dev`, and is associated with the
-   merged, passing promotion PR.
+   the next `vMAJOR.MINOR.PATCH` version using the job-scoped `GITHUB_TOKEN`.
+   Because tag pushes made with that token do not start another workflow, the
+   tag job explicitly dispatches release checks and the LIVE deployment
+   workflow. Release and deployment checks verify that the tag is on `main`,
+   matches current `origin/dev`, and is associated with the merged, passing
+   promotion PR. The dispatch supplies the workflow confirmation input only
+   after those promotion gates pass; production-environment reviewers, when
+   configured, remain an additional gate.
 6. LIVE deployment verifies the tagged source, reruns release checks, builds
    the admin bundle, deploys to Andromeda and verifies the running API source
    SHA and dependent service health. It labels the merged PR `deployed-live`.
