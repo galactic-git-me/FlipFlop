@@ -64,6 +64,36 @@ def test_product_input_rejects_non_public_image(build, merchant_settings):
         product_input_for_build(build, 42, merchant_settings, ["http://localhost/image.jpg"])
 
 
+def test_product_input_uses_original_photos_when_channel_derivatives_are_selected(build, merchant_settings):
+    payload, _ = product_input_for_build(
+        build,
+        42,
+        merchant_settings,
+        [
+            "https://www.theflipflop.shop/api/uploads/channel-images/missing/marketplace-v1.jpg",
+            "https://www.theflipflop.shop/api/uploads/channel-images/missing/marketplace-v1.jpg",
+        ],
+    )
+
+    attrs = payload["productAttributes"]
+    assert attrs["imageLink"] == "https://cdn.theflipflop.shop/hero-2.jpg"
+    assert attrs["additionalImageLinks"] == ["https://cdn.theflipflop.shop/build-2.jpg"]
+
+
+def test_product_input_rewrites_stale_condition_paragraph_to_saved_condition(build, merchant_settings):
+    build.generated_description = (
+        "<p>Condition: New (other) — opened packaging / tested only</p>"
+        "<p>Newly assembled and fully tested custom gaming PC.</p>"
+    )
+
+    payload, _ = product_input_for_build(build, 42, merchant_settings)
+
+    assert payload["productAttributes"]["condition"] == "USED"
+    assert payload["productAttributes"]["description"].startswith(
+        "Condition: Used. Newly assembled and fully tested"
+    )
+
+
 def test_product_input_rejects_sold_build(build, merchant_settings):
     build.status = "sold"
     with pytest.raises(GoogleMerchantError, match="Sold builds"):
