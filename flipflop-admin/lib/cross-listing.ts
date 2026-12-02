@@ -60,7 +60,7 @@ export interface CrossListingSource {
   currency: "GBP";
   quantity: number;
   condition: string;
-  status: "live" | "draft" | "sold" | "ended" | "unavailable" | "failed";
+  status: "live" | "draft" | "preview" | "sold" | "ended" | "cancelled" | "unavailable" | "failed";
   url: string | null;
   updatedAt: string;
   error?: string | null;
@@ -79,6 +79,30 @@ export interface ChannelCapability {
   canEnd: boolean;
   note: string;
   officialReference: string;
+}
+
+export type ManualChannelOutcome =
+  | { status: "preview"; message: string; url: string }
+  | { status: "manual_action_required"; message: string };
+
+export function manualChannelOutcome(
+  development: boolean,
+  label: string,
+  note: string,
+  previewUrl?: string
+): ManualChannelOutcome {
+  if (development) {
+    if (!previewUrl) throw new Error("A development preview URL is required.");
+    return {
+      status: "preview",
+      message: `${label} development preview prepared. No external marketplace was contacted.`,
+      url: previewUrl,
+    };
+  }
+  return {
+    status: "manual_action_required",
+    message: `${note} Open the Codex handoff to create a new listing in Chrome from the canonical listing pack.`,
+  };
 }
 
 export interface CrossListingJobResult {
@@ -100,14 +124,16 @@ const sourceStatus = (
   build: ManualBuild,
   source: SourcePlatform
 ): CrossListingSource["status"] => {
-  if (build.status === "sold") return "sold";
   if (source === "ebay_uk") {
     if (build.ebay_listing_status === "active" || build.ebay_live)
       return "live";
+    if (build.status === "sold") return "sold";
     if (build.ebay_listing_status === "draft") return "draft";
     if (build.ebay_listing_status === "ended") return "ended";
     return "unavailable";
   }
+  if (build.ebay_listing_status === "active") return "unavailable";
+  if (build.status === "sold") return "sold";
   if (build.status === "in_progress" && !build.storefront_product_id)
     return "draft";
   return build.storefront_product_id
@@ -158,7 +184,7 @@ export function canonicalFromBuild(build: ManualBuild): CanonicalListing {
     // price has been set.
     price: build.ebay_price ?? build.last_evaluation?.mid ?? null,
     currency: "GBP",
-    quantity: build.status === "sold" ? 0 : 1,
+    quantity: build.status === "sold" && build.ebay_listing_status !== "active" ? 0 : 1,
     condition: build.ebay_condition || "Used",
     images: photos,
     specifications: specifications(build),
@@ -219,7 +245,7 @@ export function sourcesFromBuild(build: ManualBuild): CrossListingSource[] {
       currency: "GBP",
       quantity: listing.quantity,
       condition: listing.condition,
-      status: sourceStatus(build, "flipflop_shop"),
+      status: build.ebay_listing_status === "active" ? "ended" : sourceStatus(build, "flipflop_shop"),
       url: null,
       updatedAt: build.updated_at,
       listing,
@@ -231,7 +257,9 @@ export function sourcesFromBuild(build: ManualBuild): CrossListingSource[] {
 export function capabilities(
   ebayConnected: boolean,
   amazonConnected = false,
-  amazonMessage?: string
+  amazonMessage?: string,
+  googleConnected = false,
+  googleMessage?: string
 ): ChannelCapability[] {
   return [
     {
@@ -267,10 +295,10 @@ export function capabilities(
       maxImages: 12,
       mode: "manual",
       connected: false,
-      canPublish: false,
-      canUpdate: false,
-      canEnd: false,
-      note: "Codex publishes through Chrome using local credentials and the saved seller pack, then saves the confirmed vendor URL.",
+      canPublish: true,
+      canUpdate: true,
+      canEnd: true,
+      note: "Codex uses Chrome and local seller credentials to create, update, relist or end the listing, then saves the confirmed vendor URL.",
       officialReference: "https://www.onbuy.com/gb/sell/",
     },
     {
@@ -295,10 +323,10 @@ export function capabilities(
       maxImages: 10,
       mode: "manual",
       connected: false,
-      canPublish: false,
-      canUpdate: false,
-      canEnd: false,
-      note: "Codex completes the seller workflow in Chrome using the seller pack. Account, category and delivery eligibility are checked before publication.",
+      canPublish: true,
+      canUpdate: true,
+      canEnd: true,
+      note: "Codex uses Chrome and local seller credentials to create, update, relist or end the listing. Account, category and delivery eligibility are checked before publication.",
       officialReference: "https://www.facebook.com/business/help/",
     },
     {
@@ -307,17 +335,26 @@ export function capabilities(
       maxImages: 20,
       mode: "manual",
       connected: false,
-      canPublish: false,
-      canUpdate: false,
-      canEnd: false,
-      note: "Codex completes the seller workflow in Chrome. Seller and product eligibility must permit the listing; restrictions are reported as blocked jobs.",
+      canPublish: true,
+      canUpdate: true,
+      canEnd: true,
+      note: "Codex uses Chrome and local seller credentials to create, update, relist or end eligible listings. Seller or product restrictions are reported as blocked jobs.",
       officialReference: "https://www.vinted.co.uk/help",
     },
     {
-      channel: "google_shopping", label: "Google Shopping", maxImages: 10,
-      mode: "manual", connected: false, canPublish: false, canUpdate: false, canEnd: false,
-      note: "Codex uses Merchant Center in Chrome. A verified merchant account and approved products are required; submissions are not marked live while awaiting approval.",
-      officialReference: "https://merchants.google.com/",
+      channel: "google_shopping",
+      label: "Google Shopping",
+      maxImages: 10,
+      mode: googleConnected ? "api" : "not_connected",
+      connected: googleConnected,
+      canPublish: googleConnected,
+      canUpdate: googleConnected,
+      canEnd: googleConnected,
+      note: googleConnected
+        ? "Submit this live FlipFlop.shop product through Merchant API. After submission, the app syncs it while Google reviews eligibility and Shopping visibility."
+        : googleMessage || "Connect a verified Google Merchant Center account and Merchant API service account. Google controls free-listing eligibility.",
+      officialReference:
+        "https://developers.google.com/merchant/api/guides/products/add-manage",
     },
   ];
 }

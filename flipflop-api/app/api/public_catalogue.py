@@ -647,7 +647,17 @@ async def public_list_cases(db: AsyncSession = Depends(get_db)):
 
 
 @router.get('/playbooks/{playbook_id}/curated-slots')
-async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_db), build_id: str | None = None):
+async def public_curated_slots_endpoint(
+    playbook_id: int, db: AsyncSession = Depends(get_db), build_id: str | None = None,
+):
+    """Apply HTTP cache policy without changing the list contract used internally."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    slots=await public_curated_slots(playbook_id,db,build_id)
+    return JSONResponse(content=jsonable_encoder(slots),headers={'Cache-Control':'no-store'})
+
+
+async def public_curated_slots(playbook_id: int, db: AsyncSession, build_id: str | None = None):
     from app.services.curated_build_policy import curated_slots, definitions
     definition = None
     if build_id:
@@ -663,6 +673,16 @@ async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_
         ))).scalar_one_or_none()
         from app.services.curated_publication import publication_snapshot, PublicationError
         try:
+            from app.services.playbook_mvp import audit_live_playbook_availability
+            parents = (await db.execute(select(Playbook))).scalars().all()
+            audit = await audit_live_playbook_availability(db, {row.name: row for row in parents})
+            if any(item['cell_id'] == definition['id'] for item in audit['paused']):
+                raise PublicationError('This Playbook cell is temporarily unavailable while its inventory is refreshed')
+            if segment and segment.is_live:
+                reason = await live_cell_source_blocker(db, segment)
+                if reason:
+                    await pause_live_cell_for_source_failure(db, segment, parents, definition, reason)
+                    raise PublicationError('This Playbook cell is temporarily unavailable while its inventory is refreshed')
             snapshot = publication_snapshot(definition, segment,
                 await public_playbook_slots(playbook_id, db), await public_list_cases(db))
         except PublicationError as exc:
@@ -742,6 +762,56 @@ async def public_curated_slots(playbook_id: int, db: AsyncSession = Depends(get_
     return slots
 
 
+async def live_cell_source_blocker(db, segment):
+    """Recheck exact supplier stock evidence on the customer request path."""
+    from sqlalchemy import select
+    from app.services.commercial_readiness import source_preview_many
+    from app.services.curated_build_policy import definitions
+    from app.services.playbook_mvp import live_cell_component_roles
+    definition = next((row for row in definitions()['builds']
+        if row['segment'] == segment.customer_type and row['tier'] == segment.budget_level), None)
+    if definition is None:
+        return 'The live cell has no authored definition'
+    selected = segment.components if isinstance(segment.components, dict) else {}
+    required, allowed_roles = live_cell_component_roles(definition, selected)
+    ids = [int(value) for value in selected.values() if str(value).isdigit()]
+    rows = (await db.execute(select(CatalogueVariant, Listing).join(
+        Listing, Listing.id == CatalogueVariant.listing_id).where(CatalogueVariant.id.in_(ids)))).all() if ids else []
+    if required-set(selected) or len(rows) != len(selected):
+        return 'A required component or catalogue link is missing'
+    if any(role not in allowed_roles for role in selected):
+        return 'The selected BOM no longer matches the authored requirements'
+    if any(variant.status != 'active' or getattr(listing.status, 'value', listing.status) != 'active'
+        for variant, listing in rows):
+        return 'A selected component or source listing is no longer active'
+    sources = await source_preview_many(db, [listing for _, listing in rows])
+    for _, listing in rows:
+        source = sources.get(listing.id) or {}
+        if not source.get('fresh') or not source.get('active_listing') or source.get('stock_status') != 'available':
+            return 'A selected component lacks fresh exact-source in-stock evidence'
+    return None
+
+
+async def pause_live_cell_for_source_failure(db, segment, parents, definition, reason):
+    from app.services.playbook_book import record_cell_event
+    before = {'is_live': True, 'availability_status': segment.availability_status, 'checkout_enabled': False}
+    segment.is_live = False
+    segment.availability_status = 'out_of_stock'
+    parent = next((row for row in parents if row.name == segment.customer_type), None)
+    if parent:
+        pricing = dict(parent.pricing_model or {})
+        policies = dict(pricing.get('commercial_cells') or {})
+        policy = dict(policies.get(definition['id']) or {})
+        policy['checkout_enabled'] = False
+        policies[definition['id']] = policy
+        parent.pricing_model = {**pricing, 'commercial_cells': policies}
+    record_cell_event(db, definition['id'], 'offer_paused', reason, before,
+        {'is_live': False, 'availability_status': 'out_of_stock', 'checkout_enabled': False}, 0)
+    await db.commit()
+    from app.services.playbook_service import enqueue_scheduled_playbook_rebuild
+    await enqueue_scheduled_playbook_rebuild('customer request detected stale Playbook inventory')
+
+
 class ProductCopyRequest(BaseModel):
     variant_id: int | None = Field(default=None, gt=0)
     case_id: int | None = Field(default=None, gt=0)
@@ -766,13 +836,29 @@ async def public_product_copy(body: ProductCopyRequest, db: AsyncSession = Depen
         raise HTTPException(status_code=503, detail="Product details are temporarily unavailable. Please try again.") from exc
 
 
-@router.get('/curated-builds')
 async def public_curated_builds(db: AsyncSession = Depends(get_db)):
     from app.services.curated_build_policy import definitions, curated_slots
     from app.services.ship_naming import enrich_curated_build_with_ship_name
     from app.services.curated_media import media_urls
+    from app.services.playbook_mvp import audit_live_playbook_availability
+
+    parents = (await db.execute(select(Playbook))).scalars().all()
+    audit = await audit_live_playbook_availability(db, {row.name: row for row in parents})
     
     cell_segments = (await db.execute(select(CuratedBuildSegment).where(CuratedBuildSegment.is_live.is_(True)))).scalars().all()
+    if not cell_segments:
+        return []
+    still_live = []
+    definitions_by_key = {(row['segment'], row['tier']): row for row in definitions()['builds']}
+    for cell in cell_segments:
+        reason = await live_cell_source_blocker(db, cell)
+        if reason:
+            definition = definitions_by_key.get((cell.customer_type, cell.budget_level))
+            if definition:
+                await pause_live_cell_for_source_failure(db, cell, parents, definition, reason)
+            continue
+        still_live.append(cell)
+    cell_segments = still_live
     if not cell_segments:
         return []
     playbooks = await public_list_playbooks(db)
@@ -782,9 +868,8 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
     result = []
     segment_by_cell = {(row.customer_type.casefold(), row.budget_level.casefold()): row for row in cell_segments}
     approved_rows = (await db.execute(text("""
-        WITH latest AS (
-            SELECT DISTINCT ON (category, asin) category, asin, title, url,
-                image_url, rank, cpk, captured_at
+        WITH latest_ids AS (
+            SELECT DISTINCT ON (category, asin) id
             FROM amazon_bestseller_observations
             ORDER BY category, asin, captured_at DESC
         )
@@ -795,7 +880,8 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
             COALESCE(m.url, a.url) AS listing_url,
             COALESCE(m.image_url, a.image_url) AS listing_image_url,
             COALESCE(m.source, 'amazon') AS listing_source
-        FROM latest a
+        FROM latest_ids latest
+        JOIN amazon_bestseller_observations a ON a.id = latest.id
         JOIN curated_bestseller_reviews r
             ON r.category = a.category AND r.cpk = COALESCE(a.cpk, 'asin:' || a.asin)
             AND r.status = 'approved'
@@ -867,6 +953,8 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
             continue
         from app.services.curated_publication import publication_snapshot, PublicationError
         try:
+            if any(item['cell_id'] == definition['id'] for item in audit['paused']):
+                continue
             snapshot = publication_snapshot(definition, cell, catalogue.get(pb['id'], []), cases)
         except PublicationError:
             continue
@@ -888,6 +976,15 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
             for video in approved_videos_by_match.get((str(identity.get('category') or ''), str(identity.get('cpk') or '')), [])] if cell else []
         result.append(enrich_curated_build_with_ship_name(build_data))
     return result
+
+
+@router.get('/curated-builds')
+async def public_curated_builds_endpoint(db: AsyncSession = Depends(get_db)):
+    """Keep HTTP cache policy at the route boundary; internal callers get a list."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    builds = await public_curated_builds(db)
+    return JSONResponse(content=jsonable_encoder(builds), headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/software-options')

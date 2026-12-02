@@ -1,4 +1,5 @@
 import json
+from app.services.customer_commitments import returns_summary
 import asyncio
 import re
 import uuid
@@ -13,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 from urllib.parse import urlparse
 import shutil
+import statistics
 import httpx
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Literal
@@ -22,19 +24,25 @@ from starlette.background import BackgroundTask
 from jose import jwt
 from pydantic import AnyHttpUrl, BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text, or_
+from sqlalchemy import select, text, or_, func, case
 from app.database import AsyncSessionLocal, get_db
 from app.models.manual_build import ManualBuild
 from app.models.getting_started_job import GettingStartedJob
 from app.models.ai_setup_purchase import AISetupPurchase
 from app.models.component_manual import ComponentManual
 from app.models.app_settings import AppSettings
+from app.models.channel_listing import ChannelListing
+from app.models.browser_listing_job import BrowserListingJob
+from app.models.listing_publish_event import ListingPublishEvent
 from app.models.gem_radar_intelligence import ComponentRatingEvent, PreferredComponent
 from app.models.build import Build, BuildType, BuildStatus
-from app.models.product import Product, ProductType, ProductStatus
+from app.models.product import Product, ProductType, ProductStatus, ProductListing, ProductListingStatus, ListingChannel, WithdrawalReason
 from app.models.order import Order, OrderStatus
 from app.models.playbook import Playbook
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
+from app.models.gem_radar_listing_cpk import GemRadarListingCpk
+from app.models.gem_radar_sold_observation import GemRadarSoldObservation
+from app.models.listing import Listing, ListingStatus
 from app.models.inventory import InventoryItem
 from app.models.inventory_allocation import InventoryAllocation
 from app.models.price_alert import PriceAlert
@@ -110,10 +118,14 @@ from app.services.parcel2go_booking import (
 )
 from app.services.ebay_shipping_fulfillment import mark_order_shipped, EbayShippingFulfillmentError
 from app.services.ebay_listing_withdraw import withdraw_listing_by_sku, EbayListingWithdrawError
-from app.services.cross_channel_guard import withdraw_storefront_for_sold_build
+from app.services.cross_channel_guard import (
+    withdraw_storefront_for_sold_build,
+    withdraw_google_for_sold_build,
+)
 from app.services.meshy_generation import generate_multi_image_asset
 from app.services.product_faqs import FAQ_BANK, FAQ_BY_ID, selected_faqs, render_ebay_faq_html
 from app.services import pricing_engine
+from app.services.gem_build_names import ASTRONOMICAL_BUILD_NAMES, choose_gem_build_name
 from app.services.email_service import (
     send_dispatched_guest_portal_email,
     send_shipment_update_email,
@@ -373,6 +385,7 @@ class GemSpotlightDraftInput(BaseModel):
     listing_ids: list[int] = Field(min_length=8, max_length=8)
     build_name: str = Field(min_length=2, max_length=300)
     concept: Literal["best", "cheapest", "highest_end", "most_profitable", "most_popular"] = "best"
+    platform: Literal["AM4", "AM5"] | None = None
 
 
 _AI_BUILD_CATEGORY_SLOTS = {
@@ -716,8 +729,9 @@ def _description_with_selected_faqs(description: str, build: ManualBuild) -> str
         description,
         flags=re.DOTALL,
     )
-    items = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides)
-    return without_old + (render_ebay_faq_html(items) if items else "")
+    items = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days)
+    from app.services.customer_commitments import refresh_listing_policy
+    return refresh_listing_policy(without_old, build) + (render_ebay_faq_html(items) if items else "")
 
 _IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
@@ -1289,7 +1303,7 @@ async def create_gem_spotlight_draft(body: GemSpotlightDraftInput, db: AsyncSess
         raise HTTPException(422, "Choose one distinct Gem for each required component")
 
     active_listing_ids = await get_active_buy_it_now_listing_ids(db)
-    spotlight = await get_gem_spotlight(db, active_listing_ids)
+    spotlight = await get_gem_spotlight(db, active_listing_ids, body.platform.casefold() if body.platform else None)
     selected_concept = (spotlight.get("builds", {}).get(body.concept) or {})
     if {(selected_concept.get("gems", {}).get(category) or {}).get("id") for category in required_categories} != set(body.listing_ids):
         raise HTTPException(409, "The Gem selection has changed. Refresh the Gem-based pre-builds page before creating the draft.")
@@ -1305,6 +1319,20 @@ async def create_gem_spotlight_draft(body: GemSpotlightDraftInput, db: AsyncSess
         raise HTTPException(409, "One or more displayed Gems are no longer active. Refresh the Sourcing page and try again.")
     if any(float(item.delivered_price or 0) <= 0 for item in rows):
         raise HTTPException(409, "A selected Gem no longer has a valid delivered price. Refresh the Sourcing page and try again.")
+
+    existing_builds = (await db.execute(
+        select(ManualBuild.name, ManualBuild.evidence_data).where(ManualBuild.creation_method == "gem_spotlight")
+    )).all()
+    used_names = set()
+    known_astronomy_names = {name.casefold() for name in ASTRONOMICAL_BUILD_NAMES}
+    for existing_name, evidence_data in existing_builds:
+        spotlight_data = (evidence_data or {}).get("sourcing_spotlight", {})
+        assigned_name = spotlight_data.get("astronomy_name")
+        if assigned_name:
+            used_names.add(assigned_name)
+        if existing_name and existing_name.casefold() in known_astronomy_names:
+            used_names.add(existing_name)
+    astronomy_name = choose_gem_build_name(used_names)
 
     components = [
         {
@@ -1324,7 +1352,7 @@ async def create_gem_spotlight_draft(body: GemSpotlightDraftInput, db: AsyncSess
     ]
     estimated_parts_cost = round(sum(component["price_paid"] for component in components), 2)
     build = ManualBuild(
-        name=body.build_name.strip(),
+        name=astronomy_name,
         creation_method="gem_spotlight",
         components=components,
         total_cost=0,
@@ -1332,6 +1360,8 @@ async def create_gem_spotlight_draft(body: GemSpotlightDraftInput, db: AsyncSess
             "sourcing_spotlight": {
                 "created_at": datetime.utcnow().isoformat(),
                 "concept": body.concept,
+                "platform": body.platform,
+                "astronomy_name": astronomy_name,
                 "candidate_listing_ids": [by_category[category].listing_id for category in required_categories],
                 "estimated_parts_cost_gbp": estimated_parts_cost,
                 "compatibility_status": "not_checked",
@@ -1399,6 +1429,244 @@ async def list_builds(include_archived: bool = False, db: AsyncSession = Depends
             )
         )
     return summaries
+
+
+@router.get("/sold-alerts")
+async def list_sold_build_alerts(db: AsyncSession = Depends(get_db)):
+    """Small, local database read for the authenticated admin shell sale alert."""
+    builds = (await db.execute(
+        select(ManualBuild).where(
+            ManualBuild.status == "sold",
+            ManualBuild.dispatch_status.notin_(("dispatched", "delivered")),
+        )
+        .order_by(ManualBuild.updated_at.desc(), ManualBuild.id.desc())
+    )).scalars().all()
+    build_ids = [build.id for build in builds]
+    latest_sales = {}
+    if build_ids:
+        events = (await db.execute(
+            select(ChannelListing.manual_build_id, ChannelListing.channel, ListingPublishEvent)
+            .join(ListingPublishEvent, ListingPublishEvent.channel_listing_id == ChannelListing.id)
+            .where(
+                ChannelListing.manual_build_id.in_(build_ids),
+                ListingPublishEvent.event_type.in_(
+                    ("sale_confirmed", "seller_state_confirmed", "manual_status_override")
+                ),
+            )
+            .order_by(ListingPublishEvent.created_at.desc(), ListingPublishEvent.id.desc())
+        )).all()
+        for build_id, channel, event in events:
+            if event.event_type == "seller_state_confirmed" and (event.event_metadata or {}).get("state") != "sold":
+                continue
+            if event.event_type == "manual_status_override" and (event.event_metadata or {}).get("status") != "sold":
+                continue
+            latest_sales.setdefault(build_id, (channel, event))
+
+    refund_reviews = {}
+    withdrawn_channels = {}
+    if build_ids:
+        channel_rows = (await db.execute(select(ChannelListing).where(
+            ChannelListing.manual_build_id.in_(build_ids),
+        ).order_by(ChannelListing.id.desc()))).scalars().all()
+        for row in channel_rows:
+            if row.status in {"withdrawn", "withdrawal_pending"}:
+                withdrawn_channels.setdefault(row.manual_build_id, []).append({
+                    "channel": row.channel,
+                    "status": row.status,
+                })
+        lifecycle_events = (await db.execute(
+            select(ChannelListing.manual_build_id, ListingPublishEvent)
+            .join(ListingPublishEvent, ListingPublishEvent.channel_listing_id == ChannelListing.id)
+            .where(
+                ChannelListing.manual_build_id.in_(build_ids),
+                ListingPublishEvent.event_type.in_(("refund_detected", "refund_relist_decision")),
+            )
+            .order_by(ListingPublishEvent.id.asc())
+        )).all()
+        for build_id, event in lifecycle_events:
+            metadata = event.event_metadata or {}
+            if metadata.get("order_id") != next((b.ebay_order_id for b in builds if b.id == build_id), None):
+                continue
+            if event.event_type == "refund_detected":
+                refund_reviews[build_id] = {"event": event, "metadata": metadata, "decision": None}
+            elif build_id in refund_reviews:
+                refund_reviews[build_id]["decision"] = event
+
+    settings_row = None
+    if any(build.ebay_order_id for build in builds):
+        settings_row = (await db.execute(
+            select(AppSettings).where(AppSettings.name == "default")
+        )).scalar_one_or_none()
+
+    alerts = []
+    for build in builds:
+        sale = latest_sales.get(build.id)
+        channel = sale[0] if sale else None
+        metadata = (sale[1].event_metadata or {}) if sale else {}
+        if not channel and build.ebay_order_id:
+            # Older eBay sales can predate the listing event trail. The saved
+            # order ID is written only after the Fulfillment API confirms it.
+            channel = "ebay_uk"
+            metadata = {
+                "seller_account": settings_row.ebay_seller_username if settings_row else None,
+                "external_listing_id": build.ebay_listing_id,
+                "listing_url": build.ebay_listing_url,
+                "order_id": build.ebay_order_id,
+                "sale_price": build.sale_price_actual,
+                "currency": "GBP",
+                "source": "saved_ebay_fulfillment_order",
+            }
+        alerts.append({
+            "id": build.id,
+            "name": build.name,
+            "creation_method": build.creation_method or "manual",
+            "total_cost": build.total_cost,
+            "ebay_price": build.ebay_price,
+            "component_count": len(build.components or []),
+            "status": build.status,
+            "dispatch_status": build.dispatch_status,
+            "updated_at": build.updated_at,
+            "sale_channel": channel or metadata.get("channel"),
+            "sale_account": metadata.get("seller_account"),
+            "sale_order_id": metadata.get("order_id"),
+            "sale_listing_url": metadata.get("listing_url") or (build.ebay_listing_url if channel == "ebay_uk" else None),
+            "sale_price": metadata.get("sale_price") or build.sale_price_actual,
+            "sale_currency": metadata.get("currency") or "GBP",
+            "sale_source": metadata.get("source") or ("sale_confirmed_event" if sale else None),
+            "sale_event_id": sale[1].id if sale else None,
+            "sale_confirmed_at": sale[1].created_at if sale else None,
+            "refund_review": ({
+                "required": review["decision"] is None or review["decision"].id < review["event"].id,
+                "detected_at": review["event"].created_at,
+                "order_payment_status": review["metadata"].get("order_payment_status"),
+                "refunds": review["metadata"].get("refunds", []),
+            } if (review := refund_reviews.get(build.id)) else None),
+            "withdrawn_channels": withdrawn_channels.get(build.id, []),
+        })
+    return alerts
+
+
+class EBayRefundReviewDecision(BaseModel):
+    decision: Literal["relist", "keep_offline", "not_full_refund"]
+
+
+@router.post("/{build_id}/refund-review")
+async def decide_ebay_refund_review(
+    build_id: int,
+    body: EBayRefundReviewDecision,
+    admin: AdminUser = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record an owner decision after a completed eBay refund is detected.
+
+    Reopening inventory requires the owner's explicit confirmation that the
+    refund was full. Choosing relist only sends the owner to Cross-listing; it
+    never publishes to a marketplace by itself.
+    """
+    build = (await db.execute(select(ManualBuild).where(
+        ManualBuild.id == build_id,
+    ).with_for_update())).scalar_one_or_none()
+    if not build:
+        raise HTTPException(404, "Build not found")
+    if not build.ebay_order_id or build.status != "sold":
+        raise HTTPException(409, "This build has no unresolved sold eBay order to review")
+
+    lifecycle = (await db.execute(
+        select(ChannelListing.manual_build_id, ListingPublishEvent)
+        .join(ListingPublishEvent, ListingPublishEvent.channel_listing_id == ChannelListing.id)
+        .where(
+            ChannelListing.manual_build_id == build.id,
+            ListingPublishEvent.event_type.in_(("refund_detected", "refund_relist_decision")),
+        )
+        .order_by(ListingPublishEvent.id.asc())
+    )).all()
+    latest_refund = None
+    latest_decision = None
+    for _, event in lifecycle:
+        metadata = event.event_metadata or {}
+        if metadata.get("order_id") != build.ebay_order_id:
+            continue
+        if event.event_type == "refund_detected":
+            latest_refund = event
+        elif event.event_type == "refund_relist_decision":
+            latest_decision = event
+    if latest_refund is None or (latest_decision and latest_decision.id > latest_refund.id):
+        raise HTTPException(409, "There is no new completed refund awaiting a decision")
+
+    now = datetime.utcnow()
+    if body.decision in {"relist", "keep_offline"}:
+        build.status = "built"
+        build.dispatch_status = "refunded"
+        build.relist_enabled = False
+        build.next_recreate_at = None
+        build.ebay_listing_status = "unknown"
+        build.ebay_listing_status_checked_at = None
+        build.updated_at = now
+        if body.decision == "relist":
+            ebay_rows = (await db.execute(select(ChannelListing).where(
+                ChannelListing.manual_build_id == build.id,
+                ChannelListing.channel.in_(("ebay_uk", "ebay")),
+            ))).scalars().all()
+            for row in ebay_rows:
+                row.status = "ended"
+
+    db.add(ListingPublishEvent(
+        channel_listing_id=latest_refund.channel_listing_id,
+        event_type="refund_relist_decision",
+        message=f"Owner reviewed the completed eBay refund: {body.decision}.",
+        event_metadata={
+            "build_id": build.id,
+            "order_id": build.ebay_order_id,
+            "listing_id": str((latest_refund.event_metadata or {}).get("listing_id") or build.ebay_listing_id or ""),
+            "refund_event_id": latest_refund.id,
+            "decision": body.decision,
+            "actor_id": getattr(admin, "id", None),
+            "at": now.isoformat(),
+        },
+    ))
+    await db.commit()
+    return {"ok": True, "decision": body.decision, "build_status": build.status}
+
+
+@router.post("/{build_id}/reconcile-ebay-relist")
+async def reconcile_ebay_relist(
+    build_id: int,
+    admin: AdminUser = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read eBay's exact-SKU offer and persist a confirmed replacement listing."""
+    build = (await db.execute(select(ManualBuild).where(
+        ManualBuild.id == build_id,
+    ).with_for_update())).scalar_one_or_none()
+    if not build:
+        raise HTTPException(404, "Build not found")
+    if not build.ebay_sku:
+        raise HTTPException(409, "This build has no eBay SKU to match a relisted offer")
+    from app.config import get_settings
+    from app.services.ebay_relisted_listing import find_active_listing_for_sku
+    from app.services.ebay_token_manager import get_valid_ebay_access_token
+    settings = get_settings()
+    environment = settings.ebay_listing_environment
+    try:
+        token = await get_valid_ebay_access_token(environment, db=db)
+        listing = await find_active_listing_for_sku(build.ebay_sku, token, environment)
+    except Exception as exc:
+        log.warning("manual_build.relist_reconcile_failed", build_id=build.id, error=str(exc))
+        raise HTTPException(502, "Could not verify a live eBay offer for this build") from exc
+    if not listing:
+        return {"ok": True, "relisted": False, "reason": "no_active_exact_sku_offer"}
+    if str(listing["listing_id"]) == str(build.ebay_listing_id):
+        return {"ok": True, "relisted": False, "reason": "original_listing_still_active"}
+    from app.services.channel_sync import record_relisted_channel
+    try:
+        await record_relisted_channel(db, build, channel="ebay_uk",
+            external_listing_id=listing["listing_id"], listing_url=listing["listing_url"],
+            source="admin_reconciliation")
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    await db.commit()
+    return {"ok": True, "relisted": True, **listing, "build_id": build.id}
 
 
 @router.get("/deletion-audit")
@@ -1471,12 +1739,12 @@ async def get_build_faqs(build_id: int, db: AsyncSession = Depends(get_db)):
     if not build:
         raise HTTPException(404, "Build not found")
 
-    effective = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides)
+    effective = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days)
     return {
-        "bank": FAQ_BANK,
+        "bank": [{**faq, 'answer': returns_summary(build)} if faq['id'] == 'returns' else faq for faq in FAQ_BANK],
         "selected_ids": [item["id"] for item in effective],
         "uses_defaults": build.selected_faq_ids is None,
-        "answer_overrides": build.selected_faq_answer_overrides or {},
+        "answer_overrides": {**(build.selected_faq_answer_overrides or {}), 'returns': returns_summary(build)},
         "maximum": 10,
     }
 
@@ -1514,10 +1782,10 @@ async def update_build_faqs(
             await db.execute(select(Product).where(Product.id == build.storefront_product_id))
         ).scalar_one_or_none()
         if product:
-            product.selected_faqs = selected_faqs(build.id, body.selected_ids, cleaned_overrides)
+            product.selected_faqs = selected_faqs(build.id, body.selected_ids, cleaned_overrides, return_days=build.return_days)
     build.updated_at = datetime.utcnow()
     await db.flush()
-    return {"selected_ids": body.selected_ids, "answer_overrides": cleaned_overrides, "selected_faqs": selected_faqs(build.id, body.selected_ids, cleaned_overrides)}
+    return {"selected_ids": body.selected_ids, "answer_overrides": cleaned_overrides, "selected_faqs": selected_faqs(build.id, body.selected_ids, cleaned_overrides, return_days=build.return_days)}
 
 
 @router.get("/dispatch-zone")
@@ -1601,7 +1869,7 @@ async def dispatch_zone(db: AsyncSession = Depends(get_db)):
         response_rows.append({"id": b.id, "name": b.name, "status": b.status, "dispatch_status": b.dispatch_status,
              "has_physical_handover": _manual_build_has_physical_handover(b),
              "playbook_assignment": (b.evidence_data or {}).get("playbook_assignment"),
-             "sale_price": b.sale_price_actual or b.ebay_price, "buyer_name": b.buyer_name or (linked_order_name if portal_is_direct else None),
+             "sale_price": b.sale_price_actual if b.status == "sold" else b.ebay_price, "buyer_name": b.buyer_name or (linked_order_name if portal_is_direct else None),
              "customer_email": (linked_order_email if portal_is_direct else None) or b.customer_email,
              "portal_order_id": linked_order_id if portal_is_direct else None,
              "portal_grant_id": portal_grant.id if portal_grant else None,
@@ -2902,7 +3170,7 @@ async def get_build(build_id: int, db: AsyncSession = Depends(get_db)):
         except Exception as exc:
             log.warning("manual_build.ebay_reconcile_on_read_failed", build_id=build.id, error=str(exc))
             build.ebay_listing_status = "unknown"
-        if build.status == "listed":
+        if build.status == "listed" and build.ebay_listing_status != "active":
             build.status = "built"
     build.ebay_live = build.ebay_listing_status == "active"
     build.storefront_live = False
@@ -2915,12 +3183,93 @@ async def get_build(build_id: int, db: AsyncSession = Depends(get_db)):
         build.storefront_live = bool(product and product.status == ProductStatus.LISTED)
     if build.ebay_live or build.storefront_live:
         build.status = "listed"
-    elif build.status == "listed":
+    elif build.status == "listed" and build.ebay_listing_status != "active":
         # "listed" is reserved for a currently live sales channel. Keep
         # historical eBay state in ebay_listing_status instead.
         build.status = "built"
 
     return build
+
+
+@router.get("/{build_id}/purchase-plan")
+async def get_build_purchase_plan(build_id: int, db: AsyncSession = Depends(get_db)):
+    """Return stored listing, live-auction and sold-price evidence for a build draft."""
+    build = await db.get(ManualBuild, build_id)
+    if not build or build.is_archived:
+        raise HTTPException(404, "Build not found")
+    if build.creation_method != "gem_spotlight":
+        raise HTTPException(400, "Purchase plans are available for Gem sourcing drafts")
+
+    components = list(build.components or [])
+    scored_ids = [component["gem_radar_listing_id"] for component in components if component.get("gem_radar_listing_id")]
+    scored_rows = (await db.execute(
+        select(GemRadarScoredListing).where(GemRadarScoredListing.id.in_(scored_ids))
+    )).scalars().all() if scored_ids else []
+    cpk_by_slot = {
+        component.get("slot"): next((row.cpk for row in scored_rows if row.id == component.get("gem_radar_listing_id")), None)
+        for component in components
+    }
+    cpks = list({cpk for cpk in cpk_by_slot.values() if cpk})
+    sold_by_cpk: dict[str, list[float]] = {cpk: [] for cpk in cpks}
+    if cpks:
+        ranked_sold = select(
+            GemRadarSoldObservation.cpk.label("cpk"),
+            (GemRadarSoldObservation.price + func.coalesce(GemRadarSoldObservation.postage, 0)).label("price"),
+            func.row_number().over(
+                partition_by=GemRadarSoldObservation.cpk,
+                order_by=GemRadarSoldObservation.observed_at.desc(),
+            ).label("rank"),
+        ).where(
+            GemRadarSoldObservation.cpk.in_(cpks),
+            GemRadarSoldObservation.price > 0,
+        ).subquery()
+        sold_rows = (await db.execute(
+            select(ranked_sold.c.cpk, ranked_sold.c.price).where(ranked_sold.c.rank <= 200)
+        )).all()
+        for cpk, sold_price in sold_rows:
+            sold_by_cpk[cpk].append(float(sold_price))
+
+    candidates = (await db.execute(
+        select(Listing, GemRadarListingCpk.cpk)
+        .join(GemRadarListingCpk, GemRadarListingCpk.listing_id == case(
+            (Listing.external_id.startswith("ebay_v1|", autoescape=True), func.split_part(Listing.external_id, "|", 2)),
+            else_=Listing.external_id,
+        ))
+        .where(
+            Listing.status == ListingStatus.active,
+            Listing.listing_type == "auction",
+            Listing.listing_ends_at > datetime.utcnow(),
+            Listing.url.ilike("%ebay.%"),
+            GemRadarListingCpk.cpk.in_(cpks),
+        ).order_by(Listing.listing_ends_at.asc()).limit(500)
+    )).all() if cpks else []
+
+    plan = []
+    for component in components:
+        component_cpk = cpk_by_slot.get(component.get("slot"))
+        sold_prices = sold_by_cpk.get(component_cpk, [])
+        auctions = [
+            {
+                "title": listing.title,
+                "url": listing.url,
+                "price": listing.price,
+                "ends_at": listing.listing_ends_at.isoformat() if listing.listing_ends_at else None,
+            }
+            for listing, cpk in candidates if component_cpk and cpk == component_cpk
+        ][:5]
+
+        plan.append({
+            "slot": component.get("slot"),
+            "name": component.get("name"),
+            "image_url": component.get("image_url"),
+            "listing_url": component.get("listing_url"),
+            "listing_price": component.get("price_paid"),
+            "purchased": bool(component.get("purchased")),
+            "auctions": auctions,
+            "sold_median": statistics.median(sold_prices) if sold_prices else None,
+            "sold_sample_size": len(sold_prices),
+        })
+    return {"components": plan}
 
 
 @router.patch("/{build_id}", response_model=ManualBuildOut)
@@ -2985,7 +3334,7 @@ async def purchase_build_component(
         raise HTTPException(404, f"Component slot {slot} not found")
     component = dict(components[index])
     if component.get("sourcing_candidate") and not component.get("purchased"):
-        if body.price_paid is None or body.price_paid == component.get("price_paid"):
+        if body.price_paid is None:
             raise HTTPException(409, "Enter the confirmed purchase price before recording this sourcing candidate as purchased.")
         component["price_paid"] = body.price_paid
         component["source"] = body.source or "Confirmed purchase"
@@ -4086,6 +4435,8 @@ async def sync_ebay_order(build_id: int, db: AsyncSession = Depends(get_db)):
     if not build:
         raise HTTPException(404, "Build not found")
 
+    if build.ebay_order_id != order.order_id:
+        build.dispatch_status = "awaiting_dispatch"
     build.ebay_order_id = order.order_id
     if order.ship_by_date is not None:
         build.ebay_ship_by_date = order.ship_by_date
@@ -4101,6 +4452,51 @@ async def sync_ebay_order(build_id: int, db: AsyncSession = Depends(get_db)):
             customer.phone = build.buyer_address_json.get("phone")
     build.sale_price_actual = order.sale_price
     build.status = "sold"
+    build.ebay_listing_status = "sold"
+    build.ebay_listing_status_checked_at = datetime.utcnow()
+    channel_listing = (await db.execute(
+        select(ChannelListing).where(
+            ChannelListing.manual_build_id == build.id,
+            ChannelListing.channel.in_(("ebay_uk", "ebay")),
+        ).order_by(ChannelListing.id.desc()).limit(1)
+    )).scalars().first()
+    if channel_listing is None:
+        channel_listing = ChannelListing(
+            manual_build_id=build.id,
+            channel="ebay_uk",
+            status="sold",
+            external_listing_id=build.ebay_listing_id,
+            listing_url=build.ebay_listing_url,
+        )
+        db.add(channel_listing)
+        await db.flush()
+    else:
+        channel_listing.status = "sold"
+        channel_listing.external_listing_id = build.ebay_listing_id
+        channel_listing.listing_url = build.ebay_listing_url or channel_listing.listing_url
+    prior_sale_event = (await db.execute(select(ListingPublishEvent).where(
+        ListingPublishEvent.channel_listing_id == channel_listing.id,
+        ListingPublishEvent.event_type == "sale_confirmed",
+    ).order_by(ListingPublishEvent.id.desc()).limit(1))).scalars().first()
+    if not prior_sale_event or (prior_sale_event.event_metadata or {}).get("order_id") != order.order_id:
+        settings_row = (await db.execute(select(AppSettings).where(AppSettings.name == "default"))).scalar_one_or_none()
+        db.add(ListingPublishEvent(
+            channel_listing_id=channel_listing.id,
+            event_type="sale_confirmed",
+            message="eBay order matched to this exact listing and synced to the build.",
+            event_metadata={
+                "build_id": build.id,
+                "channel": "ebay_uk",
+                "seller_account": settings_row.ebay_seller_username if settings_row else None,
+                "external_listing_id": build.ebay_listing_id,
+                "listing_url": build.ebay_listing_url,
+                "order_id": order.order_id,
+                "line_item_id": order.line_item_id,
+                "sale_price": order.sale_price,
+                "currency": order.currency,
+                "source": "ebay_fulfillment_order_api",
+            },
+        ))
     from app.services.getting_started_jobs import ensure_manual_build_job
     await ensure_manual_build_job(db, manual_build_id=build.id)
     if build.warranty_started_at or build.delivered_at:
@@ -4112,6 +4508,11 @@ async def sync_ebay_order(build_id: int, db: AsyncSession = Depends(get_db)):
             await recalculate_reserve_status(db, reserve)
     from app.services.inventory_lifecycle import record_sale
     await record_sale(db, build, order.sale_price)
+    from app.services.channel_sync import record_confirmed_sale
+    settings_row = (await db.execute(select(AppSettings).where(AppSettings.name == "default"))).scalar_one_or_none()
+    await record_confirmed_sale(db, build, channel="ebay_uk", order_id=order.order_id,
+        sale_price=order.sale_price, source="ebay_fulfillment_order_api",
+        account=settings_row.ebay_seller_username if settings_row else None)
     build.updated_at = datetime.utcnow()
     await db.flush()
 
@@ -4121,6 +4522,7 @@ async def sync_ebay_order(build_id: int, db: AsyncSession = Depends(get_db)):
     # taken above, then takes the Product lock — ManualBuild-before-Product,
     # matching the global order.
     await withdraw_storefront_for_sold_build(build, db)
+    await withdraw_google_for_sold_build(build, db)
     await db.commit()
 
     return SyncEbayOrderResult(
@@ -5630,6 +6032,7 @@ async def list_on_storefront(
         product_result = await db.execute(select(Product).where(Product.id == build.storefront_product_id))
         product = product_result.scalar_one_or_none()
         if product:
+            was_listed = product.status == ProductStatus.LISTED
             product.price = body.price
             product.status = ProductStatus.LISTED
             product.hero_photo_url = build.hero_photo_url
@@ -5639,7 +6042,7 @@ async def list_on_storefront(
             product.item_specifics = _direct_storefront_item_specifics(build)
             product.platform_category_id = _PC_BUILD_PLATFORM_CATEGORY_ID
             product.platform_category_name = _PC_BUILD_PLATFORM_CATEGORY_NAME
-            product.selected_faqs = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides)
+            product.selected_faqs = selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days)
             product.playbook_id = assignment.get("playbook_id")
             product.fulfilment_type = "prebuilt"
             product.handling_min_days = 1
@@ -5649,6 +6052,9 @@ async def list_on_storefront(
             await db.flush()
             from app.services.channel_listing_identity import save_confirmed_identity
             await save_confirmed_identity(db, build, "flipflop_shop", product.id, f"https://www.theflipflop.shop/ready-to-ship/{product.id}")
+            if not was_listed:
+                from app.services.growth_social import create_build_launch_drafts
+                await create_build_launch_drafts(db, product, build_id=product.build_id or build.id)
             return ListOnStorefrontResult(product_id=product.id, build_id=product.build_id, storefront_url=f"/ready-to-ship/{product.id}")
 
     orchestration_build = Build(
@@ -5673,7 +6079,7 @@ async def list_on_storefront(
         item_specifics=_direct_storefront_item_specifics(build),
         platform_category_id=_PC_BUILD_PLATFORM_CATEGORY_ID,
         platform_category_name=_PC_BUILD_PLATFORM_CATEGORY_NAME,
-        selected_faqs=selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides),
+        selected_faqs=selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days),
         playbook_id=assignment.get("playbook_id"),
         fulfilment_type="prebuilt",
         handling_min_days=1,
@@ -5691,4 +6097,99 @@ async def list_on_storefront(
 
     from app.services.channel_listing_identity import save_confirmed_identity
     await save_confirmed_identity(db, build, "flipflop_shop", product.id, f"https://www.theflipflop.shop/ready-to-ship/{product.id}")
+    from app.services.growth_social import create_build_launch_drafts
+    await create_build_launch_drafts(db, product, build_id=orchestration_build.id)
     return ListOnStorefrontResult(product_id=product.id, build_id=orchestration_build.id, storefront_url=f"/ready-to-ship/{product.id}")
+
+
+class WithdrawStorefrontRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/{build_id}/withdraw-storefront")
+async def withdraw_from_storefront(build_id: int, body: WithdrawStorefrontRequest, db: AsyncSession = Depends(get_db)):
+    """Remove a manual build from FlipFlop.shop without changing other channels or sale state."""
+    result = await db.execute(select(ManualBuild).where(ManualBuild.id == build_id).with_for_update())
+    build = result.scalar_one_or_none()
+    if not build:
+        raise HTTPException(404, "Build not found")
+    if not build.storefront_product_id:
+        raise HTTPException(409, "This build has no FlipFlop.shop product to withdraw")
+
+    product_result = await db.execute(
+        select(Product).where(Product.id == build.storefront_product_id).with_for_update()
+    )
+    product = product_result.scalar_one_or_none()
+    if not product:
+        raise HTTPException(409, "The linked FlipFlop.shop product could not be found")
+    if product.status == ProductStatus.SOLD:
+        raise HTTPException(409, "A sold product cannot be manually withdrawn")
+
+    now = datetime.utcnow()
+    if product.status == ProductStatus.RESERVED and (not product.reserved_until or product.reserved_until > now):
+        raise HTTPException(409, "This product is reserved in an active checkout; try again after the reservation expires")
+
+    already_withdrawn = product.status == ProductStatus.WITHDRAWN
+    product.status = ProductStatus.WITHDRAWN
+    product.updated_at = now
+    product.reserved_until = None
+
+    listing_result = await db.execute(
+        select(ProductListing).where(
+            ProductListing.product_id == product.id,
+            ProductListing.channel == ListingChannel.STOREFRONT,
+        )
+    )
+    for listing in listing_result.scalars():
+        if listing.status in (ProductListingStatus.ACTIVE, ProductListingStatus.PENDING):
+            listing.status = ProductListingStatus.WITHDRAWN
+            listing.withdrawn_at = now
+            listing.withdrawal_reason = WithdrawalReason.MANUAL
+            listing.updated_at = now
+
+    channel_result = await db.execute(
+        select(ChannelListing).where(
+            ChannelListing.manual_build_id == build.id,
+            ChannelListing.channel.in_(("storefront", "flipflop_shop")),
+        ).with_for_update()
+    )
+    storefront_rows = channel_result.scalars().all()
+    storefront_row_ids = [row.id for row in storefront_rows]
+    cancelled_job_ids = []
+    if storefront_row_ids:
+        from app.services.browser_listing_jobs import PENDING
+
+        pending_updates = await db.execute(
+            select(BrowserListingJob).where(
+                BrowserListingJob.channel_listing_id.in_(storefront_row_ids),
+                BrowserListingJob.operation == "update",
+                BrowserListingJob.status.in_(PENDING),
+            ).with_for_update()
+        )
+        for job in pending_updates.scalars():
+            job.status = "cancelled"
+            job.lease_token = None
+            job.lease_until = None
+            job.message = "Cancelled because the storefront listing was manually withdrawn."
+            cancelled_job_ids.append(job.id)
+
+    for channel_listing in storefront_rows:
+        if channel_listing.status != "withdrawn":
+            channel_listing.status = "withdrawn"
+            channel_listing.withdrawn_at = now
+            channel_listing.recreate_enabled = False
+            channel_listing.next_recreate_at = None
+            db.add(ListingPublishEvent(
+                channel_listing_id=channel_listing.id,
+                event_type="withdrawn",
+                message=body.reason.strip(),
+                event_metadata={
+                    "build_id": build.id,
+                    "product_id": product.id,
+                    "reason": "manual",
+                    "cancelled_update_job_ids": cancelled_job_ids,
+                },
+            ))
+
+    await db.flush()
+    return {"build_id": build.id, "product_id": product.id, "status": "withdrawn", "already_withdrawn": already_withdrawn}

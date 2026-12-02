@@ -2,10 +2,16 @@ param(
     [Parameter(Mandatory)][string]$Api,
     [Parameter(Mandatory)][SecureString]$WorkerKey,
     [string]$AdminDirectory = (Join-Path $PSScriptRoot '..\..\flipflop-admin'),
-    [string]$CredentialsFile = (Join-Path $PSScriptRoot '..\..\.env.local')
+    [string]$CredentialsFile
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Api.StartsWith('https://')) { throw 'Use the HTTPS production API worker URL.' }
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+if (-not $CredentialsFile) {
+    $candidates = @((Join-Path $repoRoot '.env.local'), (Join-Path (Split-Path $repoRoot -Parent) 'FlipFlop\.env.local'))
+    $CredentialsFile = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $CredentialsFile -or -not (Test-Path -LiteralPath $CredentialsFile)) { throw 'Set -CredentialsFile to the ignored .env.local containing seller credentials.' }
 $workerState = Join-Path $env:LOCALAPPDATA 'FlipFlop\BrowserWorker'
 New-Item -ItemType Directory -Path $workerState -Force | Out-Null
 # Encrypt the dedicated queue key with Windows DPAPI for this user/machine.

@@ -17,6 +17,10 @@ function Test-DevApi {
 }
 
 if ($Target -eq 'dev' -and -not (Test-DevApi)) {
+    $listener = Get-NetTCPConnection -LocalPort 4311 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($listener) {
+        throw "DEV API port 4311 is occupied by PID $($listener.OwningProcess) but its health check failed; refusing to start a duplicate backend. Inspect the existing service logs first."
+    }
     $projectRoot = Split-Path -Parent $PSScriptRoot
     $backendRoot = Join-Path $projectRoot 'flipflop-api'
     $python = Join-Path $backendRoot '.venv\Scripts\python.exe'

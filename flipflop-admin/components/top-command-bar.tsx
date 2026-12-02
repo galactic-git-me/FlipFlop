@@ -3,11 +3,13 @@
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { Bell, BellRing, Heart, Radio, Search, Settings } from "lucide-react";
+import { Bell, BellRing, ClipboardCheck, Heart, Radio, Search, Settings } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { getApprovalSnapshot } from "@/lib/approvals";
 import type { PlaybookProposal } from "@/lib/types";
 import { FavouritesModal } from "./FavouritesModal";
+import { SoldBuildAlerts } from "./sold-build-alerts";
 
 const PLACEHOLDERS: Record<string, string> = {
   "/": "QUERY MARKET DATA...",
@@ -24,6 +26,14 @@ const PLACEHOLDERS: Record<string, string> = {
   "/community": "SEARCH COMMUNITY POSTS...",
 };
 
+function formatHeaderCurrency(value: number) {
+  return new Intl.NumberFormat("en-GB", {
+    style: "currency",
+    currency: "GBP",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
 export function TopCommandBar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -33,9 +43,26 @@ export function TopCommandBar() {
   const [pendingProposals, setPendingProposals] = useState<PlaybookProposal[]>([]);
   const [alerts, setAlerts] = useState<Array<{ id: number; code: string; message: string; link_url?: string | null; created_at?: string | null }>>([]);
   const [priceAlertCount, setPriceAlertCount] = useState(0);
+  const [salesSummary, setSalesSummary] = useState<{ newSales: number; revenue: number; profit: number } | null>(null);
+  const [approvalStatus, setApprovalStatus] = useState<{ count: number; partial: boolean } | null>(null);
   const [toasts, setToasts] = useState<Array<{ id: string; text: string; linkUrl?: string | null; persistent?: boolean }>>([]);
   const [confettiPieces, setConfettiPieces] = useState<Array<{ id: string; left: number; delay: number; duration: number; size: number; color: string; drift: number }>>([]);
   const [isLocalEnvironment, setIsLocalEnvironment] = useState(process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "development");
+  const [adminSource, setAdminSource] = useState({
+    commit: process.env.NEXT_PUBLIC_SOURCE_COMMIT ?? "unknown",
+    branch: process.env.NEXT_PUBLIC_SOURCE_BRANCH ?? "unknown",
+    dirty: process.env.NEXT_PUBLIC_SOURCE_DIRTY === "true",
+  });
+  const [apiSource, setApiSource] = useState<{ commit: string; branch: string; dirty: boolean } | null>(null);
+  const adminSourceCommit = adminSource.commit;
+  const adminSourceBranch = adminSource.branch;
+  const adminSourceDirty = adminSource.dirty;
+  const sourceMismatch = Boolean(apiSource && (
+    adminSourceCommit !== apiSource.commit ||
+    adminSourceBranch !== apiSource.branch ||
+    adminSourceDirty !== apiSource.dirty
+  ));
+  const sourceLabel = adminSourceCommit === "unknown" ? "" : adminSourceCommit.slice(0, 7);
   const liveOperator = process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live";
   const seenProposalIdsRef = useRef<Set<number>>(new Set());
   const seenAlertIdsRef = useRef<Set<number>>(new Set());
@@ -57,6 +84,95 @@ export function TopCommandBar() {
 
   useEffect(() => {
     setIsLocalEnvironment(!liveOperator && ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const checkApiSource = async () => {
+      try {
+        const response = await fetch("/health", { cache: "no-store" });
+        if (!response.ok) return;
+        const health = await response.json() as { source_commit?: string; source_branch?: string; source_dirty?: boolean };
+        if (active && health.source_commit) setApiSource({
+          commit: health.source_commit,
+          branch: health.source_branch ?? "unknown",
+          dirty: health.source_dirty === true,
+        });
+      } catch {
+        // Keep the environment header usable while the API is restarting.
+      }
+    };
+    void checkApiSource();
+    const timer = window.setInterval(() => void checkApiSource(), 30_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  useEffect(() => {
+    if (pathname === "/login") return;
+    let active = true;
+    const refresh = () => void getApprovalSnapshot(true).then(snapshot => {
+      if (active) setApprovalStatus({ count: snapshot.queues.reduce((sum, queue) => sum + queue.count, 0), partial: snapshot.unavailable.length > 0 });
+    }).catch(() => { if (active) setApprovalStatus(null); });
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname === "/login") return;
+    let active = true;
+    const loadSalesSummary = async () => {
+      try {
+        const [recent, allTime] = await Promise.all([
+          api.adminPerformance.summary(30),
+          api.adminPerformance.summary(365),
+        ]);
+        if (active) {
+          setSalesSummary({
+            newSales: recent.sold_count,
+            revenue: allTime.total_revenue,
+            profit: allTime.total_profit,
+          });
+        }
+      } catch {
+        // Keep the top bar usable when performance data is unavailable.
+      }
+    };
+    void loadSalesSummary();
+    const timer = window.setInterval(() => void loadSalesSummary(), 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pathname]);
+
+  useEffect(() => {
+    let active = true;
+    const checkSources = async () => {
+      try {
+        const [adminResponse, apiResponse] = await Promise.all([
+          fetch("/build-info", { cache: "no-store" }),
+          fetch("/health", { cache: "no-store" }),
+        ]);
+        if (!adminResponse.ok || !apiResponse.ok) return;
+        const [admin, api] = await Promise.all([
+          adminResponse.json() as Promise<{ source_commit?: string; source_branch?: string; source_dirty?: boolean }>,
+          apiResponse.json() as Promise<{ source_commit?: string; source_branch?: string; source_dirty?: boolean }>,
+        ]);
+        if (active && admin.source_commit) setAdminSource({
+          commit: admin.source_commit,
+          branch: admin.source_branch ?? "unknown",
+          dirty: admin.source_dirty === true,
+        });
+        if (active && api.source_commit) setApiSource({
+          commit: api.source_commit,
+          branch: api.source_branch ?? "unknown",
+          dirty: api.source_dirty === true,
+        });
+      } catch {
+        // Keep the environment header usable while the API is restarting.
+      }
+    };
+    void checkSources();
+    const timer = window.setInterval(() => void checkSources(), 30_000);
+    return () => { active = false; window.clearInterval(timer); };
   }, []);
 
   useEffect(() => {
@@ -222,19 +338,65 @@ export function TopCommandBar() {
       </div>
 
       <div className="node-topbar-right">
+        <nav aria-label="Sales summary" className="hidden 2xl:flex items-center gap-1.5">
+          <Link
+            href="/performance"
+            title="Confirmed sales in the last 30 days"
+            className="inline-flex items-center gap-1.5 rounded-md border border-orange-300/20 bg-orange-400/5 px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300 transition hover:border-orange-300/40 hover:bg-orange-400/10"
+          >
+            New Sales
+            <span className="min-w-5 rounded-full bg-orange-400/20 px-1.5 py-0.5 text-center text-[10px] tabular-nums text-orange-200">
+              {salesSummary?.newSales ?? "—"}
+            </span>
+          </Link>
+          <Link
+            href="/performance"
+            title="Recorded revenue over the last 365 days"
+            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-300/20 bg-cyan-400/5 px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300 transition hover:border-cyan-300/40 hover:bg-cyan-400/10"
+          >
+            Rev 365d
+            <span className="min-w-5 rounded-full bg-cyan-400/15 px-1.5 py-0.5 text-center text-[10px] tabular-nums text-cyan-200">
+              {salesSummary ? formatHeaderCurrency(salesSummary.revenue) : "—"}
+            </span>
+          </Link>
+          <Link
+            href="/performance"
+            title="Recorded profit over the last 365 days"
+            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300/20 bg-emerald-400/5 px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300 transition hover:border-emerald-300/40 hover:bg-emerald-400/10"
+          >
+            Profit 365d
+            <span className="min-w-5 rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-center text-[10px] tabular-nums text-emerald-200">
+              {salesSummary ? formatHeaderCurrency(salesSummary.profit) : "—"}
+            </span>
+          </Link>
+        </nav>
         <Link
           href={isLocalEnvironment ? "http://localhost:4313" : "https://www.theflipflop.shop"}
           className={`inline-flex animate-pulse items-center gap-1.5 rounded-md border px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest transition ${environmentBadgeClass}`}
-          title={isLocalEnvironment ? "Open the local FlipFlop.shop storefront" : "Open the production FlipFlop.shop storefront"}
+          title={`Admin source: ${adminSourceBranch}@${adminSourceCommit}${adminSourceDirty ? " (dirty)" : ""}; API source: ${apiSource ? `${apiSource.branch}@${apiSource.commit}${apiSource.dirty ? " (dirty)" : ""}` : "not checked"}${sourceMismatch ? "; SOURCES DO NOT MATCH" : ""}. ${isLocalEnvironment ? "Open the local FlipFlop.shop storefront" : "Open the production FlipFlop.shop storefront"}`}
         >
-          <span className={`h-2 w-2 animate-pulse rounded-full ${environmentDotClass}`} />
-          {isLocalEnvironment ? "DEV · LOCAL" : "LIVE · PRODUCTION"}
+          <span className={`h-2 w-2 animate-pulse rounded-full ${sourceMismatch ? "bg-rose-400" : environmentDotClass}`} />
+          {isLocalEnvironment ? "DEV · LOCAL" : "LIVE · PRODUCTION"}{sourceLabel ? ` · ${sourceLabel}` : ""}{adminSourceDirty ? " · DIRTY" : ""}{sourceMismatch ? " · SOURCE MISMATCH" : ""}
         </Link>
         <div className="node-live-chip">
           <span className="node-live-dot" />
-          <Image src="/pics/logo_simple_no_bg.png" alt="FlipFlop" width={240} height={120} className="h-[120px] w-auto object-contain" />
+          <span
+            className="relative h-8 w-8 shrink-0 overflow-hidden"
+            role="img"
+            aria-label="FlipFlop"
+          >
+            <Image
+              src="/pics/logo_simple_no_bg.png"
+              alt=""
+              aria-hidden="true"
+              width={1280}
+              height={1280}
+              className="absolute inset-0 h-full w-full scale-[3] object-contain"
+            />
+          </span>
         </div>
         <div className="node-top-icons relative">
+          <SoldBuildAlerts />
           <button
             type="button"
             onClick={() => router.push("/sources")}
@@ -263,6 +425,14 @@ export function TopCommandBar() {
               </span>
             )}
           </button>
+          <Link
+            href="/approvals"
+            aria-label={`Approvals${approvalStatus === null ? ", count unavailable" : approvalStatus.partial ? approvalStatus.count ? `, at least ${approvalStatus.count} waiting; some queues unavailable` : ", some queue counts unavailable" : `, ${approvalStatus.count} waiting`}`}
+            title={`Approvals${approvalStatus === null ? "" : ` (${approvalStatus.count}${approvalStatus.partial ? "+" : ""} waiting)`}`}
+            className={`relative inline-flex items-center transition-colors hover:text-rose-300${pathname === "/approvals" ? " text-rose-300" : ""}`}
+          >
+            <ClipboardCheck className={`h-4 w-4${approvalStatus !== null && approvalStatus.count > 0 ? " approvals-header-pulse" : ""}`} />
+          </Link>
           <button
             type="button"
             onClick={() => router.push("/price-alerts")}
@@ -424,6 +594,12 @@ export function TopCommandBar() {
         0% { transform: translate3d(0, -10px, 0) rotate(0deg); opacity: 0.95; }
         100% { transform: translate3d(var(--ff-drift), 110vh, 0) rotate(820deg); opacity: 0.2; }
       }
+      .approvals-header-pulse { color: #fb7185; animation: approvals-header-pulse 1.25s ease-in-out infinite; }
+      @keyframes approvals-header-pulse {
+        0%, 100% { transform: scale(1); filter: drop-shadow(0 0 0 rgba(244, 63, 94, 0)); }
+        50% { transform: scale(1.24); filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.75)); }
+      }
+      @media (prefers-reduced-motion: reduce) { .approvals-header-pulse { animation: none; } }
     `}</style>
     </>
   );

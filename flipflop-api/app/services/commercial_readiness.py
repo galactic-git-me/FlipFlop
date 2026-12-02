@@ -21,7 +21,7 @@ from app.models.listing_archive import ListingArchive
 from app.models.playbook import Playbook, PlaybookProposal
 from app.schemas.commercial_quote import CellCommercialPolicy
 from app.services.commercial_checkout import current_capacity_ids
-from app.services.commercial_quote_evidence import definition_hash, latest_listing_observations, assess_stored_cell, supplier_identity
+from app.services.commercial_quote_evidence import definition_hash, assess_stored_cell, supplier_identity
 from app.services.commerce_pricing import _recent
 from app.services.curated_build_policy import definitions, matches_spec
 
@@ -182,19 +182,6 @@ async def readiness_index(db):
         cell_id = (proposal.proposed_data or {}).get("cell_id")
         if cell_id:
             proposal_by_cell.setdefault((proposal.playbook_id, cell_id), proposal)
-    required = set()
-    for parent in parents.values():
-        for raw in ((parent.pricing_model or {}).get("commercial_cells") or {}).values():
-            if isinstance(raw, dict):
-                required.update(raw.get("required_part_keys") or [])
-    for candidate in draft_by_key.values():
-        required.update(candidate.get("required_part_keys") or [])
-    rows = (await db.execute(select(SupplierOfferEvidence).where(
-        SupplierOfferEvidence.part_key.in_(required),
-        SupplierOfferEvidence.observed_at >= datetime.now(timezone.utc) - timedelta(hours=24),
-    ))).scalars().all() if required else []
-    fresh = latest_listing_observations(rows)
-    capacities = await current_capacity_ids(db)
     now = datetime.now(timezone.utc)
     items = []
     for definition in cells:
@@ -208,11 +195,14 @@ async def readiness_index(db):
         missing_roles = required_roles - selected_roles
         candidate = draft_by_key.get(product_key(parent.id, definition["id"]), {}) if parent else {}
         coverage_keys = set(policy.required_part_keys if policy else candidate.get("required_part_keys") or [])
-        coverage_condition = policy.condition.value if policy else candidate.get("condition", "new")
-        covered = {row.part_key for row in fresh if row.stock_confirmed and row.condition == coverage_condition
-                   and row.delivery_working_days is not None and row.delivery_working_days >= 0
-                   and row.supplier_confidence >= Decimal("0.8")
-                   and _recent(row.observed_at.isoformat(), now, timedelta(hours=24))}
+        linked_parts = (proposal.proposed_data or {}).get("components", []) if proposal else []
+        covered = {
+            (f"case:{part['case_catalogue_id']}" if part.get("role") == "case" and part.get("case_catalogue_id")
+             else f"variant:{part['variant_id']}")
+            for part in linked_parts
+            if part.get("listing_id") and part.get("source_url")
+            and (part.get("variant_id") or part.get("case_catalogue_id"))
+        }
         if not parent:
             blockers.append("No active parent Playbook")
         elif missing_roles:
@@ -226,11 +216,9 @@ async def readiness_index(db):
                 blockers.append("Build definition changed since review")
             missing = set(policy.required_part_keys) - covered
             if missing:
-                blockers.append(f"{len(missing)} products need current supplier evidence")
+                blockers.append(f"{len(missing)} component listings are not linked")
             if policy.market is not None and not _recent(policy.market.observed_at, now, timedelta(days=30)):
                 blockers.append("Sold-market comparison is stale")
-        if not capacities and not missing_roles:
-            blockers.append("Current workshop evidence is missing or full")
         items.append({"cell_id": definition["id"], "name": definition["name"],
             "segment": definition["segment"], "tier": definition["tier"],
             "playbook_id": parent.id if parent else None, "policy_version": policy.version if policy else None,
@@ -242,7 +230,7 @@ async def readiness_index(db):
             "state": "needs_setup" if not policy else "needs_evidence" if blockers else "ready_for_assessment",
             "blockers": blockers, "policy_errors": errors})
     return {"items": items, "observed_at": now.isoformat(),
-            "note": "Ready for assessment does not mean approved or enabled for sale."}
+            "note": "Listing presence establishes availability here; the audit reports photo, model, compatibility, price and pace checks separately."}
 
 
 def _captured_url_belongs_to_listing(captured_url, listing, observation):
@@ -336,6 +324,23 @@ def observation_data(listing, observation, score, lifecycle):
         explicit_paid=False
     data['postage_verified']=bool(capture.get('postage_verified') is True or explicit_free or explicit_paid)
     _apply_unknown_supplier_postage_fallback(data)
+    # Licence approval is tied to the exact software product facts, not the
+    # price/stock observation. A later search capture must not erase that
+    # review, nor inherit the older capture's prices or arrival estimate.
+    raw=getattr(listing,'raw_specs',None)
+    raw=raw if isinstance(raw,dict) else {}
+    software=raw.get('playbook_product_capture') or {}
+    review=raw.get('playbook_licence_source_review') or {}
+    if (software.get('status')=='captured' and software.get('digital_product') is True
+            and software.get('licence_review_required') is True
+            and software.get('licence_review_fingerprint')
+            and same_listing_product(software.get('url'),listing.url)
+            and same_listing_product(software.get('url'),data.get('url'))):
+        data['product_properties']=software.get('product_properties') or {}
+        data['licence_review_fingerprint']=software['licence_review_fingerprint']
+        data['licence_source_reviewed']=bool(review.get('reviewed') is True
+            and review.get('licence_review_fingerprint')==software['licence_review_fingerprint'])
+        data['licence_source_reviewed_at']=review.get('reviewed_at') if data['licence_source_reviewed'] else None
     data["fingerprint"] = supplier_capture_fingerprint(data)
     data["fresh"] = _recent(data["observed_at"], datetime.now(timezone.utc), timedelta(hours=24))
     return data
@@ -506,9 +511,30 @@ def prefer_exact_product_page_preview(product_page, listing_preview):
         return False
     if (product_page.get('identity_source')=='exact_retailer_product_page'
             and same_listing_product(product_page.get('url'),listing_preview.get('url'))):
+        # A generic physical-shipping default is not new evidence about an
+        # unchanged instant digital offer. Keep the complete fresh exact-page
+        # record (including its original timestamp), never splice its ETA into
+        # a newer price or stock snapshot.
+        if (product_page.get('fresh') and product_page.get('licence_review_fingerprint')
+                and product_page.get('delivery_estimate_source')=='digital_delivery'
+                and product_page.get('delivery_working_days')==0
+                and listing_preview.get('delivery_estimate_source') in {
+                    None,'vendor_default','general_supplier_default','saved_vendor_default'}
+                and product_page.get('stock_status')==listing_preview.get('stock_status')=='available'
+                and product_page.get('condition')==listing_preview.get('condition')=='new'):
+            try:
+                same_digital_offer=all(Decimal(str(product_page.get(key)))
+                    ==Decimal(str(listing_preview.get(key))) for key in ('item_gbp','delivery_gbp'))
+            except (ValueError,TypeError,ArithmeticError):
+                same_digital_offer=False
+            if same_digital_offer:
+                return True
         # A retained exact-page capture must not hide a newer verified offer
         # for the same listing. The approval endpoint rechecks the freshest
         # source, so pricing/rebuild and review must apply the same precedence.
+        # Delivery estimates are not carried forward independently: an ETA
+        # from an older page capture cannot make a newer listing observation
+        # look eligible unless its own current evidence supplies that ETA.
         if (page_time < listing_time
                 and listing_preview.get('commercial_capture_verified') is True
                 and listing_preview.get('stock_status') == 'available'):
@@ -601,6 +627,11 @@ async def _product_page_source_preview(db, listing, archived=None):
                 or (delivery_days is not None and (not isinstance(delivery_days, int)
                     or isinstance(delivery_days, bool) or delivery_days < 0))):
             return None
+        # The captured offer may enrich a catalogue row only while its price
+        # still agrees with the saved listing price.
+        catalogue_price = Decimal(str(listing.price)) if listing.price is not None else None
+        if catalogue_price is None or not catalogue_price.is_finite() or catalogue_price != item:
+            return None
         from app.services.playbook_product_capture import supported_product_url
         if not supported_product_url(listing.url):
             return None
@@ -622,7 +653,7 @@ async def _product_page_source_preview(db, listing, archived=None):
     prime_eligible = capture.get('prime_eligible') if isinstance(capture.get('prime_eligible'), bool) else None
     delivery_days = capture.get('delivery_working_days')
     delivery_source = capture.get('delivery_estimate_source')
-    if capture.get('digital_product') is True and host in {'gamers-outlet.net','www.gamers-outlet.net','royalcdkeys.com'}:
+    if capture.get('digital_product') is True and host in {'gamers-outlet.net','www.gamers-outlet.net'}:
         delivery_days,delivery_source=0,'digital_delivery'
     if delivery_days is None:
         # Exact listing-level fallback: a visibly Prime-marked offer gets the
@@ -665,17 +696,35 @@ async def _product_page_source_preview(db, listing, archived=None):
 
 
 def same_listing_product(left, right):
-    """Amazon tracking paths may differ; the exact ASIN must be identical."""
+    """Match an exact product page while ignoring retailer tracking parameters."""
     if left == right:
         return True
     import re
-    from urllib.parse import urlsplit
+    from urllib.parse import parse_qs, urlsplit
     try:
         urls=[urlsplit(value or '') for value in (left,right)]
     except ValueError:
         return False
-    if any(url.scheme!='https' or not ((url.hostname or '')=='amazon.co.uk'
-        or (url.hostname or '').endswith('.amazon.co.uk')) or url.username or url.password for url in urls):
+    if any(url.scheme!='https' or url.username or url.password for url in urls):
+        return False
+    hosts=[(url.hostname or '').casefold() for url in urls]
+    if hosts[0] == hosts[1] and hosts[0].removeprefix('www.') in {
+            'overclockers.co.uk','scan.co.uk','ebuyer.com','computerorbit.com',
+            'awd-it.co.uk','cclonline.com','corsair.com','alphacomponents.co.uk',
+            'senetic.co.uk'}:
+        paths=[url.path.rstrip('/').casefold() or '/' for url in urls]
+        if paths[0] != paths[1]:
+            return False
+        queries=[parse_qs(url.query,keep_blank_values=True) for url in urls]
+        # Variant selectors identify different sellable products. Tracking
+        # parameters (_pos, _sid, _ss, campaign tags) do not.
+        for key in ('variant','sku'):
+            left_values=queries[0].get(key)
+            right_values=queries[1].get(key)
+            if left_values and right_values and left_values != right_values:
+                return False
+        return True
+    if any(host!='amazon.co.uk' and not host.endswith('.amazon.co.uk') for host in hosts):
         return False
     ids=[re.search(r'/(?:dp|gp/product)/([A-Z0-9]{10})(?:[/?]|$)',url.path,re.I) for url in urls]
     return bool(all(ids) and ids[0].group(1).upper()==ids[1].group(1).upper())

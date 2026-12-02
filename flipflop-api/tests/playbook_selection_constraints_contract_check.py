@@ -56,6 +56,21 @@ def checks():
     ordinary['engineering']={'reviewed':True,'supported_form_factors':['atx']}
     chosen,_=assemble_components(workstation,[processor,chassis,ordinary])
     assert chosen.get('case',{}).get('variant_id')==21, 'Verified SSI-EEB replacement is rejected by the authored case brand'
+    atx_build={'components':{'cpu':'AMD Ryzen 5 5600G','case':'NZXT H5 Flow'},
+        'constraints':{'cpu':{'socket':'AM4'}}}
+    processor=row(23,'cpu','AMD Ryzen 5 5600G Processor','100')
+    board=row(24,'motherboard','MSI B550 ATX Motherboard AM4','100')
+    board['engineering']={'reviewed':True,'socket':'am4','form_factor':'atx'}
+    small_case=row(25,'case','APNX Creator C1 ChromaFlair Micro-ATX Case','39.95')
+    small_case['engineering']={'reviewed':True,'supported_form_factors':['micro_atx','mini_itx']}
+    compatible_case=row(26,'case','NZXT H5 Flow Mid-Tower ATX Case','79.95')
+    compatible_case['engineering']={'reviewed':True,'supported_form_factors':['atx','micro_atx','mini_itx']}
+    chosen,blockers=assemble_components(atx_build,[processor,board,small_case,compatible_case],
+        fit_check=lambda selected,complete: not (selected.get('case') and selected['case']['variant_id']==25))
+    assert chosen.get('case',{}).get('variant_id')==26, 'An incompatible micro-ATX-only case cannot be selected for an ATX board'
+    chosen,blockers=assemble_components(atx_build,[processor,board,small_case],
+        fit_check=lambda selected,complete: not (selected.get('case') and selected['case']['variant_id']==25))
+    assert 'case' not in chosen and blockers, 'A known motherboard-to-case form-factor conflict remains a blocker'
     from app.services.playbook_component_facts import resolve_primary_engineering, manufacturer_facts
     board=resolve_primary_engineering({'role':'motherboard','title':'Asrock WRX90 WS EVO (sTR5) EEB Motherboard',
         'engineering':{'reviewed':True,'reviewed_by':'automation:retailer','form_factor':'e-atx'}})

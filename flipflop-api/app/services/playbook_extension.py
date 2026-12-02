@@ -9,6 +9,7 @@ from app.models.commerce_evidence import PriceQuoteSnapshot
 from app.services.curated_build_policy import definitions
 from app.services.playbook_market import bom_hash, search_query, candidate, core_spec_blockers, key, latest
 from app.services.commercial_readiness import cell_context
+from app.services.amazon_bestsellers import bestseller_item_matches_category
 
 VENDORS = ['ebay','amazon','overclockers','scan','awd_it','computer_orbit','bargain_hardware','newegg_uk','ebuyer','google_shopping']
 HOSTS = {'amazon':('amazon.co.uk',), 'overclockers':('overclockers.co.uk',), 'scan':('scan.co.uk',),
@@ -53,18 +54,77 @@ def target(definition, parent, parts):
 
 
 async def searches(db):
-    parents=(await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()
-    proposals=(await db.execute(select(PlaybookProposal).where(PlaybookProposal.status=='pending',
-        PlaybookProposal.action=='UPDATE').order_by(PlaybookProposal.id.desc()))).scalars().all()
-    items=[]
-    for definition in definitions()['builds']:
-        parent=next((p for p in parents if p.name==definition['segment']),None)
-        if not parent:continue
-        parts=selected_parts(definition,parent,proposals)
-        items.append(target(definition,parent,parts))
-    component_items=await component_searches(db,proposals)
-    return {'items':items,'count':len(items),'componentItems':component_items,
-            'componentCount':len(component_items)}
+    # Catalogue identity belongs in the backend after listings are scraped and
+    # resolved, never in the query/tag payload generated per Playbook cell.
+    # Keep one small, generic hardware search set for all Playbook segments.
+    generic = [
+        ('amd-cpu', 'AMD CPU'),
+        ('intel-cpu', 'Intel CPU'),
+        ('nvidia-gpu', 'NVIDIA GPU'),
+        ('amd-gpu', 'AMD GPU'),
+        ('intel-gpu', 'Intel GPU'),
+        ('asus-motherboard', 'ASUS motherboard'),
+        ('msi-motherboard', 'MSI motherboard'),
+        ('gigabyte-motherboard', 'Gigabyte motherboard'),
+        ('ddr4-udimm-ram', 'DDR4 UDIMM RAM'),
+        ('ddr5-udimm-ram', 'DDR5 UDIMM RAM'),
+        ('m2-nvme-ssd', 'M.2 NVMe SSD'),
+        ('psu-gold-750w-modular', '750W Gold modular PSU'),
+        ('cpu-cooler', 'CPU cooler'),
+        ('pc-case-chassis', 'PC case chassis'),
+        ('wireless-wifi-bluetooth-adapter', 'WiFi Bluetooth adapter'),
+    ]
+    items = [{'id': search_id, 'label': query, 'query': query,
+              'marketplaces': VENDORS, 'listingMode': 'both'}
+             for search_id, query in generic]
+    return {'items': items, 'count': len(items), 'componentItems': [], 'componentCount': 0}
+
+
+async def search_feed(db):
+    """Return generic searches plus exact parts currently missing Fast Track sources."""
+    from app.models.playbook import PlaybookProposal
+    result=await searches(db)
+    proposals=(await db.execute(select(PlaybookProposal).where(
+        PlaybookProposal.status=='pending'))).scalars().all()
+    proposals=[proposal for proposal in proposals
+        if isinstance(proposal.demand_signals,dict)
+        and proposal.demand_signals.get('source')=='catalogue_playbook_service_v1']
+    components=await component_searches(db,proposals)
+    result['componentItems']=components
+    result['componentCount']=len(components)
+    return result
+
+
+async def bestseller_tags_for_cpks(db, cpks, *, now=None):
+    """Return fresh Amazon bestseller tags keyed by canonical product identity."""
+    from datetime import timedelta
+    from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
+
+    identities = {str(cpk) for cpk in cpks if cpk}
+    if not identities:
+        return {}
+    now = now or datetime.utcnow()
+    rows = (await db.execute(select(AmazonBestsellerObservation).where(
+        AmazonBestsellerObservation.cpk.in_(identities),
+        AmazonBestsellerObservation.captured_at >= now - timedelta(days=7),
+        AmazonBestsellerObservation.captured_at <= now,
+    ).order_by(AmazonBestsellerObservation.captured_at.desc(),
+               AmazonBestsellerObservation.id.desc()))).scalars().all()
+
+    tags_by_cpk = {}
+    seen = set()
+    for row in rows:
+        category = (row.category or '').strip().casefold()
+        cpk = str(row.cpk or '')
+        if not category or not cpk or not row.asin or (cpk, category) in seen:
+            continue
+        if not bestseller_item_matches_category(row.title or '', category):
+            continue
+        seen.add((cpk, category))
+        tags_by_cpk.setdefault(cpk, []).append(
+            f'amazon-bestseller:{category}:{row.asin.upper()}'
+        )
+    return tags_by_cpk
 
 
 async def ingest(db, body):
@@ -120,17 +180,20 @@ async def ingest(db, body):
 
 
 async def component_searches(db, proposals):
-    """Current active curated identities, shared across segments; no provider calls."""
+    """Find exact active BOM parts that lack Fast Track supplier evidence."""
     from sqlalchemy import text
     from app.services.catalogue_cpk import identity_is_usable
-    selected={part.get('listing_id') for proposal in proposals
-        for part in (proposal.proposed_data or {}).get('components',[])}
-    attention={part.get('listing_id') for proposal in proposals
-        for part in (proposal.proposed_data or {}).get('components',[])
-        if not ((part.get('source_observation') or {}).get('fresh')
-            and (part.get('source_observation') or {}).get('active_listing')
-            and (part.get('source_observation') or {}).get('stock_status')=='available'
-            and (part.get('source_observation') or {}).get('condition')=='new')}
+    fast_track_gaps=set()
+    for proposal in proposals:
+        data=proposal.proposed_data or {}
+        ineligible={'storage' if role=='storage_secondary' else role
+            for role in (((data.get('delivery_products') or {}).get('fast_track') or {}).get(
+                'ineligible_component_roles') or [])}
+        for part in data.get('components',[]):
+            listing_id=part.get('listing_id')
+            role='storage' if part.get('role')=='storage_secondary' else part.get('role')
+            if listing_id and role in ineligible:
+                fast_track_gaps.add((listing_id,role))
     rows=(await db.execute(text("""
       SELECT DISTINCT l.id,l.title,l.external_id,s.slot_type AS role,c.cpk,c.cpk_data
       FROM catalogue_variants v
@@ -161,11 +224,12 @@ async def component_searches(db, proposals):
         asin_match=re.search(r'(?:amazon-bestseller:)?\b(B0[A-Z0-9]{8})\b',row['external_id'] or '',re.I)
         asin=asin_match[1].upper() if asin_match else None
         identity=asin or cpk or str(row['id'])
-        group=grouped.setdefault((role,identity),{'row':row,'cpk':cpk,'asin':asin,'used':False,'attention':False})
-        group['used'] |= row['id'] in selected
-        group['attention'] |= row['id'] in attention
+        group=grouped.setdefault((role,identity),{'row':row,'cpk':cpk,'asin':asin,'fast_track_gap':False})
+        group['fast_track_gap'] |= (row['id'],role) in fast_track_gaps
     items=[]
     for (role,identity),g in grouped.items():
+        if not g['fast_track_gap']:
+            continue
         row=g['row'];digest=hashlib.sha256(f'{role}:{identity}'.encode()).hexdigest()[:20]
         data=row['cpk_data'] or {}
         tags=['curated','Managed-catalogue',f'Role:{role}']
@@ -178,7 +242,6 @@ async def component_searches(db, proposals):
         from app.gem_radar.search_identity import preferred_search_query
         query = preferred_search_query(row['title'], data, role)
         items.append({'id':f'catalogue-component-{digest}','label':query,'query':query,
-            'tags':tags,'marketplaces':[v for v in VENDORS if v!='bargain_hardware'],
-            'ebayCategory':categories[role],'priority':0 if g['attention'] else 1 if g['used'] else 2,
-            'intervalMinutes':180 if g['used'] else 1440})
+            'tags':tags,'marketplaces':VENDORS,
+            'ebayCategory':categories[role],'priority':0,'intervalMinutes':180})
     return sorted(items,key=lambda item:(item['priority'],item['label'].casefold()))

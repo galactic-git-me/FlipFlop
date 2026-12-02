@@ -10,8 +10,8 @@ const job = JSON.parse(await fs.readFile(process.env.FF_BROWSER_JOB_FILE, 'utf8'
 const pack = job.payload;
 const require = createRequire(path.join(process.env.FF_ADMIN_DIR, 'package.json'));
 const { chromium } = require('playwright');
-const domains = { onbuy: ['onbuy.com'], facebook_catalog: ['facebook.com'], vinted: ['vinted.co.uk'], google_shopping: ['google.com'] }[pack.channel];
-let context, page, revision = 0, inspected = false, remoteState = 'unknown', mayHaveWritten = false;
+const domains = { onbuy: ['onbuy.com'], facebook_catalog: ['facebook.com'], vinted: ['vinted.co.uk'], amazon: ['amazon.co.uk'] }[pack.channel];
+let context, page, revision = 0, inspected = false, remoteState = 'unknown', remoteStateNote = '', remoteStateOrderId = null, mayHaveWritten = false;
 const allowed = value => {
   const u = new URL(value);
   return u.protocol === 'https:' && !u.username && !u.password && (!u.port || u.port === '443') && domains.some(d => u.hostname === d || u.hostname.endsWith('.' + d));
@@ -70,7 +70,7 @@ async function envLogin(args) {
   const username = args.username_ref ? element(args.username_ref) : null, password = args.password_ref ? element(args.password_ref) : null;
   if (!username && !password) throw new Error('Select the username or password field from the current observation');
   if (password && await password.getAttribute('type') !== 'password') throw new Error('Choose the actual password field');
-  const prefix = { onbuy: 'FF_ONBUY', facebook_catalog: 'FF_FACEBOOK_MARKETPLACE', vinted: 'FF_VINTED', google_shopping: 'FF_GOOGLE_MERCHANT' }[pack.channel];
+  const prefix = { onbuy: 'FF_ONBUY', facebook_catalog: 'FF_FACEBOOK_MARKETPLACE', vinted: 'FF_VINTED', amazon: 'FF_AMAZON' }[pack.channel];
   let values;
   try { values = parseEnv(await fs.readFile(process.env.FF_CREDENTIALS_FILE, 'utf8')); }
   catch { throw new Error('The local seller credentials file is unavailable; configure FF_CREDENTIALS_FILE'); }
@@ -83,24 +83,19 @@ async function envLogin(args) {
 
 async function run(name, args) {
   if (name === 'seller_pack') return { ...pack, operation: job.operation,
-    action: job.operation === 'withdraw' ? 'Remove this physical build from sale and verify removal in the seller account. Never publish, update stock upward, or delete sold order history.' : ['inspect', 'sale_check'].includes(job.operation) ? 'Read the exact seller listing and order status only. Do not publish, edit, end, relist or delete. Use report_status; a sale requires the exact item ID and a paid seller order reference.' : 'Apply this saved canonical listing. Update active; relist ended; create only after confirming missing. Finish with confirm_listing.', 
-    instructions: 'Check seller listings for this exact build before writing. Update active; relist ended; create only after confirming missing. No duplicate listings. Google requires Merchant Center onboarding and approval; do not treat a feed submission as a live listing. Delivery only: never enable pickup. Stop for fees, account creation, MFA, CAPTCHA or a vendor restriction. Use env_login; never request, print or copy secrets.' };
+    instructions: job.operation.startsWith('inbox_')
+      ? job.operation === 'inbox_check'
+        ? 'Read-only inbox check. Match every saved message to this exact listing before calling confirm_messages. Never send a message.'
+        : 'Reply only to the exact queued message. Verify its sender and incoming body in the visible thread, then call reply_message with the queued ID and observed textbox/send references.'
+      : ['inspect', 'sale_check'].includes(job.operation)
+      ? 'Read-only status check. Inspect this exact vendor listing and seller orders; mark sold only with an exact seller order and preserve its order ID. Call confirm_observation.'
+      : job.operation === 'withdraw'
+        ? 'End the exact previous listing in seller tools. Verify it is ended, missing, or sold and call confirm_observation. Do not delete accounts or pay fees.'
+        : 'Inspect seller listings first. Update active; relist ended; create only after confirming missing. No duplicates. Google Shopping is handled through Merchant API. Delivery only; no pickup. Stop for fees, account creation, MFA, CAPTCHA or vendor restrictions. Use env_login for local credentials without revealing them.' };
   if (name === 'browser_observe') return snapshot();
   if (name === 'browser_navigate') { await browser(); if (!allowed(args.url)) throw new Error('URL outside this vendor'); await page.goto(args.url); return snapshot(); }
   if (name === 'env_login') return envLogin(args);
-  if (name === 'remote_state') {
-    await browser();
-    if (!revision) throw new Error('Observe the seller page before recording its state');
-    if (!['unknown', 'sign_in_required'].includes(args.state)) {
-      const { identified, searched } = await pageIdentity(String(args.external_id || pack.previous_listing_id || ''));
-      if (args.state === 'missing' && (!sellerAccountPage(new URL(page.url())) || !searched))
-        throw new Error('Search the seller account for the exact saved SKU or item ID before confirming a missing listing');
-      if (['active', 'ended', 'sold'].includes(args.state) && !identified)
-        throw new Error('Observe the exact vendor item ID before recording its state');
-    }
-    inspected = true; remoteState = args.state;
-    return { recorded: true, state: args.state, note: args.note };
-  }
+  if (name === 'remote_state') { inspected = true; remoteState = args.state; remoteStateNote = args.note; remoteStateOrderId = args.order_id || null; return { recorded: true, state: args.state, note: args.note, order_id_recorded: Boolean(remoteStateOrderId) }; }
   if (name === 'browser_click') {
     await browser();
     if (!inspected) throw new Error('First inspect seller listings and record the remote state');
@@ -108,8 +103,9 @@ async function run(name, args) {
     if (args.writes_listing && !['active', 'ended', 'missing'].includes(remoteState)) throw new Error('Remote listing state must be verified before a listing write');
     const el = element(args.ref);
     const text = ((await el.innerText()) || await el.getAttribute('aria-label') || '').toLowerCase();
-    if (['inspect', 'sale_check'].includes(job.operation) && /publish|save listing|delete|end listing|mark as sold|deactivate/.test(text)) throw new Error('Status checks cannot change or withdraw listings');
-    if (/pay|purchase|subscribe|boost|promote|delete account|create account|grant access|change password|save password|change email/.test(text)) throw new Error('Paid service or account change requires separate operator review');
+    if (job.operation.startsWith('inbox_') && /\b(send|reply|respond|submit message)\b/.test(text))
+      throw new Error('Inbox jobs cannot send from generic browser clicks; use the exact queued reply tool after verification');
+    if (/pay|purchase|subscribe|boost|promote|delete account|create account|grant access/.test(text)) throw new Error('Paid service or account change requires separate operator review');
     await preflight();
     if (args.writes_listing) mayHaveWritten = true;
     await el.click();
@@ -191,6 +187,65 @@ async function run(name, args) {
     await fs.writeFile(process.env.FF_BROWSER_RESULT_FILE, JSON.stringify(result));
     return { confirmed: true, listing_url: page.url() };
   }
+  if (name === 'confirm_observation') {
+    await browser(); await preflight();
+    if (!['inspect', 'sale_check', 'withdraw'].includes(job.operation) || !inspected || !['active', 'ended', 'missing', 'sold', 'unknown'].includes(remoteState)) throw new Error('This job requires an observed seller listing status before completion');
+    if (remoteState === 'sold' && (!remoteStateOrderId || !remoteStateNote)) throw new Error('A seller order ID and evidence note are required to confirm a sale');
+    await fs.writeFile(process.env.FF_BROWSER_RESULT_FILE, JSON.stringify({ status: 'observed', message: `Seller-side status checked: ${remoteState}.`, remote_state: remoteState,
+      order_id: remoteStateOrderId, external_id: pack.previous_listing_id, listing_url: pack.previous_listing_url,
+      evidence: { verified_at: new Date().toISOString(), url: page.url(), note: remoteStateNote } }));
+    return { confirmed: true, remote_state: remoteState };
+  }
+  if (name === 'confirm_messages') {
+    await browser();
+    if (job.operation !== 'inbox_check') throw new Error('Only inbox-check jobs can save observed messages');
+    const current = await snapshot();
+    if (!current.text || !current.text.trim()) throw new Error('Observe the vendor inbox before saving messages');
+    const messages = Array.isArray(args.messages) ? args.messages.slice(0, 50) : [];
+    const cleaned = messages.map(message => {
+      if (!message.message_id || !message.thread_url || !message.body || message.listing_url !== pack.listing_url || !allowed(message.thread_url))
+        throw new Error('Message must include an observed ID, vendor thread and exact matched listing');
+      if (!current.text.includes(String(message.body).slice(0, Math.min(40, String(message.body).length))))
+        throw new Error('Message body was not visible in the current inbox observation');
+      return { message_id: String(message.message_id), thread_url: String(message.thread_url), listing_url: pack.listing_url,
+        sender: String(message.sender || 'Vendor buyer'), subject: String(message.subject || 'Customer message'),
+        body: String(message.body).slice(0, 5000), received_at: String(message.received_at || '') };
+    });
+    await preflight();
+    await fs.writeFile(process.env.FF_BROWSER_RESULT_FILE, JSON.stringify({ status: 'succeeded',
+      message: `Checked ${cleaned.length} customer conversation(s) in the vendor inbox.`,
+      evidence: { observed_at: new Date().toISOString(), messages: cleaned } }));
+    return { saved: cleaned.length };
+  }
+  if (name === 'reply_message') {
+    await browser();
+    if (job.operation !== 'inbox_reply') throw new Error('Only inbox-reply jobs can send a reply');
+    const reply = pack.reply;
+    if (!reply || String(args.message_id) !== String(reply.message_id) || !allowed(reply.thread_url) || page.url() !== reply.thread_url)
+      throw new Error('Open the exact queued vendor thread before replying');
+    const current = await snapshot();
+    const normalize = value => String(value || '').replace(/\s+/g, ' ').trim();
+    const incoming = normalize(reply.incoming_body);
+    if (!incoming || !normalize(current.text).includes(incoming.slice(0, Math.min(60, incoming.length))))
+      throw new Error('The exact queued incoming message is not visible in this conversation');
+    const textbox = element(args.textbox_ref), send = element(args.send_ref);
+    if (!(await textbox.isVisible()) || !(await send.isVisible())) throw new Error('Reply controls are not visible in the current observation');
+    const tag = await textbox.evaluate(node => node.tagName.toLowerCase());
+    if (!['textarea', 'input'].includes(tag) && await textbox.getAttribute('contenteditable') !== 'true')
+      throw new Error('Choose the visible reply text field');
+    await preflight();
+    await textbox.fill(reply.body);
+    if (await textbox.inputValue().catch(() => '') !== reply.body) throw new Error('The exact saved reply text could not be confirmed in the field');
+    await send.click();
+    await page.waitForTimeout(800);
+    const after = normalize(await page.locator('body').innerText());
+    if (!after.includes(normalize(reply.body))) throw new Error('Vendor page did not show the sent reply; result needs review');
+    await preflight();
+    await fs.writeFile(process.env.FF_BROWSER_RESULT_FILE, JSON.stringify({ status: 'succeeded',
+      message: `Reply sent in the verified ${pack.channel} conversation.`,
+      evidence: { sent: true, message_id: reply.message_id, verified_at: new Date().toISOString(), thread_url: reply.thread_url } }));
+    return { sent: true, verified: true };
+  }
   if (name === 'block_job') {
     const result = { status: mayHaveWritten ? 'needs_review' : 'blocked', message: String(args.reason).slice(0, 500) };
     await fs.writeFile(process.env.FF_BROWSER_RESULT_FILE, JSON.stringify(result));
@@ -204,7 +259,7 @@ const definitions = [
   ['seller_pack', 'Read the canonical seller pack and job instructions.', schema()],
   ['browser_observe', 'Observe Chrome with fresh element references.', schema()],
   ['browser_navigate', 'Navigate within the selected vendor only.', schema({ url: str })],
-  ['remote_state', 'Record the observed remote state. Search exact SKU/item ID in the seller account before declaring a listing missing.', schema({ state: { type: 'string', enum: ['active', 'ended', 'missing', 'sold', 'unknown', 'sign_in_required'] }, note: str, external_id: str }, ['state', 'note'])],
+  ['remote_state', 'Record the observed seller-listing state. For sold, provide the seller order ID and exact evidence note.', schema({ state: { type: 'string', enum: ['active', 'ended', 'missing', 'sold', 'unknown', 'sign_in_required'] }, note: str, order_id: str }, ['state', 'note'])],
   ['browser_click', 'Click an observed Chrome element; flag listing writes. Paid/account actions are blocked.', schema({ ref: str, writes_listing: bool })],
   ['browser_fill', 'Fill a listing field. Use saved pack data; never put passwords here.', schema({ ref: str, value: str })],
   ['browser_press', 'Press a scoped page key on an observed element.', schema({ ref: str, key: { type: 'string', enum: ['Enter', 'Tab', 'Escape', 'ArrowDown', 'ArrowUp', 'Space'] } })],
@@ -212,8 +267,10 @@ const definitions = [
   ['browser_upload', 'Upload only seller-pack photographs by index.', schema({ ref: str, image_indexes: { type: 'array', items: { type: 'integer' } } })],
   ['env_login', 'Fill the selected vendor login from the configured local .env.local file without exposing credentials. For two-stage forms provide the currently visible field only.', schema({ username_ref: str, password_ref: str }, [])],
   ['confirm_listing', 'Read back the item page, verify canonical title and price, and persist the real item URL/ID. Call only after remote live state is confirmed.', schema({ url: str, external_id: str })],
-  ['report_status', 'Persist verified seller inventory or paid-order status. Public missing pages do not prove withdrawal or sale. Use after an inspect, sale-check or withdrawal job.', schema({ state: { type: 'string', enum: ['active', 'ended', 'missing', 'sold', 'unknown'] }, note: str, external_id: str, listing_url: str, order_id: str, price: { type: 'number' }, canonical_changed: bool }, ['state', 'note'])],
-  ['block_job', 'Stop with a precise MFA, CAPTCHA, credentials, seller-policy, account or uncertain-publication blocker.', schema({ reason: str })],
+  ['confirm_observation', 'Record a verified seller-side listing observation. A sold state requires an order ID.', schema()],
+  ['confirm_messages', 'Save messages visibly observed in an inbox and matched to the exact listing. Read-only.', schema({ messages: { type: 'array', maxItems: 50, items: schema({ message_id: str, thread_url: str, listing_url: str, sender: str, subject: str, body: str, received_at: str }, ['message_id', 'thread_url', 'listing_url', 'body']) } })],
+  ['reply_message', 'Send only the operator-queued reply in the exact verified conversation, using fresh observed references.', schema({ message_id: str, textbox_ref: str, send_ref: str })],
+  ['block_job', 'Pause safely with the precise visible sign-in, CAPTCHA, bot-check, seller-policy, account or uncertain-publication reason so the owner can act and resume reconciliation.', schema({ reason: str })],
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 const lines = readline.createInterface({ input: process.stdin });
 // Serialize calls: each element reference belongs to one page observation.

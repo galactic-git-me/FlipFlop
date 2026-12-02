@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+import pytest
 
 from app.services.playbook_product_capture import (max_working_days_for_calendar_duration,
-    parse_product_capture, supported_product_url)
+    collect_product_capture, parse_product_capture, supported_product_url)
 from app.services.playbook_service import _verified_windows_licence_listing
 
 
@@ -42,7 +43,9 @@ def test_amazon_dom_capture_uses_exact_offer_seller_stock_and_latest_arrival_day
     assert result['postage_verified'] is True
     assert result['delivery_gbp']=='0'
     assert result['delivery_calendar_days']==4
-    assert result['delivery_working_days']==max_working_days_for_calendar_duration(4)
+    today=datetime.now(timezone.utc).date()
+    assert result['delivery_working_days']==sum(
+        (today+timedelta(days=offset)).weekday()<5 for offset in range(1,5))
 
 
 def test_exact_fact_queue_includes_base_and_upsell_products_but_uses_the_licence_source():
@@ -50,7 +53,7 @@ def test_exact_fact_queue_includes_base_and_upsell_products_but_uses_the_licence
     proposals=[SimpleNamespace(demand_signals={'source':'catalogue_playbook_service_v1'},proposed_data={
         'components':[{'listing_id':11,'role':'cpu'},{'listing_id':12,'role':'os','source_url':'https://amazon.co.uk/dp/B000000001'}],
         'upsells':[{'component':{'listing_id':13,'role':'gpu'}},
-            {'component':{'listing_id':14,'role':'os','source_url':'https://royalcdkeys.com/en-gb/products/win-11'}}]}),
+            {'component':{'listing_id':14,'role':'os','source_url':'https://www.gamers-outlet.net/en/buy-windows-11-pro-oem-cd-key'}}]}),
         SimpleNamespace(demand_signals={'source':'unrelated'},proposed_data={'components':[{'listing_id':99}]})]
     assert playbook_capture_listing_ids(proposals)=={11,13,14}
 
@@ -60,6 +63,15 @@ def test_exact_fact_queue_honours_explicit_listing_ids_outside_the_automatic_que
     proposals=[]
 
     assert playbook_capture_listing_ids(proposals,requested_listing_ids={13219})=={13219}
+
+
+def test_capture_batch_expands_for_selected_build_parts_but_keeps_a_hard_cap():
+    from app.services.playbook_product_capture import playbook_capture_batch_limit
+
+    assert playbook_capture_batch_limit(64, 180) == 180
+    assert playbook_capture_batch_limit(64, 0) == 64
+    assert playbook_capture_batch_limit(64, 400) == 256
+    assert playbook_capture_batch_limit(64, 180, explicitly_targeted=True) == 64
 
 
 def test_retained_capture_uses_the_last_failed_attempt_for_retry_cooldown():
@@ -73,6 +85,10 @@ def test_retained_capture_uses_the_last_failed_attempt_for_retry_cooldown():
     assert not product_capture_refresh_due(previous,now)
     previous['last_capture_attempt']['attempted_at']=(now-timedelta(hours=2)).isoformat()
     assert not product_capture_refresh_due(previous,now)
+    previous['last_capture_attempt']['attempted_at']=(now-timedelta(hours=11,minutes=59)).isoformat()
+    assert not product_capture_refresh_due(previous,now)
+    previous['last_capture_attempt']['attempted_at']=(now-timedelta(hours=12)).isoformat()
+    assert product_capture_refresh_due(previous,now)
     previous['last_capture_attempt']['attempted_at']=(now-timedelta(days=2)).isoformat()
     assert product_capture_refresh_due(previous,now)
 
@@ -220,3 +236,89 @@ def test_overclockers_exact_product_urls_allow_decimal_points_in_the_slug():
         'https://www.overclockers.co.uk/search/tp-link-wifi-6-bluetooth-5.0.html')
 
 
+@pytest.mark.parametrize('url', [
+    'https://www.scan.co.uk/products/amd-ryzen-7-7800x3d',
+    'https://www.ebuyer.com/1890000-corsair-rm750x-power-supply',
+    'https://www.computerorbit.com/lian-li-rs-1200w-power-supply',
+    'https://www.awd-it.co.uk/corsair-rm750x.html',
+    'https://www.cclonline.com/cp-9020270-uk-corsair-rm750x-750w-80-plus-gold-psu/',
+])
+def test_supported_exact_uk_retailer_product_urls(url):
+    assert supported_product_url(url)
+
+
+@pytest.mark.parametrize('url', [
+    'https://www.scan.co.uk/search?query=ryzen',
+    'https://www.ebuyer.com/search?q=ddr5',
+    'https://www.computerorbit.com/deals',
+    'https://www.cclonline.com/categories/components/',
+])
+def test_supported_retailer_search_and_category_urls_are_not_product_evidence(url):
+    assert not supported_product_url(url)
+
+
+def ccl_offer_html(url, delivery_text='Available for delivery from Tomorrow'):
+    import json
+    product={'@type':'Product','url':url,'name':'Kingston Fury Beast 128GB DDR5 Memory Kit',
+        'sku':'KF556C40BBK4-128','mpn':'KF556C40BBK4-128','brand':{'name':'Kingston'},
+        'offers':{'@type':'Offer','url':url,'priceCurrency':'GBP','price':'2186.99',
+            'availability':'https://schema.org/InStock'}}
+    return ('<script type="application/ld+json">'+json.dumps(product)+'</script>'+
+        f'<main><h1>Kingston Fury Beast 128GB DDR5 Memory Kit</h1><p>{delivery_text}</p></main>')
+
+
+def test_ccl_delivery_capture_accepts_explicit_tomorrow_wording_only():
+    url='https://www.cclonline.com/kf556c40bbk4-128-kingston-fury-beast-128gb-4x32gb-5600mt-s-ddr5-memory-kit-458062/'
+
+    captured=parse_product_capture(ccl_offer_html(url),url)
+    countdown_only=parse_product_capture(ccl_offer_html(url,'Order within 0 day 11 hours'),url)
+
+    assert captured['status']=='captured'
+    assert captured['item_gbp']=='2186.99'
+    assert captured['stock_status']=='available'
+    assert captured['delivery_calendar_days']==1
+    assert captured['delivery_working_days']==int((datetime.now(timezone.utc)+timedelta(days=1)).weekday()<5)
+    assert captured['delivery_estimate_source']=='retailer_page_displayed_estimate'
+    assert countdown_only['delivery_estimate_source']=='structured_product_offer_calendar_days'
+    assert countdown_only['delivery_calendar_days'] is None
+
+
+@pytest.mark.asyncio
+async def test_ccl_capture_uses_shared_browser_after_http_block(monkeypatch):
+    url='https://www.cclonline.com/kf556c40bbk4-128-kingston-fury-beast-128gb-4x32gb-5600mt-s-ddr5-memory-kit-458062/'
+
+    class BlockedResponse:
+        status_code=403
+        headers={'content-type':'text/html'}
+        async def __aenter__(self): return self
+        async def __aexit__(self,*_args): pass
+
+    class BlockedClient:
+        def __init__(self,**_kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self,*_args): pass
+        def stream(self,*_args,**_kwargs): return BlockedResponse()
+
+    class BrowserResponse:
+        status=200
+
+    class Page:
+        navigated=None
+        closed=False
+        async def goto(self,target,**_kwargs):
+            self.navigated=target
+            return BrowserResponse()
+        async def content(self): return ccl_offer_html(url)
+        async def close(self): self.closed=True
+
+    page=Page()
+    class Context:
+        async def new_page(self): return page
+
+    monkeypatch.setattr('app.services.playbook_product_capture.httpx.AsyncClient',BlockedClient)
+    result=await collect_product_capture(url,browser_runtime=(object(),Context()))
+
+    assert result['status']=='captured'
+    assert result['capture_method']=='playwright_fallback'
+    assert result['delivery_working_days']==int((datetime.now(timezone.utc)+timedelta(days=1)).weekday()<5)
+    assert page.navigated==url and page.closed

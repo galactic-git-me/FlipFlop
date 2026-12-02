@@ -23,13 +23,13 @@ from app.models.commerce_evidence import SupplierOfferEvidence, WorkshopCapacity
 from app.models.order_checkout_snapshot import OrderCheckoutSnapshot
 from app.schemas.payment import PlaybookBuildConfig, CreatePaymentIntentRequest
 from app.schemas.commercial_quote import CellCommercialPolicy
-from app.services.commercial_quote_evidence import definition_hash
+from app.services.commercial_quote_evidence import definition_hash, supplier_capture_product_key
 from app.services.commercial_checkout import (
     create_checkout_quote, load_checkout_policy, accept_checkout_quote,
     commercial_order_snapshot, accepted_summary,
 )
 from app.api.playbook_commercial_quotes import save_cell_commercial_policy
-from test_playbook_commercial_quote import policy_data, parts
+from tests.test_playbook_commercial_quote import policy_data, parts
 
 
 class CommercialPostgresTests(unittest.IsolatedAsyncioTestCase):
@@ -128,6 +128,13 @@ class CommercialPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.capacity = WorkshopCapacityEvidence(build_week=f"{iso.year}-W{iso.week:02}", available_builds=20,
             observed_at=self.now, evidence_source="disposable_fixture", evidence_ref="workshop:fixture", captured_by_admin_id=0)
         self.db.add_all([*self.rows, self.capacity])
+        self.db.add_all([PriceQuoteSnapshot(
+            product_key=supplier_capture_product_key(row.part_key,row.evidence_ref,row.observed_at.isoformat()),
+            status="supplier_offer_capture",
+            evidence_json={"title":f"Exact {row.part_key}","listing_type":"buy_it_now",
+                "stock_evidence":"In stock","postage_verified":True},
+            decision_json={"capture_verified":True},created_by_admin_id=0)
+            for row in self.rows])
         await self.db.flush()
         self.patches = [patch("app.services.commercial_checkout.definitions", return_value={"builds":[self.definition]}),
                         patch("app.api.playbook_commercial_quotes.definitions", return_value={"builds":[self.definition]}),
@@ -198,9 +205,13 @@ class CommercialPostgresTests(unittest.IsolatedAsyncioTestCase):
     async def test_checkout_does_not_need_a_weekly_build_count_or_create_a_slot_hold(self):
         await self.db.delete(self.capacity)
         await self.db.flush()
-        quote = await create_checkout_quote(self.db, self.config)
-        self.assertTrue(all(mode["offerable"] for mode in quote["modes"].values()))
-        accepted = await self.accept(quote)
+        # Keep other tests' persisted schedule evidence from leaking into this
+        # no-capacity scenario; schedule hints are optional and should create
+        # no hold when the current quote carries no capacity evidence.
+        with patch("app.services.commercial_checkout.current_capacity_ids", AsyncMock(return_value={})):
+            quote = await create_checkout_quote(self.db, self.config)
+            self.assertTrue(all(mode["offerable"] for mode in quote["modes"].values()))
+            accepted = await self.accept(quote)
         reservations = (await self.db.execute(select(WorkshopCapacityReservation).where(
             WorkshopCapacityReservation.quote_snapshot_id == accepted.id
         ))).scalars().all()
@@ -307,7 +318,7 @@ class CommercialPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order.specs["commercial_quote"]["price_gbp"],quote["modes"]["flexible"]["price_gbp"])
         self.assertEqual(order.specs["delivery_option"],"flexible")
         self.assertEqual(order.specs["slots"][0]["title"],"Exact CPU")
-        self.assertIsNotNone(order.promised_delivery_date)
+        self.assertIsNone(order.promised_delivery_date)
 
     async def test_webhook_recovers_accepted_build_and_mode_without_checkout_snapshot(self):
         from app.routes.webhooks import _handle_payment_intent_succeeded

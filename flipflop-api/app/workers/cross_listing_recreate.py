@@ -32,6 +32,10 @@ async def run_cross_listing_recreate_job() -> dict:
                     row.last_recreate_message = "Build is sold or unavailable."
                     await db.commit()
                     continue
+                if row.channel == "google_shopping":
+                    # Merchant API refreshes product inputs before Google's
+                    # expiry window; it does not use marketplace relisting.
+                    continue
                 if row.channel in BROWSER_CHANNELS:
                     from app.services.channel_images import prepare_channel_urls
                     images = await prepare_channel_urls([p["url"] for p in build.photos or []

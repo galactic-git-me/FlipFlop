@@ -5,6 +5,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 log() { printf '[flipflop-ci] %s\n' "$*"; }
 
+log "Checking the restricted production deployment command syntax"
+bash -n "$ROOT_DIR/deploy/github-deploy-command.sh"
+
 log "Checking environment boundaries"
 bash "$ROOT_DIR/scripts/validate-environments.sh"
 
@@ -24,7 +27,7 @@ require_test_database SYNC_DATABASE_URL
 require_test_database TEST_DATABASE_URL
 
 log "Checking Codex browser tools"
-node --test "$ROOT_DIR/scripts/browser-listing/browser-mcp.test.mjs"
+node --test "$ROOT_DIR/scripts/browser-listing/testing/browser-mcp.test.mjs"
 
 log "Installing API dependencies"
 python -m pip install --disable-pip-version-check -q \
@@ -49,10 +52,11 @@ log "Running API tests"
   cd "$ROOT_DIR/flipflop-api"
   export FLIPFLOP_TEST_ADMIN_DATABASE_URL="${FLIPFLOP_TEST_ADMIN_DATABASE_URL:-${SYNC_DATABASE_URL%/*}/postgres}"
   if [[ "${FLIPFLOP_CI_FULL_API_TESTS:-0}" == "1" ]]; then
-    python scripts/run_isolated_tests.py -- tests -q
+    python scripts/run_isolated_tests.py -- tests testing/unit -q
   else
     python scripts/run_isolated_tests.py -- -q \
       tests/test_browser_listing_jobs.py \
+      testing/unit/test_secret_key_rotation.py \
       tests/test_curated_availability_public.py \
       tests/test_curated_build_policy.py \
       tests/test_curated_upgrade_benchmarks.py \

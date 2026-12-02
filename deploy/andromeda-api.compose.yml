@@ -7,7 +7,9 @@ services:
     environment:
       POSTGRES_DB: pcflipper
       POSTGRES_USER: flipper
-      POSTGRES_PASSWORD: flipper
+    env_file:
+      - path: ../runtime/postgres.env
+        required: true
     volumes:
       - flipflop_production_postgres:/var/lib/postgresql
     networks:
@@ -48,6 +50,10 @@ services:
       context: ../flipflop-api
       dockerfile: Dockerfile
       target: backend
+      args:
+        FLIPFLOP_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
+        FLIPFLOP_SOURCE_BRANCH: main
+        FLIPFLOP_SOURCE_DIRTY: "false"
     container_name: flipflop-production-api
     restart: unless-stopped
     depends_on:
@@ -58,16 +64,18 @@ services:
       ollama-tunnel:
         condition: service_started
     env_file:
+      # Keep developer-local defaults lowest priority; production settings and
+      # SP-API credentials must come from the production checkout's .env.local.
+      - path: ../flipflop-api/.env
+        required: false
       - path: ../.env.local
         required: true
       - path: ../runtime/admin-auth.env
         required: true
       - path: ../runtime/browser-worker.env
-        required: false
-      # Developer-local API overrides are gitignored and are not present in
-      # the production checkout. Production secrets live in ../.env.local.
-      - path: ../flipflop-api/.env
-        required: false
+        required: true
+      - path: ../runtime/database-urls.env
+        required: true
     environment:
       APP_ENV: production
       FLIPFLOP_RUNTIME_ENV: live
@@ -75,16 +83,14 @@ services:
       WEB_ONLY: "false"
       # Keep Gem Radar scan intake enabled while the standalone endpoint remains web-only.
       EXTERNAL_GEM_RADAR_WORKER_ENABLED: "true"
-      DATABASE_URL: postgresql+asyncpg://flipper:flipper@postgres:5432/pcflipper
-      SYNC_DATABASE_URL: postgresql://flipper:flipper@postgres:5432/pcflipper
       REDIS_URL: redis://redis:6379/0
       # The SSH reverse tunnel exposes Prometheus' Ollama on Andromeda's host
       # port 11434. Containers must use the host gateway rather than their own
       # localhost namespace.
       OLLAMA_BASE_URL: http://ollama-tunnel:11434
-      OLLAMA_MODEL: qwen2.5:7b-instruct
+      OLLAMA_MODEL: ${FLIPFLOP_OLLAMA_MODEL:-qwen3:4b}
       LLM_PRIMARY_PROVIDER: ollama
-      LLM_PRIMARY_MODEL: qwen2.5:7b-instruct
+      LLM_PRIMARY_MODEL: ${FLIPFLOP_OLLAMA_MODEL:-qwen3:4b}
       LLM_SECONDARY_PROVIDER: openrouter-free
       LLM_SECONDARY_MODEL: google/gemma-4-31b-it:free
       LLM_TERTIARY_PROVIDER: openrouter
@@ -93,9 +99,18 @@ services:
       # Live listings must never silently fall back to the eBay sandbox when
       # the host env file omits this optional setting.
       EBAY_LISTING_ENVIRONMENT: production
+      # The production API always uses the live EU SP-API and UK marketplace.
+      # Client credentials, refresh token, and seller ID come from ../.env.local.
+      AMAZON_SP_API_ENVIRONMENT: production
+      AMAZON_SP_API_ENDPOINT: https://sellingpartnerapi-eu.amazon.com
+      AMAZON_SP_API_MARKETPLACE_ID: A1F83G8C2ARO7P
       # OAuth is completed by the public production admin UI.
       ADMIN_FRONTEND_URL: https://admin.theflipflop.shop
       EBAY_OAUTH_CALLBACK_URL: https://www.theflipflop.shop/api/ebay/oauth/callback
+      GOOGLE_MERCHANT_ACCOUNT_ID: "5845592785"
+      GOOGLE_MERCHANT_DATA_SOURCE_ID: "10788861723"
+      GOOGLE_MERCHANT_SERVICE_ACCOUNT_FILE: /run/secrets/google-merchant-service-account.json
+      GOOGLE_MERCHANT_WRITES_ENABLED: "false"
     ports:
       - "127.0.0.1:4311:4311"
     networks:
@@ -111,6 +126,7 @@ services:
       - ../runtime/fb-profile:/app/.fb-profile
       - ../runtime/fb_cookies.json:/app/fb_cookies.json
       - ../runtime/public-media:/FlipFlop.shop/public/media
+      - /home/mac/.local/share/flipflop/google-merchant-service-account.json:/run/secrets/google-merchant-service-account.json:ro
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:4311/health"]
       interval: 10s
@@ -126,6 +142,10 @@ services:
       context: ../flipflop-api
       dockerfile: Dockerfile
       target: backend
+      args:
+        FLIPFLOP_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
+        FLIPFLOP_SOURCE_BRANCH: main
+        FLIPFLOP_SOURCE_DIRTY: "false"
     container_name: flipflop-production-gemradar-worker
     restart: unless-stopped
     depends_on:
@@ -140,19 +160,19 @@ services:
         required: true
       - path: ../flipflop-api/.env
         required: false
+      - path: ../runtime/database-urls.env
+        required: true
     environment:
       APP_ENV: production
       FLIPFLOP_RUNTIME_ENV: live
       WEB_ONLY: "true"
       # Accept queue submissions; the main API is the sole queue processor.
       EXTERNAL_GEM_RADAR_WORKER_ENABLED: "true"
-      DATABASE_URL: postgresql+asyncpg://flipper:flipper@postgres:5432/pcflipper
-      SYNC_DATABASE_URL: postgresql://flipper:flipper@postgres:5432/pcflipper
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama-tunnel:11434
-      OLLAMA_MODEL: qwen2.5:7b-instruct
+      OLLAMA_MODEL: ${FLIPFLOP_OLLAMA_MODEL:-qwen3:4b}
       LLM_PRIMARY_PROVIDER: ollama
-      LLM_PRIMARY_MODEL: qwen2.5:7b-instruct
+      LLM_PRIMARY_MODEL: ${FLIPFLOP_OLLAMA_MODEL:-qwen3:4b}
       LLM_SECONDARY_PROVIDER: openrouter-free
       LLM_SECONDARY_MODEL: google/gemma-4-31b-it:free
       LLM_TERTIARY_PROVIDER: openrouter
@@ -216,6 +236,9 @@ services:
       dockerfile: flipflop-admin/Dockerfile.prod
       args:
         NEXT_PUBLIC_API_URL: /api
+        NEXT_PUBLIC_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
+        NEXT_PUBLIC_SOURCE_BRANCH: main
+        NEXT_PUBLIC_SOURCE_DIRTY: "false"
     container_name: flipflop-production-admin
     restart: unless-stopped
     env_file:

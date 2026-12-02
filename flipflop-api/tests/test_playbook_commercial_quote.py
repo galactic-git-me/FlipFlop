@@ -28,7 +28,7 @@ def policy_data():
     return dict(version=1, definition_sha256="a" * 64, required_part_keys=["cpu", "case"],
                 condition="new", vat_rate="0.20", payment_rate="0.02", warranty_rate="0.05",
                 returns_rate="0.01", market_tolerance_fraction="0.10",
-            market=dict(condition="new", sold_median_gbp="2000", sold_p75_gbp="2200", sold_sample_size=10,
+            market=dict(condition="new", sold_median_gbp="10000", sold_p75_gbp="12000", sold_sample_size=10,
                         minimum_sold_sample_size=8, cap_method="sold_p75_linear_interpolation",
                             observed_at=NOW.isoformat(), evidence_source="reviewed_sold_sample",
                             evidence_ref="sample:1"), modes=modes)
@@ -43,7 +43,7 @@ def parts():
             rows.append(PartEvidence(len(rows) + 1, key, SupplierOffer(
                 supplier, channel, Condition.NEW, D(cost), D("5"), D("0"), D("2"),
                 NOW.isoformat(), True, True, days,
-            )))
+            ), listing_type="buy_it_now"))
     return rows
 
 
@@ -108,6 +108,24 @@ class CommercialQuoteTests(unittest.TestCase):
                 +quote['workshop_working_days']+quote['courier_working_days'])
             self.assertLessEqual(quote['delivery_working_days'],quote['maximum_delivery_working_days'])
 
+    def test_fast_track_checks_total_customer_eta_not_two_day_supplier_cap(self):
+        data = policy_data()
+        offers = parts()
+        offers = [
+            replace(part, offer=replace(part.offer, delivery_working_days=3))
+            for part in offers
+        ]
+        result = self.quote(data=data, offers=offers)
+        fast = result["modes"]["fast_track"]
+        # The test policy's fast mode includes 1 workshop day and 1 courier
+        # day with a 3-day ceiling, so a 3-day supplier ETA must fail totals.
+        self.assertFalse(fast["offerable"])
+        data["modes"]["fast_track"]["maximum_delivery_working_days"] = 5
+        result = self.quote(data=data, offers=offers)
+        fast = result["modes"]["fast_track"]
+        self.assertTrue(fast["offerable"])
+        self.assertEqual(fast["delivery_working_days"], 5)
+
     def test_fees_and_reserves_use_final_gross_price_and_profit_is_net_of_vat(self):
         for name, quote in self.quote()["modes"].items():
             price = D(quote["price_gbp"])
@@ -146,10 +164,14 @@ class CommercialQuoteTests(unittest.TestCase):
     def test_stale_future_missing_and_out_of_stock_parts_fail_closed(self):
         for changes in (dict(observed_at=(NOW - timedelta(days=2)).isoformat()),
                         dict(observed_at=(NOW + timedelta(seconds=1)).isoformat()),
-                        dict(stock_confirmed=False), dict(delivery_working_days=None),
-                        dict(delivery_working_days=-1), dict(observed_at="2026-10-13")):
+                        dict(stock_confirmed=False), dict(observed_at="2026-10-13")):
             with self.subTest(changes=changes):
                 offers = [replace(part, offer=replace(part.offer, **changes)) for part in parts()]
+                self.assertTrue(all(not quote["offerable"] for quote in self.quote(offers=offers)["modes"].values()))
+        for invalid_days in (None, -1):
+            with self.subTest(delivery_working_days=invalid_days):
+                offers = [replace(part, offer=replace(part.offer, delivery_working_days=invalid_days))
+                    for part in parts()]
                 self.assertTrue(all(not quote["offerable"] for quote in self.quote(offers=offers)["modes"].values()))
         self.assertTrue(all(not quote["offerable"] for quote in self.quote(offers=parts()[:3])["modes"].values()))
 
@@ -173,12 +195,21 @@ class CommercialQuoteTests(unittest.TestCase):
 
     def test_workshop_wait_is_included_in_total_delivery(self):
         cap = {key: replace(value, wait_working_days=20) for key, value in capacities().items()}
-        self.assertTrue(all(not quote["offerable"] for quote in self.quote(capacity=cap)["modes"].values()))
+        modes=self.quote(capacity=cap)["modes"]
+        self.assertFalse(modes["fast_track"]["offerable"])
+        self.assertFalse(modes["standard"]["offerable"])
+        self.assertTrue(modes["flexible"]["offerable"])
+        self.assertFalse(modes["flexible"]["delivery_promised"])
+        # With no verified auction, the estimate follows the delayed fixed-price
+        # supplier fallback plus workshop and courier time.
+        self.assertEqual(modes["flexible"]["expected_delivery_working_days"],23)
 
     def test_condition_cannot_silently_change_for_flexible(self):
         offers = [replace(part, offer=replace(part.offer, condition=Condition.USED))
                   if part.offer.supplier == "eBay" else part for part in parts()]
-        self.assertFalse(self.quote(offers=offers, nonnew_consent=True)["modes"]["flexible"]["offerable"])
+        flexible=self.quote(offers=offers, nonnew_consent=True)["modes"]["flexible"]
+        self.assertTrue(flexible["offerable"])
+        self.assertEqual(set(flexible["supplier_offer_ids"]),{2,5})
 
     def test_used_build_requires_consent_even_with_exact_condition(self):
         data = policy_data()
@@ -235,7 +266,7 @@ class CommercialQuoteTests(unittest.TestCase):
             'Ubuntu','software',Condition.NEW,D('1'),D('0'),D('0'),D('0'),NOW.isoformat(),True,True,0))])
             ['modes']['standard']['offerable'])
 
-    def test_reviewed_royalcdkeys_digital_licence_fits_all_modes_without_delivery_delay(self):
+    def test_reviewed_gamers_outlet_digital_licence_fits_all_modes_without_delivery_delay(self):
         data=policy_data()
         data['required_part_keys']=['cpu','os']
         for name,mode in data['modes'].items():
@@ -243,7 +274,7 @@ class CommercialQuoteTests(unittest.TestCase):
         offers=[
             PartEvidence(1,'cpu',SupplierOffer('Amazon','retail',Condition.NEW,D('300'),D('5'),D('0'),D('0'),
                 NOW.isoformat(),True,True,1)),
-            PartEvidence(2,'os',SupplierOffer('royalcdkeys','software',Condition.NEW,D('5.73'),D('0'),D('0'),D('0'),
+            PartEvidence(2,'os',SupplierOffer('gamers_outlet','software',Condition.NEW,D('5.73'),D('0'),D('0'),D('0'),
                 NOW.isoformat(),True,True,0)),
         ]
         modes=self.quote(data,offers=offers)['modes']

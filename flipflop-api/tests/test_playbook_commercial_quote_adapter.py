@@ -15,7 +15,7 @@ from app.api.playbook_commercial_quotes import (
 from app.api.commerce_intelligence import router
 from app.routes.admin_auth import get_current_admin
 from app.schemas.commercial_quote import CellCommercialPolicy
-from test_playbook_commercial_quote import policy_data, parts
+from tests.test_playbook_commercial_quote import policy_data, parts
 
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
@@ -100,6 +100,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.db.execute.side_effect = [
             MagicMock(scalar_one_or_none=MagicMock(return_value=self.playbook)),
             MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=rows)))),
+            MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))),
         ]
         iso = current.date().isocalendar()
         cap = SimpleNamespace(id=5, build_week=f"{iso.year}-W{iso.week:02}", observed_at=current,

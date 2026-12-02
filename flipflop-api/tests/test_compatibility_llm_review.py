@@ -1,4 +1,3 @@
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +11,7 @@ async def test_llm_receives_only_reviewed_engineering_as_reviewed_specs(monkeypa
     captured = {}
 
     async def complete(**kwargs):
-        captured['evidence'] = json.loads(kwargs['messages'][0]['content'].split('\n\n', 1)[1])
+        captured['prompt'] = kwargs['messages'][0]['content']
         return SimpleNamespace(text='{"summary":"Evidence checked.","findings":[]}', model='qwen3.5:4b')
 
     monkeypatch.setattr(model_selection_service, 'complete', complete)
@@ -31,13 +30,30 @@ async def test_llm_receives_only_reviewed_engineering_as_reviewed_specs(monkeypa
 
     result = await review_compatibility_evidence(offer)
 
-    parts = captured['evidence']['parts']
-    assert parts[0]['engineering_source_reviewed'] is False
-    assert parts[0]['reviewed_specs'] == {}
-    assert parts[0]['source_properties'] == {'CPU socket': 'AM5'}
-    assert parts[1]['engineering_source_reviewed'] is True
-    assert parts[1]['reviewed_specs'] == {'reviewed': True, 'socket': 'AM5'}
+    prompt = captured['prompt']
+    assert 'Pairs and facts:' in prompt
+    assert 'cpu_motherboard |' in prompt
+    assert 'AM5' in prompt
+    assert 'source_properties' not in prompt
+    assert 'CPU title' not in prompt
+    assert 'operator@example.test' not in prompt
     assert result['authority'] == 'advisory_only'
+
+
+def test_live_playbook_role_contract_allows_only_the_optional_wireless_adapter():
+    from app.services.curated_build_policy import definitions
+    from app.services.playbook_mvp import live_cell_component_roles
+
+    definition = definitions()['builds'][0]
+    required, allowed = live_cell_component_roles(definition, {})
+    assert 'wireless_adapter' not in required
+    assert 'wireless_adapter' in allowed
+
+    required, allowed = live_cell_component_roles(definition, {'wireless_adapter': 42})
+    assert 'wireless_adapter' in required
+    assert 'wireless_adapter' in allowed
+    assert 'case' in allowed
+    assert 'unrelated_device' not in allowed
 
 
 @pytest.mark.asyncio

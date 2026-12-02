@@ -1,5 +1,3 @@
-import { getAdminToken } from "@/lib/admin-token";
-
 // ── Build Wizard types ────────────────────────────────────────────────────────
 
 export interface WizardPlaybook {
@@ -282,6 +280,20 @@ export interface ManualBuild {
   updated_at: string;
 }
 
+export interface BuildPurchasePlan {
+  components: Array<{
+    slot: string;
+    name: string;
+    image_url: string | null;
+    listing_url: string | null;
+    listing_price: number | null;
+    purchased: boolean;
+    auctions: Array<{ title: string; url: string; price: number | null; ends_at: string | null }>;
+    sold_median: number | null;
+    sold_sample_size: number;
+  }>;
+}
+
 // Real tracked-delivery quotes, cheapest first, for a build's saved package
 // dimensions, via Parcel2Go (see /manual-builds/{id}/courier-quote).
 export interface CourierQuote {
@@ -409,6 +421,26 @@ export interface ManualBuildSummary {
   component_count: number;
   status: ManualBuildStatus;
   updated_at: string;
+}
+
+export interface ManualBuildSaleAlert extends ManualBuildSummary {
+  sale_event_id?: number | null;
+  dispatch_status: string;
+  sale_channel: string | null;
+  sale_account: string | null;
+  sale_order_id: string | null;
+  sale_listing_url: string | null;
+  sale_price: number | null;
+  sale_currency: string;
+  sale_source: string | null;
+  sale_confirmed_at: string | null;
+  refund_review: null | {
+    required: boolean;
+    detected_at: string;
+    order_payment_status: string | null;
+    refunds: Array<{ amount: string | null; currency: string | null; refund_id: string | null; refund_date: string | null }>;
+  };
+  withdrawn_channels: Array<{ channel: string; status: string }>;
 }
 
 export interface AiReadyToShipProposal {
@@ -544,7 +576,7 @@ export interface SourceSearchTerm {
 
 // REST calls stay same-origin. The dedicated Next route forwards them to the
 // backend after middleware has attached the httpOnly admin_session token.
-// NEXT_PUBLIC_API_URL remains reserved for browser-only SSE/websocket callers.
+// SSE callers use the same-origin /api rewrite so the admin session is forwarded.
 export const API_BASE_URL = "/proxy-api";
 
 export function apiUrl(path: string): string {
@@ -591,13 +623,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Add trailing slash to path only (not end of query string) — backend handles both
   // NOTE: the old regex /([^/])(\?|$)/ was corrupting query params like status=active → status=active/
   const url = apiUrl(path).replace(/([^/])(\?)/, "$1/$2");
-  const token = getAdminToken();
   const isMultipart = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const res = await fetch(url, {
     credentials: "include",
     headers: {
       ...(!isMultipart ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
     signal: AbortSignal.timeout(120_000),
@@ -680,6 +710,8 @@ function qs(params?: Record<string, string | undefined>): string {
 }
 
 export const api = {
+  getStorefrontPolicies: () => request<{ policies: Record<string, { title: string; content: string }> }>("/settings/storefront-policies"),
+  saveStorefrontPolicies: (value: { policies: Record<string, { title: string; content: string }> }) => request<{ policies: Record<string, { title: string; content: string }> }>("/settings/storefront-policies", { method: "PUT", body: JSON.stringify(value) }),
   marketingCopy: {
     status: () => request<{ total: number; ready: number; remaining: number; enriched: number; source_guides: number }>("/catalogue/marketing-copy/status"),
     generateBatch: (limit = 4) => request<{ total: number; ready: number; remaining: number; enriched: number; source_guides: number; attempted: number; generated: number; failed: { task_key: string; error: string }[] }>(
@@ -696,6 +728,8 @@ export const api = {
           summary: string;
           event_type: string;
           marketplace?: string | null;
+          manual_build_id?: number | null;
+          body?: string;
           received_at?: string | null;
           link_url: string;
         }>
@@ -828,11 +862,9 @@ export const api = {
       }),
     packageDownloadUrl: (id: number, version: number) => apiUrl(`/manual-builds/${id}/getting-ready/package/${version}`),
     downloadSoftwareInstallScript: async (id: number) => {
-      const token = getAdminToken();
       const response = await fetch(apiUrl(`/manual-builds/${id}/getting-ready/software-script`), {
         credentials: "include",
         cache: "no-store",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!response.ok) {
         const message = await response.text();
@@ -847,14 +879,12 @@ export const api = {
     },
     dispatchChecklistDownloadUrl: (id: number) => apiUrl(`/manual-builds/${id}/getting-ready/dispatch-checklist`),
     downloadWindowsLicenseHelper: async (id: number) => {
-      const token = getAdminToken();
       const response = await fetch(apiUrl(`/manual-builds/${id}/getting-ready/windows-license-helper`), {
         method: "POST",
         credentials: "include",
         cache: "no-store",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ confirm_private_key_release: true }),
       });
@@ -900,11 +930,9 @@ export const api = {
         body: JSON.stringify({ approved, note }),
       }),
     getEvidenceFile: async (id: number, artifactId: string) => {
-      const token = getAdminToken();
       const response = await fetch(apiUrl(`/manual-builds/${id}/getting-ready/evidence/${encodeURIComponent(artifactId)}`), {
         credentials: "include",
         cache: "no-store",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!response.ok) throw new Error(`Could not retrieve evidence (${response.status})`);
       return response.blob();
@@ -915,9 +943,87 @@ export const api = {
         {method: "POST", body: JSON.stringify(payload)}
       ),
   },
+  liveBuilds: {
+    ebayActivity: () =>
+      request<{
+        connected: boolean;
+        checked_builds?: number;
+        messages: Array<{
+          build_id: number;
+          channel: "ebay_uk";
+          message_id: string;
+          item_id: string;
+          sender: string;
+          subject: string;
+          body: string;
+          received_at?: string | null;
+          response_enabled: boolean;
+          listing_url?: string | null;
+        }>;
+        offers: Array<{
+          build_id: number;
+          channel: "ebay_uk";
+          best_offer_id: string;
+          buyer: string;
+          price: number;
+          status: string;
+          listing_url?: string | null;
+        }>;
+        offer_check_incomplete_for_builds?: number[];
+        message?: string | null;
+      }>("/live-builds/ebay-activity"),
+    replyToEbayMessage: (buildId: number, messageId: string, body: string) =>
+      request<{ success: boolean; message: string }>(`/live-builds/ebay/${buildId}/messages/reply`, {
+        method: "POST",
+        body: JSON.stringify({ message_id: messageId, body }),
+      }),
+    respondToEbayOffer: (
+      buildId: number,
+      data: { best_offer_id: string; action: "Accept" | "Decline" | "Counter"; counter_price?: number }
+    ) =>
+      request<{ success: boolean; message: string }>(`/live-builds/ebay/${buildId}/offers/respond`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    queueVendorInboxCheck: (buildId: number, channel: string) =>
+      request<{ id: number; status: string; operation: string; channel: string }>("/cross-listing/browser-jobs/inbox/check", {
+        method: "POST", body: JSON.stringify({ build_id: buildId, channel }),
+      }),
+    queueVendorInboxReply: (data: { build_id: number; channel: string; message_id: string; body: string }) =>
+      request<{ id: number; status: string; operation: string; channel: string }>("/cross-listing/browser-jobs/inbox/reply", {
+        method: "POST", body: JSON.stringify(data),
+      }),
+  },
   crossListing: {
-    browserJobs: () => request<Array<{ id: number; build_id: number; channel: string; status: string; operation: string; message?: string | null; updated_at?: string | null }>>("/cross-listing/browser-jobs"),
-    queueBrowserJob: (data: { build_id: number; channel: string; operation: "publish" | "relist"; image_urls: string[] }) =>
+    googleStatus: () =>
+      request<{
+        configured: boolean;
+        connected: boolean;
+        writes_enabled?: boolean;
+        account_id?: string;
+        data_source_id?: string;
+        message?: string;
+      }>("/cross-listing/google/status"),
+    createGoogleDataSource: () =>
+      request<{ name?: string; data_source_id?: string; message: string }>(
+        "/cross-listing/google/data-source",
+        { method: "POST" }
+      ),
+    publishGoogle: (buildId: number, images: string[]) =>
+      request<{
+        success: boolean;
+        status: string;
+        external_id?: string;
+        listing_url?: string | null;
+        message: string;
+      }>(`/cross-listing/google/publish/${buildId}`, {
+        method: "POST",
+        body: JSON.stringify({ images }),
+      }),
+    browserJobs: () => request<Array<{ id: number; build_id: number; channel: string; status: string; operation: string; message?: string | null; created_at?: string | null; updated_at?: string | null }>>("/cross-listing/browser-jobs"),
+    setManualChannelStatus: (buildId: number, channel: string, body: {status: "live" | "sold" | "ended" | "cancelled" | "not_listed"; reason: string; listing_url?: string; external_id?: string}) =>
+      request<{build_id: number; channel: string; status: string}>(`/cross-listing/builds/${buildId}/channels/${encodeURIComponent(channel)}/status`, {method: "PATCH", body: JSON.stringify(body)}),
+    queueBrowserJob: (data: { build_id: number; channel: string; operation: "publish" | "update" | "relist"; image_urls: string[] }) =>
       request<{ id: number; status: string }>("/cross-listing/browser-jobs", { method: "POST", body: JSON.stringify(data) }),
     retryBrowserJob: (id: number) => request<unknown>(`/cross-listing/browser-jobs/${id}/retry`, { method: "POST" }),
     amazonStatus: () =>
@@ -1134,6 +1240,19 @@ export const api = {
     // client-side in the browser extension) — see the endpoint's docstring.
     scanScheduleStatus: () =>
       requestGemRadar<ScanScheduleStatus>("/scan-schedule-status"),
+    extensionStatus: (environment?: "DEV" | "LIVE") =>
+      // Extension heartbeats are posted to the main API (the extension's
+      // configured production backend). Read them from that same API instead
+      // of the web-only Gem Radar service, whose in-memory status is separate.
+      request<{
+        state: "offline" | "idle" | "scanning" | "error";
+        lastHeartbeat: string | null;
+        lastScan: string | null;
+        searchesCompleted: number;
+        activeSearches: number;
+        extensionVersion: string | null;
+        environment: "DEV" | "LIVE" | null;
+      }>(`/gem-radar/extension-status${environment ? `?environment=${environment}` : ""}`, { cache: "no-store", signal: AbortSignal.timeout(4_000) }),
   },
 
   flips: {
@@ -1288,7 +1407,15 @@ export const api = {
 
   manualBuilds: {
     list: () => request<ManualBuildSummary[]>("/manual-builds/"),
+    soldAlerts: () => request<ManualBuildSaleAlert[]>("/manual-builds/sold-alerts"),
+    refundReview: (id: number, decision: "relist" | "keep_offline" | "not_full_refund") => request<{ ok: boolean; decision: string; build_status: string }>(`/manual-builds/${id}/refund-review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    }),
+    reconcileEbayRelist: (id: number) => request<{ ok: boolean; relisted: boolean; listing_id?: string; listing_url?: string }>(`/manual-builds/${id}/reconcile-ebay-relist`, { method: "POST" }),
     get: (id: number) => request<ManualBuild>(`/manual-builds/${id}`),
+    getPurchasePlan: (id: number) => request<BuildPurchasePlan>(`/manual-builds/${id}/purchase-plan`),
     generateAi: () => request<AiReadyToShipProposal>("/manual-builds/ai-generate", { method: "POST" }),
     createAi: (data: { component_ids: number[]; playbook_id: number; curated_build_id: string; build_name: string; rationale: string; playbook_rationale: string }) =>
       request<ManualBuild>("/manual-builds/ai-create", {
@@ -1296,7 +1423,7 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       }),
-    createGemSpotlightDraft: (data: { listing_ids: number[]; build_name: string; concept?: "best" | "cheapest" | "highest_end" | "most_profitable" | "most_popular" }) =>
+    createGemSpotlightDraft: (data: { listing_ids: number[]; build_name: string; concept?: "best" | "cheapest" | "highest_end" | "most_profitable" | "most_popular"; platform?: "AM4" | "AM5" }) =>
       request<ManualBuild>("/manual-builds/gem-spotlight-draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1517,12 +1644,10 @@ export const api = {
       const formData = new FormData();
       for (const f of files) formData.append("files", f);
       formData.append("kind", kind);
-      const token = getAdminToken();
       const res = await fetch(`${API_BASE_URL}/manual-builds/${id}/photos`, {
         method: "POST",
         body: formData,
         credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       if (!res.ok) throw new Error(`API upload photos → ${res.status}`);
       return res.json();
@@ -1543,14 +1668,12 @@ export const api = {
     ): Promise<ManualBuild> => {
       const formData = new FormData();
       formData.append("file", blob, `${kind}.png`);
-      const token = getAdminToken();
       const res = await fetch(
         `${API_BASE_URL}/manual-builds/${id}/photos/branded?kind=${kind}`,
         {
           method: "POST",
           body: formData,
           credentials: "include",
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         }
       );
       if (!res.ok) throw new Error(`API upload branded asset → ${res.status}`);
@@ -1559,12 +1682,10 @@ export const api = {
     upload3dModel: async (id: number, file: File): Promise<ManualBuild> => {
       const formData = new FormData();
       formData.append("file", file);
-      const token = getAdminToken();
       const res = await fetch(`${API_BASE_URL}/manual-builds/${id}/model-3d`, {
         method: "POST",
         body: formData,
         credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       if (!res.ok) {
         const detail = await res
@@ -1593,14 +1714,12 @@ export const api = {
       const formData = new FormData();
       formData.append("selected_urls", JSON.stringify(selectedUrls));
       for (const file of files) formData.append("files", file);
-      const token = getAdminToken();
       const res = await fetch(
         `${API_BASE_URL}/manual-builds/${id}/model-3d/generate-upload`,
         {
           method: "POST",
           body: formData,
           credentials: "include",
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         }
       );
       if (!res.ok) {
@@ -1643,6 +1762,11 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ price }),
       }),
+    withdrawFromStorefront: (id: number, reason: string) =>
+      request<{ build_id: number; product_id: number; status: "withdrawn"; already_withdrawn: boolean }>(
+        `/manual-builds/${id}/withdraw-storefront`,
+        { method: "POST", body: JSON.stringify({ reason }) },
+      ),
   },
 
   sources: {
@@ -1699,6 +1823,7 @@ export const api = {
       return request<{ uploaded: boolean; filename: string; sha256: string; size_bytes: number }>("/settings/getting-started-guide", { method: "PUT", body: form });
     },
     componentManuals: () => request<{items: Array<{id: number; component_key: string; component_name: string; source_url: string; filename: string; sha256: string; size_bytes: number; is_active: boolean}>}>("/settings/component-manuals"),
+    discoverPlaybookManuals: (batchSize = 3) => request<{scanned: number; attempted: number; downloaded: number; deferred: number; not_found: string[]; batch_limit: number; search_unavailable?: boolean}>(`/settings/component-manuals/discover-playbook?batch_size=${batchSize}`, {method: "POST"}),
     uploadComponentManual: (data: {component_key: string; component_name: string; source_url: string; file: File; confirm_official_source: boolean}) => {
       const form = new FormData();
       form.set("component_key", data.component_key);
@@ -2064,9 +2189,10 @@ export const api = {
     collectMarket: (parent: number, cell: string) => request<import('@/components/playbooks/PlaybookMarketReview').MarketReview>(`/commerce-intelligence/playbook-service/market/${parent}/${encodeURIComponent(cell)}/collect`, {method:'POST'}),
     reviewMarket: (parent: number, cell: string, body: {batch_id:number;decision:'approve'|'reject';candidate_ids:string[];exact_build_confirmed:boolean}) => request<import('@/components/playbooks/PlaybookMarketReview').MarketReview>(`/commerce-intelligence/playbook-service/market/${parent}/${encodeURIComponent(cell)}/review`, {method:'POST',body:JSON.stringify(body)}),
     book: () => request<import('./playbook-book').PlaybookBook>('/commerce-intelligence/playbook-service/book'),
+    bookHistory: (cellId: string, historyLimit = 100) => request<{cell_id:string;history:import('./playbook-book').BookEvent[]}>(`/commerce-intelligence/playbook-service/book/${encodeURIComponent(cellId)}/history?history_limit=${historyLimit}`),
     refreshPricingGuidance: () => request<{queued:boolean;checkout_changed:false;published:false}>('/commerce-intelligence/playbook-service/pricing-guidance/refresh', {method:'POST'}),
-    proposals: () => request<{items:import('./playbook-proposals').PlaybookOffer[]}>('/commerce-intelligence/playbook-service/proposals', {cache:'no-store'}),
-    supplierLicences: () => request<{items:import('./playbook-proposals').SupplierLicenceCandidate[]}>('/commerce-intelligence/playbook-service/supplier-licences'),
+    proposals: () => request<{items:import('./playbook-proposals').PlaybookOffer[]}>('/commerce-intelligence/playbook-service/proposals', {cache:'no-store',signal:AbortSignal.timeout(30_000)}),
+    supplierLicences: () => request<{items:import('./playbook-proposals').SupplierLicenceCandidate[]}>('/commerce-intelligence/playbook-service/supplier-licences', {signal:AbortSignal.timeout(30_000)}),
     approveSupplierLicence: (candidate:import('./playbook-proposals').SupplierLicenceCandidate) =>
       request<{listing_id:number;reviewed:true;reused:boolean;category:'os'|'office'|'ai_subscription';activated_catalogue_links:number;prices_published:false;checkout_changed:false;customer_offering_enabled:false}>(`/commerce-intelligence/playbook-service/supplier-licences/${candidate.listing_id}/approve`,{method:'POST',body:JSON.stringify({licence_review_fingerprint:candidate.licence_review_fingerprint})}),
     engineeringSuggestions: () => request<{items:import('./playbook-proposals').MotherboardEngineeringSuggestion[]}>('/commerce-intelligence/playbook-service/engineering-suggestions'),
@@ -2085,7 +2211,7 @@ export const api = {
       request<import('./playbook-proposals').CompatibilitySecondOpinion>(`/commerce-intelligence/playbook-service/proposals/${offer.proposal_id}/compatibility-second-opinion`,{method:'POST',body:JSON.stringify({revision_sha256:offer.revision_sha256})}),
     approveSupplierSources: (offer:import('./playbook-proposals').PlaybookOffer,source_evidence:Array<{role:string;listing_id:number;fingerprint:string}>) =>
       request<{imported:number;reused:number;pending_roles:string[];checkout_changed:false;prices_published:false}>(`/commerce-intelligence/playbook-service/proposals/${offer.proposal_id}/approve-supplier-sources`,{method:'POST',body:JSON.stringify({revision_sha256:offer.revision_sha256,source_evidence})}),
-    approveAllSupplierSources: (offers:Array<import('./playbook-proposals').PlaybookOffer & {source_evidence:Array<{role:string;listing_id:number;fingerprint:string}>}>) =>
+    approveAllSupplierSources: (offers:Array<Pick<import('./playbook-proposals').PlaybookOffer,'proposal_id'|'revision_sha256'> & {source_evidence:Array<{role:string;listing_id:number;fingerprint:string}>}>) =>
       request<{proposals:number;skipped_proposals:number;imported:number;reused:number;pending_roles:{cell_id:string;role:string}[];prices_published:false}>('/commerce-intelligence/playbook-service/supplier-sources/approve-all',{method:'POST',body:JSON.stringify({proposals:offers.map(offer=>({proposal_id:offer.proposal_id,revision_sha256:offer.revision_sha256,source_evidence:offer.source_evidence}))})}),
     configurations: () => request<{items:import('./commercial-readiness').ConfigurationReview[]}>('/commerce-intelligence/configurations'),
     configuration: (id:number) => request<import('./commercial-readiness').ConfigurationDetail>(`/commerce-intelligence/configurations/${id}`),
@@ -2243,14 +2369,9 @@ export const api = {
         }>
       >(`/benchmarks/refresh-runs?limit=${limit}`),
     triggerRefresh: async (run_type = "manual") => {
-      const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      const token = getAdminToken();
       const resp = await fetch(
-        `${base}/api/benchmarks/refresh?run_type=${run_type}`,
-        {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        }
+        `${apiUrl("/benchmarks/refresh")}?run_type=${encodeURIComponent(run_type)}`,
+        { method: "POST", credentials: "include" },
       );
       return resp.json();
     },
@@ -2715,8 +2836,9 @@ export async function streamCompanion(
   onEvent: (event: CompanionSSEEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const res = await fetch(apiUrl("/companion/stream"), {
+  const res = await fetch("/api/companion/stream", {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message, history, page_context: pageContext }),
     signal,

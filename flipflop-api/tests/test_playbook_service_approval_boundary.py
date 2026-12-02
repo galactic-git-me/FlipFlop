@@ -6,22 +6,50 @@ import pytest
 from app.services import catalogue_price_import, playbook_service
 
 
+def test_cell_budget_gate_disables_only_paces_over_the_ceiling():
+    offer={"tier":"Budget","blockers":[],"delivery_products":{
+        "fast_track":{"available":True,"recommended_price_gbp":"1325.00"},
+        "standard":{"available":True,"recommended_price_gbp":"1299.99"},
+        "flexible":{"available":True,"recommended_price_gbp":"1300.00"},
+    }}
+
+    result=playbook_service.apply_cell_budget_gate(offer,1300)
+
+    assert result["delivery_products"]["fast_track"]["available"] is False
+    assert result["delivery_products"]["fast_track"]["recommended_price_gbp"]=="1325.00"
+    assert "budget ceiling £1300.00" in result["delivery_products"]["fast_track"]["reason"]
+    assert result["delivery_products"]["standard"]["available"] is True
+    assert result["delivery_products"]["flexible"]["available"] is True
+    assert len(result["blockers"])==1 and result["blockers"][0].startswith("fast_track:")
+
+
+def test_cell_budget_gate_leaves_uncapped_high_end_quotes_unchanged():
+    offer={"tier":"High-end","blockers":[],"delivery_products":{
+        "standard":{"available":True,"recommended_price_gbp":"12545.77"},
+    }}
+
+    assert playbook_service.apply_cell_budget_gate(offer,None) is offer
+    assert offer["delivery_products"]["standard"]["available"] is True
+    assert offer["blockers"]==[]
+
+
 @pytest.mark.asyncio
 async def test_refresh_releases_catalogue_locks_before_browser_collection_and_retains_completed_stages(monkeypatch):
     import app.database as database
-    from app.services import amazon_bestsellers,bestseller_catalogue_sync,playbook_product_capture,royalcdkeys_catalogue_sync
+    from app.services import amazon_bestsellers,bestseller_catalogue_sync,playbook_product_capture
     events=[]
     class Session:
         async def __aenter__(self):return self
         async def __aexit__(self,*_args):return False
         async def commit(self):events.append('commit')
+        async def execute(self,*_args,**_kwargs):
+            return SimpleNamespace(scalar_one_or_none=lambda:None,scalars=lambda:SimpleNamespace(all=lambda:[]))
     monkeypatch.setattr(database,'AsyncSessionLocal',Session)
     async def ranks(**_kwargs):return {}
-    async def royal(_db):events.append('royal');return {}
     async def sync(_db,*,check_free_software=True):
         events.append('catalogue' if check_free_software else 'catalogue_after_capture');return {}
     async def capture(_db):
-        assert events==['royal','commit','catalogue','commit','discovery','commit']
+        assert events==['commit','catalogue','commit','discovery','commit']
         events.append('capture');return {}
     async def discovery(_db):events.append('discovery');return {}
     monkeypatch.setattr('app.services.playbook_requirement_sources.discover_missing_requirement_sources',discovery)
@@ -29,13 +57,12 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
         assert events[-4:]==['capture','commit','catalogue_after_capture','commit']
         raise RuntimeError('build failed after source capture')
     monkeypatch.setattr(amazon_bestsellers,'scrape_amazon_component_bestsellers',ranks)
-    monkeypatch.setattr(royalcdkeys_catalogue_sync,'refresh_royalcdkeys_os_catalogue',royal)
     monkeypatch.setattr(bestseller_catalogue_sync,'sync_bestseller_catalogues',sync)
     monkeypatch.setattr(playbook_product_capture,'refresh_selected_product_facts',capture)
     monkeypatch.setattr(playbook_service,'refresh_playbooks',failed_build)
     with pytest.raises(RuntimeError,match='build failed'):
         await playbook_service.run_playbook_refresh(0)
-    assert events==['royal','commit','catalogue','commit','discovery','commit','capture','commit',
+    assert events==['commit','catalogue','commit','discovery','commit','capture','commit',
         'catalogue_after_capture','commit']
 
 
@@ -48,13 +75,17 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
             "variant_id": index,
             "slot_id": index,
             "listing_id": index,
+            "source_url": f"https://supplier.example/{role}",
             "title": f"{role.upper()} product {index}",
             "source_observation": {
                 "fresh": True,
                 "active_listing": True,
                 "stock_status": "available",
+                "condition": "new",
             },
             "catalogue_approved": True,
+            "photo_ready": True,
+            "media_ready": True,
             "engineering": {},
         }
         for index, role in enumerate(roles, start=1)
@@ -71,11 +102,12 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
         "component_delivery_eligibility",
         lambda *_args: {"fast_track": True, "standard": True, "flexible": True},
     )
-    monkeypatch.setattr(playbook_service, "evaluate_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(playbook_service, "_evaluate_playbook_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
     monkeypatch.setattr(
         playbook_service,
         "estimate_delivery_products",
-        lambda *_args: {
+        lambda *_args, **_kwargs: {
             mode: {
                 "recommended_price_gbp": "100.00",
                 "estimated_profit_gbp": "20.00",
@@ -85,7 +117,7 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
         },
     )
 
-    async def assess(_db, _parent, _definition, _policy, _body):
+    async def assess(_db, _parent, _definition, _policy, _body, **_kwargs):
         return {
             "modes": {
                 mode: {"offerable": False, "reason": "Supplier evidence awaits operator approval"}
@@ -108,13 +140,63 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
     parent = SimpleNamespace(id=7, profit_strategy={}, pricing_model={})
     settings = SimpleNamespace()
 
+    empty_db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(
-        object(), definition, parent, settings, [], benchmark_index={}
+        empty_db, definition, parent, settings, [], benchmark_index={}
     )
 
     importer.assert_not_awaited()
     assert offer["purchasable"] is False
-    assert any("Supplier evidence awaits operator approval" in blocker for blocker in offer["blockers"])
+    assert any("Supplier evidence awaits operator approval" in blocker for blocker in offer["blockers"]), offer["blockers"]
+
+
+@pytest.mark.asyncio
+async def test_compatibility_review_does_not_overwrite_a_newer_proposal_revision(monkeypatch):
+    from app.api import playbook_service as api_module
+    from fastapi import HTTPException
+    from app.services import compatibility_llm_review
+
+    original = SimpleNamespace(
+        id=71,
+        status="pending",
+        demand_signals={"source": "catalogue_playbook_service_v1"},
+        proposed_data={"revision_sha256": "a" * 64},
+    )
+    refreshed = SimpleNamespace(
+        id=71,
+        status="pending",
+        demand_signals={"source": "catalogue_playbook_service_v1"},
+        proposed_data={"revision_sha256": "b" * 64},
+    )
+
+    class Database:
+        def __init__(self):
+            self.calls = 0
+            self.commits = 0
+
+        async def execute(self, statement):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(scalar_one_or_none=lambda: original)
+            assert statement.get_execution_options().get("populate_existing") is True
+            return SimpleNamespace(scalar_one_or_none=lambda: refreshed)
+
+        async def commit(self):
+            self.commits += 1
+
+    async def review(_offer):
+        return {"status": "compatible", "checks": []}
+
+    monkeypatch.setattr(compatibility_llm_review, "review_compatibility_evidence", review)
+    db = Database()
+    body = api_module.ReviewRevision(revision_sha256="a" * 64)
+
+    with pytest.raises(HTTPException, match="changed during the compatibility check"):
+        await api_module.compatibility_second_opinion(71, body, db)
+
+    assert "compatibility_review" not in original.proposed_data
+    assert db.commits == 0
 
 
 @pytest.mark.asyncio
@@ -127,7 +209,8 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
             "confidence_score": 0.9, "overall_score": 100},
     })
     monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
-    monkeypatch.setattr(playbook_service, "evaluate_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(playbook_service, "_evaluate_playbook_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
 
     def policy(*_args):
         return SimpleNamespace(modes={mode: object() for mode in playbook_service.MODES})
@@ -137,14 +220,14 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
         mode: part["source_observation"]["delivery_working_days"] <= limit
         for mode, limit in {"fast_track": 3, "standard": 5, "flexible": 14}.items()
     })
-    monkeypatch.setattr(playbook_service, "estimate_delivery_products", lambda *_args: {
+    monkeypatch.setattr(playbook_service, "estimate_delivery_products", lambda *_args, **_kwargs: {
         mode: {"recommended_price_gbp": None, "reason": "Awaiting reviewed exact supplier costs"}
         for mode in playbook_service.MODES
     })
 
     def source(days):
         return {"fresh": True, "commercial_capture_verified": True, "active_listing": True,
-            "stock_status": "available", "stock_evidence": "In stock", "postage_verified": True,
+            "stock_status": "available", "stock_evidence": "In stock", "condition": "new", "postage_verified": True,
             "delivery_working_days": days}
 
     candidates = [
@@ -153,37 +236,39 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
             "landed_gbp": "100.00", "source_price_verified": True,
             "performance_evidence": {"benchmark_source": "passmark", "confidence_score": 0.9,
                 "overall_score": 100}, "engineering": {"reviewed": True},
-            "source_observation": source(9), "catalogue_approved": True},
+            "source_observation": source(9), "catalogue_approved": True, "photo_ready": True},
         {"role": "cpu", "title": "AMD Ryzen 5 5600X Processor", "variant_id": 11, "listing_id": 111,
             "slot_id": 1, "listing_price_gbp": "120.00", "supplier_postage_gbp": "0.00",
             "landed_gbp": "120.00", "source_price_verified": True,
             "performance_evidence": {"benchmark_source": "passmark", "confidence_score": 0.9,
                 "overall_score": 110}, "engineering": {"reviewed": True},
-            "source_observation": source(3), "catalogue_approved": True},
+            "source_observation": source(3), "catalogue_approved": True, "photo_ready": True},
         {"role": "gpu", "title": "NVIDIA GeForce RTX 4060 Graphics Card", "variant_id": 20,
             "listing_id": 120, "slot_id": 2, "listing_price_gbp": "200.00",
             "supplier_postage_gbp": "0.00", "landed_gbp": "200.00", "source_price_verified": True,
             "engineering": {"reviewed": True}, "source_observation": source(3),
-            "catalogue_approved": True},
+            "catalogue_approved": True, "photo_ready": True},
     ]
 
     definition = {"id": "TEST-DELIVERY", "segment": "Gaming", "tier": "Budget", "name": "Test build",
         "components": {"cpu": "AMD Ryzen 5 5600", "gpu": "NVIDIA GeForce RTX 4060"}}
-    offer = await playbook_service.build_cell_offer(object(), definition,
+    empty_db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: []))))
+    offer = await playbook_service.build_cell_offer(empty_db, definition,
         SimpleNamespace(id=7, profit_strategy={}, pricing_model={}), SimpleNamespace(), candidates, benchmark_index={})
 
     selected = {part["role"]: part for part in offer["components"]}
     assert selected["cpu"]["variant_id"] == 11
     assert selected["cpu"]["delivery_eligibility"]["standard"] is True
     assert offer["purchasable"] is False
-    assert any("Awaiting reviewed exact supplier costs" in blocker for blocker in offer["blockers"])
+    assert any("Awaiting reviewed exact supplier costs" in blocker for blocker in offer["blockers"]), offer["blockers"]
 
 
 @pytest.mark.asyncio
-async def test_royalcdkeys_approval_activates_os_catalogue_candidates_without_publishing(monkeypatch):
+async def test_gamers_outlet_approval_activates_os_catalogue_candidates_without_publishing(monkeypatch):
     fingerprint='a'*64
-    listing=SimpleNamespace(id=91,source_name='RoyalCDKeys',title='Windows 11 Home OEM Key',url='https://royalcdkeys.com/en-gb/products/windows-11-home-oem-key',raw_specs={
-        'royalcdkeys':{'category':'os','handle':'windows-11-home-oem-key'},
+    listing=SimpleNamespace(id=91,source_name='Gamers Outlet',title='Windows 11 Home OEM Key',url='https://www.gamers-outlet.net/en/buy-windows-11-home-oem-cd-key',raw_specs={
+        'gamers_outlet':{'category':'os','handle':'windows-11-home-oem-cd-key'},
         'playbook_product_capture':{'status':'captured','licence_review_required':True,
             'product_properties':{'License type (supplier listing)':'OEM',
                 'Key uniqueness (supplier claim)':'No key-reuse statement captured'}}})
@@ -195,7 +280,7 @@ async def test_royalcdkeys_approval_activates_os_catalogue_candidates_without_pu
     db=SimpleNamespace(execute=AsyncMock(side_effect=[listing_result,variant_result]),add=lambda row:setattr(db,'audit',row),flush=AsyncMock())
     monkeypatch.setattr('app.services.commercial_readiness.source_preview',AsyncMock(return_value=observation))
 
-    outcome=await playbook_service.approve_royalcdkeys_licence_source(db,91,fingerprint,7)
+    outcome=await playbook_service.approve_gamers_outlet_licence_source(db,91,fingerprint,7)
 
     assert outcome['reviewed'] is True
     assert outcome['prices_published'] is False
@@ -210,11 +295,11 @@ async def test_royalcdkeys_approval_activates_os_catalogue_candidates_without_pu
 
 
 @pytest.mark.asyncio
-async def test_royalcdkeys_office_review_does_not_activate_or_publish_a_customer_offer(monkeypatch):
+async def test_gamers_outlet_office_review_does_not_activate_or_publish_a_customer_offer(monkeypatch):
     fingerprint='c'*64
-    listing=SimpleNamespace(id=92,source_name='RoyalCDKeys',title='Microsoft Office 2024',
-        url='https://royalcdkeys.com/en-gb/products/office-2024',raw_specs={
-            'royalcdkeys':{'category':'office','handle':'office-2024'},
+    listing=SimpleNamespace(id=92,source_name='Gamers Outlet',title='Microsoft Office 2024',
+        url='https://www.gamers-outlet.net/en/buy-office-2024',raw_specs={
+            'gamers_outlet':{'category':'office','handle':'office-2024'},
             'playbook_product_capture':{'status':'captured','licence_review_required':True,
                 'product_properties':{'License type (supplier listing)':'Not stated'}}})
     observation={'fresh':True,'licence_review_fingerprint':fingerprint,'product_properties':{}}
@@ -224,7 +309,7 @@ async def test_royalcdkeys_office_review_does_not_activate_or_publish_a_customer
         add=lambda row:setattr(db,'audit',row),flush=AsyncMock())
     monkeypatch.setattr('app.services.commercial_readiness.source_preview',AsyncMock(return_value=observation))
 
-    outcome=await playbook_service.approve_royalcdkeys_licence_source(db,92,fingerprint,7)
+    outcome=await playbook_service.approve_gamers_outlet_licence_source(db,92,fingerprint,7)
 
     assert outcome['category']=='office'
     assert outcome['activated_catalogue_links']==0
@@ -248,9 +333,9 @@ def test_playbook_service_api_exposes_admin_reviewed_licence_workflow(monkeypatc
         yield db
     app.dependency_overrides[get_db]=provide_db
     app.dependency_overrides[get_current_admin]=lambda:SimpleNamespace(id=17)
-    monkeypatch.setattr(api_module,'royalcdkeys_licence_candidates',AsyncMock(return_value=[{'listing_id':1}]))
+    monkeypatch.setattr(api_module,'gamers_outlet_licence_candidates',AsyncMock(return_value=[{'listing_id':1}]))
     review=AsyncMock(return_value={'listing_id':1,'reviewed':True,'reused':False,'published':False})
-    monkeypatch.setattr(api_module,'approve_royalcdkeys_licence_source',review)
+    monkeypatch.setattr(api_module,'approve_gamers_outlet_licence_source',review)
 
     with TestClient(app) as client:
         assert client.get('/playbook-service/supplier-licences').json()=={'items':[{'listing_id':1}]}
@@ -321,10 +406,14 @@ def test_playbook_rebuild_is_queued_as_a_background_job(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(monkeypatch):
+    class Result:
+        def scalars(self): return self
+        def all(self): return []
     class Session:
         async def __aenter__(self): return self
         async def __aexit__(self,*_args): return None
-        commit=AsyncMock()
+        async def commit(self): events.append(('commit',None))
+        async def execute(self,*_args,**_kwargs): return Result()
     session=Session()
     monkeypatch.setattr('app.database.AsyncSessionLocal',lambda:session)
     events=[]
@@ -341,12 +430,14 @@ async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(
     result=await playbook_service.run_playbook_rebuild(17,progress=lambda _phase:None)
 
     assert result=={'cells':24,'complete_hardware':13,'ready_for_approval':0,
-        'catalogue_sync':{'created_variants':2},'maintenance':None,'published':False}
-    assert events==[('sync',False),('rebuild',None)]
+        'catalogue_sync':{'created_variants':2},'maintenance':None,
+        'replacement_restoration':{'restored':[],'blocked':[]},'published':False}
+    assert events==[('sync',False),('commit',None),('rebuild',None),('commit',None)]
     assert refresh.await_args.args==(session,17)
     refresh.assert_awaited_once()
     assert callable(refresh.await_args.kwargs['progress'])
-    session.commit.assert_awaited_once()
+    assert refresh.await_args.kwargs['defer_compatibility'] is True
+    assert events.count(('commit',None))==2
 
 
 @pytest.mark.asyncio
@@ -442,3 +533,79 @@ async def test_playbook_refresh_status_marks_stale_progress_without_mutating_job
     assert result['status']=='running'
     assert result['progress_stale'] is True
     assert row.status=='running'
+
+@pytest.mark.asyncio
+async def test_supplier_cost_review_annotation_requires_the_exact_saved_capture():
+    from datetime import datetime, timezone
+    from app.services.commercial_source_validation import bounded_evidence_reference
+    from app.services.playbook_service import annotate_supplier_cost_reviews
+
+    url='https://www.amazon.co.uk/dp/B000000000'
+    fingerprint='a'*64
+    reviewed_at=datetime.now(timezone.utc)
+    evidence=SimpleNamespace(
+        part_key='variant:201',
+        evidence_ref=bounded_evidence_reference(url),
+        evidence_source=f'catalogue_import:12:{fingerprint[:16]}',
+        captured_by_admin_id=7,
+        captured_at=reviewed_at,
+    )
+
+    class Session:
+        async def execute(self, _statement):
+            return SimpleNamespace(scalars=lambda:SimpleNamespace(all=lambda:[evidence]))
+
+    proposals=[{'components':[
+        {'role':'cpu','variant_id':201,'listing_id':901,'source_observation':{
+            'observation_id':12,'fingerprint':fingerprint,'url':url}},
+        {'role':'cpu','variant_id':201,'listing_id':902,'source_observation':{
+            'observation_id':13,'fingerprint':'b'*64,'url':url}},
+    ]}]
+
+    annotated=await annotate_supplier_cost_reviews(Session(),proposals)
+
+    assert annotated[0]['components'][0]['source_observation']['supplier_cost_reviewed'] is True
+    assert annotated[0]['components'][0]['source_observation']['supplier_cost_reviewed_at']==reviewed_at.isoformat()
+    assert annotated[0]['components'][1]['source_observation']['supplier_cost_reviewed'] is False
+    assert 'supplier_cost_reviewed' not in proposals[0]['components'][0]['source_observation']
+
+
+@pytest.mark.asyncio
+async def test_queued_rebuild_does_not_cancel_an_active_supplier_refresh(monkeypatch):
+    import asyncio
+    from app import database
+    from app.models.playbook_refresh_run import PlaybookRefreshRun
+
+    monkeypatch.setattr(playbook_service,'PLAYBOOK_REFRESH_HEARTBEAT_SECONDS',0.001)
+    run=SimpleNamespace(job_id='refresh-1',actor_id=0,mode='refresh',status='queued',
+        phase='queued',heartbeat_at=None,started_at=playbook_service._utcnow(),
+        completed_at=None,error=None,result=None)
+
+    class Session:
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_args):return False
+        async def execute(self,statement):
+            if 'pg_advisory_xact_lock' in str(statement):
+                return SimpleNamespace(scalar_one_or_none=lambda:None)
+            return SimpleNamespace(scalar_one_or_none=lambda:'queued-rebuild')
+        async def get(self,model,_job_id):
+            return run if model is PlaybookRefreshRun else None
+        async def commit(self):return None
+
+    monkeypatch.setattr(database,'AsyncSessionLocal',Session)
+    started=asyncio.Event()
+    finish=asyncio.Event()
+
+    async def refresh(_actor,progress=None):
+        started.set()
+        await finish.wait()
+        return {'ok':True}
+
+    monkeypatch.setattr(playbook_service,'run_playbook_refresh',refresh)
+    task=asyncio.create_task(playbook_service.run_playbook_refresh_job('refresh-1',0))
+    await asyncio.wait_for(started.wait(),timeout=1)
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    finish.set()
+    await asyncio.wait_for(task,timeout=1)
+    assert run.status=='succeeded'

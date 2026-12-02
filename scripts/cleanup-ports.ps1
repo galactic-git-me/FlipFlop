@@ -1,6 +1,6 @@
 # Kill processes holding development ports
 
-$ports = @(4314, 18000, 4312, 4313)
+$ports = @(4311, 18000, 4312, 4313)
 
 Write-Host "Cleaning up development ports..." -ForegroundColor Cyan
 
@@ -10,7 +10,7 @@ foreach ($port in $ports) {
     if ($processes) {
         Write-Host "  Port ${port} is in use:" -ForegroundColor Yellow
 
-        # Extract PID from netstat output (format: "  TCP    0.0.0.0:4314           0.0.0.0:0              LISTENING       12345")
+        # Extract PID from netstat output (format: "  TCP    0.0.0.0:4311           0.0.0.0:0              LISTENING       12345")
         foreach ($line in $processes) {
             $parts = $line -split '\s+' | Where-Object { $_ }
             $processId = $parts[-1]
@@ -18,7 +18,12 @@ foreach ($port in $ports) {
             if ($processId -and $processId -match '^\d+$') {
                 Write-Host "    Killing PID ${processId}..." -ForegroundColor Yellow
                 try {
-                    Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+                    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$processId" -ErrorAction SilentlyContinue
+                    if ([string]$process.CommandLine -notmatch 'run_dev\.py|next(?:\\|/)dist\\bin\\next|next-server|app\.gem_radar_standalone') {
+                        Write-Host "    [SKIP] PID $processId is not a recognized FlipFlop DEV service" -ForegroundColor Yellow
+                        continue
+                    }
+                    & taskkill.exe /PID $processId /T /F 2>&1 | Out-Null
                     Write-Host "    [OK] Killed PID ${processId}" -ForegroundColor Green
                 } catch {
                     Write-Host "    [ERROR] Failed to kill PID ${processId}" -ForegroundColor Red

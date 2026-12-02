@@ -28,6 +28,7 @@ def delivery_estimate_source_label(value: str | None) -> str:
     aliases = {
         "amazon_displayed_default_destination": "amazon_default_destination",
         "structured_product_offer_calendar_days": "structured_offer_calendar",
+        "retailer_page_displayed_estimate": "retailer_page_estimate",
     }
     label = aliases.get(label, label)
     return label if len(label) <= 32 else "captured_supplier_offer"
@@ -109,13 +110,10 @@ def source_values(source: dict, entry: ImportEntry) -> dict:
     )
     if item == 0 and not free_ubuntu:
         raise HTTPException(422, "Zero-cost software requires verified official Ubuntu download evidence")
-    if identity in {"royalcdkeys", "gamers_outlet"} and source.get("licence_source_reviewed") is not True:
-        raise HTTPException(409, "The exact licence source requires review")
-
     return {
         "part_key": entry.part_key,
         "supplier": "Ubuntu" if software else identity,
-        "channel": "software" if software or identity in {"royalcdkeys", "gamers_outlet"} else (
+        "channel": "software" if software or identity == "gamers_outlet" else (
             "marketplace" if identity in {"ebay", "vinted"} else "retail"
         ),
         "condition": source.get("condition") or "new",

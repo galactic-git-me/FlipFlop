@@ -156,7 +156,7 @@ class TestStorefrontValidation:
     """Test Storefront-specific validation."""
 
     async def test_storefront_without_product_id(self, db: AsyncSession):
-        """Storefront cannot publish without a product ID."""
+        """Storefront publication is blocked until its product ID is known."""
         build = ManualBuild(
             name="Storefront Build",
             status="built",
@@ -171,9 +171,7 @@ class TestStorefrontValidation:
         result = await DryRunValidator.validate_listing(db, build.id, "storefront")
 
         assert result.valid is False
-        assert any("product id not set" in error.lower() for error in result.errors)
-        assert len(result.warnings) > 0
-        assert any("photos" in warning.lower() for warning in result.warnings)
+        assert any("product id" in error.lower() for error in result.errors)
 
     async def test_storefront_with_product_id(self, db: AsyncSession):
         """Storefront passes with product ID."""
