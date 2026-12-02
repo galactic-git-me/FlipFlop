@@ -125,6 +125,7 @@ function Stop-FlipFlopProcessTree([int]$ProcessId) {
     $listenerCommandLine = [string]$process.CommandLine
     $hasRepositoryContext = $false
     $hasFlipFlopServerCommand = $false
+    $hasManagedLauncherCommand = $false
     $ancestor = $process
     # Next.js can move the listener into start-server.js with a node_modules-link path;
     # validate its parent chain so a DEV child is recognized without trusting its path alone.
@@ -132,13 +133,18 @@ function Stop-FlipFlopProcessTree([int]$ProcessId) {
         $commandLine = [string]$ancestor.CommandLine
         if ($commandLine -match [regex]::Escape($projectRoot)) { $hasRepositoryContext = $true }
         if ($commandLine -match 'run_dev\.py|next dev|next-server|start-server\.js|uvicorn') { $hasFlipFlopServerCommand = $true }
-        if ($hasRepositoryContext -and $hasFlipFlopServerCommand) { break }
+        if ($ancestor.Name -eq 'cmd.exe' -and
+            $commandLine -match [regex]::Escape($logsDir) -and
+            $commandLine -match '(backend|gemradar-api|admin|frontend)-\d{8}-\d{6}-\d+\.log') {
+            $hasManagedLauncherCommand = $true
+        }
+        if ($hasRepositoryContext -and ($hasFlipFlopServerCommand -or $hasManagedLauncherCommand)) { break }
 
         $parentId = [int]$ancestor.ParentProcessId
         if (-not $parentId -or $parentId -eq $ancestor.ProcessId) { break }
         $ancestor = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
     }
-    $owned = $hasRepositoryContext -and $hasFlipFlopServerCommand
+    $owned = $hasRepositoryContext -and ($hasFlipFlopServerCommand -or $hasManagedLauncherCommand)
     if (-not $owned) { throw "Refusing to stop unrelated PID $ProcessId ($listenerCommandLine) on a DEV port." }
     & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
 }
