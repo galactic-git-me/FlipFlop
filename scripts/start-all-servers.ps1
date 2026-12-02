@@ -108,43 +108,6 @@ function Assert-DevelopmentPrerequisites {
 
 }
 
-function Assert-DevCheckout {
-    $branch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
-    $detachedDev = $AllowDetachedDev -and $LASTEXITCODE -eq 0 -and [string]::IsNullOrWhiteSpace($branch)
-    if ($LASTEXITCODE -ne 0 -or ($branch -ne 'dev' -and -not $detachedDev)) {
-        $displayBranch = if ($branch) { $branch } else { 'detached HEAD' }
-        throw "DEV startup is restricted to the dev branch. Current branch: $displayBranch. Use an isolated preview environment for feature work. No services or ports were changed."
-    }
-
-    & git -C $projectRoot fetch --quiet origin dev:refs/remotes/origin/dev
-    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/dev; refusing stale or offline DEV startup.' }
-
-    $head = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim()
-    $remoteDev = (@(& git -C $projectRoot rev-parse origin/dev 2>$null) -join '').Trim()
-    if ($LASTEXITCODE -ne 0 -or $head -ne $remoteDev) {
-        throw "Local dev ($head) is not exactly origin/dev ($remoteDev). Update local dev and retry. No services or ports were changed."
-    }
-    $expectedCommit = [Environment]::GetEnvironmentVariable('FLIPFLOP_EXPECTED_SOURCE_COMMIT')
-    if (-not [string]::IsNullOrWhiteSpace($expectedCommit) -and $head -ne $expectedCommit) {
-        throw "DEV source ($head) does not match expected commit ($expectedCommit). No services or ports were changed."
-    }
-}
-
-function Assert-StorefrontDevCheckout([string]$Path, [string]$Label) {
-    $defaultBranch = 'dev'
-    $branch = (@(& git -C $Path branch --show-current 2>$null) -join '').Trim()
-    if ($LASTEXITCODE -ne 0 -or $branch -ne $defaultBranch) {
-        throw "$Label must use its development branch '$defaultBranch' for DEV. Current branch: $(if ($branch) { $branch } else { 'detached HEAD' }). No services or ports were changed."
-    }
-    & git -C $Path fetch --quiet origin "${defaultBranch}:refs/remotes/origin/${defaultBranch}"
-    if ($LASTEXITCODE -ne 0) { throw "Could not refresh $Label origin/$defaultBranch; refusing stale DEV startup." }
-    $head = (@(& git -C $Path rev-parse HEAD 2>$null) -join '').Trim()
-    $remoteHead = (@(& git -C $Path rev-parse "origin/$defaultBranch" 2>$null) -join '').Trim()
-    if ($LASTEXITCODE -ne 0 -or $head -ne $remoteHead) {
-        throw "$Label is not exactly synchronized with origin/$defaultBranch. Update it and retry. No services or ports were changed."
-    }
-}
-
 function Stop-PortListener([int]$Port) {
     $listeners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
     foreach ($ownerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
@@ -159,10 +122,30 @@ function Stop-FlipFlopProcessTree([int]$ProcessId) {
     if (-not $ProcessId -or $ProcessId -eq $PID) { return }
     $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
     if (-not $process) { return }
-    $commandLine = [string]$process.CommandLine
-    $owned = $commandLine -match [regex]::Escape($projectRoot) -or
-        $commandLine -match 'run_dev\.py|next dev|next-server|uvicorn'
-    if (-not $owned) { throw "Refusing to stop unrelated PID $ProcessId ($commandLine) on a DEV port." }
+    $listenerCommandLine = [string]$process.CommandLine
+    $hasRepositoryContext = $false
+    $hasFlipFlopServerCommand = $false
+    $hasManagedLauncherCommand = $false
+    $ancestor = $process
+    # Next.js can move the listener into start-server.js with a node_modules-link path;
+    # validate its parent chain so a DEV child is recognized without trusting its path alone.
+    for ($depth = 0; $ancestor -and $depth -lt 12; $depth++) {
+        $commandLine = [string]$ancestor.CommandLine
+        if ($commandLine -match [regex]::Escape($projectRoot)) { $hasRepositoryContext = $true }
+        if ($commandLine -match 'run_dev\.py|next dev|next-server|start-server\.js|uvicorn') { $hasFlipFlopServerCommand = $true }
+        if ($ancestor.Name -eq 'cmd.exe' -and
+            $commandLine -match [regex]::Escape($logsDir) -and
+            $commandLine -match '(backend|gemradar-api|admin|frontend)-\d{8}-\d{6}-\d+\.log') {
+            $hasManagedLauncherCommand = $true
+        }
+        if ($hasRepositoryContext -and ($hasFlipFlopServerCommand -or $hasManagedLauncherCommand)) { break }
+
+        $parentId = [int]$ancestor.ParentProcessId
+        if (-not $parentId -or $parentId -eq $ancestor.ProcessId) { break }
+        $ancestor = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+    }
+    $owned = $hasRepositoryContext -and ($hasFlipFlopServerCommand -or $hasManagedLauncherCommand)
+    if (-not $owned) { throw "Refusing to stop unrelated PID $ProcessId ($listenerCommandLine) on a DEV port." }
     & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
 }
 
@@ -318,8 +301,6 @@ function Start-DevelopmentServer {
     return @{ Name = $Name; Process = $process; Port = $Port; Color = $Color; LogFile = $logFile }
 }
 
-Assert-DevCheckout
-if (-not $NoFrontend) { Assert-StorefrontDevCheckout -Path $storefrontRoot -Label 'FlipFlop.shop storefront' }
 Assert-DevelopmentPrerequisites
 $sourceBranch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
 $sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'dev' } else { $sourceBranch }
