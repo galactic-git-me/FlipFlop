@@ -64,6 +64,8 @@ jobs:
                 ref: expectedSha,
                 per_page: 100,
               });
+              const checkNames = data.check_runs.map((check) => check.name);
+              core.info(`[${timestamp()}] Check runs for ${expectedSha}: ${checkNames.length ? checkNames.join(', ') : '(none)'}.`);
               const deployment = data.check_runs.find((check) => check.name === 'DEV deployment');
               if (deployment?.status === 'completed') {
                 if (deployment.conclusion !== 'success') {
