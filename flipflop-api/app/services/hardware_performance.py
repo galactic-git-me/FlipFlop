@@ -9,8 +9,25 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Iterable
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.benchmark import HardwareBenchmark
 from app.services.benchmark_normaliser import normalise_cpu, normalise_gpu
+
+
+async def load_benchmark_context(db: AsyncSession) -> tuple[dict[tuple[str, str], HardwareBenchmark], dict[str, list[float]]]:
+    """Load the current benchmark index and peer score lists for catalogue enrichment."""
+    result = await db.execute(
+        select(HardwareBenchmark).where(HardwareBenchmark.overall_score.is_not(None))
+    )
+    rows = result.scalars().all()
+    index = index_benchmarks(rows)
+    peer_scores: dict[str, list[float]] = {}
+    for row in rows:
+        if row.overall_score is not None:
+            peer_scores.setdefault(row.component_type, []).append(row.overall_score)
+    return index, peer_scores
 
 
 def _normalise_for_category(category: str | None, value: str | None) -> str | None:
@@ -20,15 +37,20 @@ def _normalise_for_category(category: str | None, value: str | None) -> str | No
 
 
 def index_benchmarks(rows: Iterable[HardwareBenchmark]) -> dict[tuple[str, str], HardwareBenchmark]:
-    """Index one best row per category/model, preferring confidence then score."""
+    """Index one best row per stored and canonical category/model identity."""
     result: dict[tuple[str, str], HardwareBenchmark] = {}
     for row in rows:
-        key = (row.component_type, row.normalized_model)
-        current = result.get(key)
-        if current is None or (row.confidence_score, row.overall_score or 0) > (
-            current.confidence_score, current.overall_score or 0
-        ):
-            result[key] = row
+        keys={(row.component_type,row.normalized_model)}
+        if row.component_type=='cpu':
+            keys.add(('cpu',normalise_cpu(row.model)))
+        elif row.component_type=='gpu':
+            keys.add(('gpu',normalise_gpu(row.model)))
+        for key in keys:
+            current = result.get(key)
+            if current is None or (row.confidence_score, row.overall_score or 0) > (
+                current.confidence_score, current.overall_score or 0
+            ):
+                result[key] = row
     return result
 
 

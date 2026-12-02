@@ -1,8 +1,14 @@
+import os
+from urllib.parse import urlsplit, urlunsplit
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 
 
 class Settings(BaseSettings):
+    # Normal local DEV gets continuous catalogue refresh after the source
+    # migration; customer-testing and production remain opt-in/off by default.
+    commercial_reconciliation_enabled: bool | None = None
     database_url: str = "postgresql+asyncpg://flipper:flipper@127.0.0.1:5432/pcflipper"
     sync_database_url: str = "postgresql://flipper:flipper@127.0.0.1:5432/pcflipper"
     # Optional acceleration cache. Leave blank when Redis is not installed;
@@ -12,8 +18,22 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openrouter_api_key: str = ""
     openrouter_primary_model: str = "google/gemma-4-31b-it:free"
-    ollama_base_url: str = ""  # Disabled by default (set to enable, e.g. http://localhost:11434 — the default local Ollama port)
-    ollama_model: str  # Must be set via OLLAMA_MODEL env var
+    # Central model selection order. Ollama's URL is supplied per runtime
+    # (dev gateway vs production tunnel); never hard-code its port here.
+    llm_primary_provider: str = "ollama"
+    llm_primary_model: str = "qwen3.5:4b"
+    llm_secondary_provider: str = "openrouter-free"
+    llm_secondary_model: str = "google/gemma-4-31b-it:free"
+    llm_tertiary_provider: str = "openrouter"
+    # Special value: resolve the cheapest currently available paid model
+    # from OpenRouter's public model catalogue.
+    llm_tertiary_model: str = "auto:cheapest"
+    # Environment-specific Ollama gateway. Set to the DEV or PROD priority
+    # endpoint in each runtime; never infer a direct engine/default port here.
+    ollama_base_url: str = ""
+    ollama_model: str = "qwen3.5:4b"
+    # Optional DEV-only text extraction model; never changes shared/production tiers.
+    dev_cpk_ollama_model: str = ""
     scrapingbee_api_key: str = ""  # For eBay sold comps scraping
 
     ebay_app_id: str = ""
@@ -80,8 +100,31 @@ class Settings(BaseSettings):
     # gain encryption without introducing another unmanaged production secret.
     ebay_token_encryption_key: str = ""
     ebay_reselling_enabled: bool = True
+    # Amazon Selling Partner API. These values must live in the API service's
+    # environment, never in NEXT_PUBLIC_* variables or browser code.
+    amazon_sp_api_client_id: str = ""
+    amazon_sp_api_client_secret: str = ""
+    amazon_sp_api_refresh_token: str = ""
+    amazon_sp_api_seller_id: str = ""
+    amazon_sp_api_marketplace_id: str = "A1F83G8C2ARO7P"  # Amazon UK
+    amazon_sp_api_environment: str = "production"
+
+    # Google Merchant Center v1 Merchant API. A service account is used for
+    # this single-business integration; API keys are not accepted by Google.
+    # Keep the service-account file in the runtime secret store, outside git.
+    google_merchant_account_id: str = ""
+    google_merchant_data_source_id: str = ""
+    google_merchant_service_account_file: str = ""
+    google_merchant_service_account_json: str = ""
+    google_merchant_feed_label: str = "GB"
+    google_merchant_content_language: str = "en"
+    google_merchant_store_url: str = "https://www.theflipflop.shop"
+    google_merchant_writes_enabled: bool = False
+    amazon_sp_api_endpoint: str = "https://sellingpartnerapi-eu.amazon.com"
+    amazon_sp_api_sandbox_endpoint: str = "https://sandbox.sellingpartnerapi-eu.amazon.com"
+    amazon_sp_api_product_type: str = "COMPUTER"
     ebay_message_poll_interval_seconds: int = 300
-    ebay_sales_poll_interval_seconds: int = 1800
+    ebay_sales_poll_interval_seconds: int = 300
     ebay_walkaway_margin_pct: float = 0.15
     # Set to 0.0 when eBay is running a fee promotion (e.g. private sellers pay 0%)
     ebay_final_value_fee_pct: float = 0.127
@@ -96,6 +139,9 @@ class Settings(BaseSettings):
     # no-ops with a clear error until this is set, same convention as
     # anthropic_api_key etc.
     meshy_api_key: str = ""
+    # Optional Hermes workflow receiver for curated-build generation.
+    hermes_curated_build_webhook_url: str = ""
+    hermes_curated_build_callback_url: str = ""
 
     # Parcel2Go courier quotes (app/services/parcel2go_courier.py) — used by
     # the build sell page to quote real tracked-delivery cost from a build's
@@ -105,6 +151,8 @@ class Settings(BaseSettings):
     # the production account equivalent.
     parcel2go_client_id: str = ""
     parcel2go_client_secret: str = ""
+    # Set only after configuring the matching webhook secret in Parcel2Go.
+    parcel2go_webhook_secret: str = ""
     # "sandbox" (default, no real charges) | "production"
     parcel2go_environment: str = "sandbox"
 
@@ -113,6 +161,9 @@ class Settings(BaseSettings):
     # The pre-sale flow only calls /v2/parcel/get_price.
     secursus_api_identifier: str = ""
     secursus_api_secret_key: str = ""
+    # Must remain false until the production account and PC-shipment use are
+    # approved by the insurer. Quote calls remain available with this off.
+    secursus_live_parcel_creation_enabled: bool = False
     # Seller's own collection address — used as every booking's
     # CollectionAddress (where the courier picks up from) and as the
     # Parcel2Go order's CustomerDetails. Constant across all shipments,
@@ -156,7 +207,6 @@ class Settings(BaseSettings):
     amazon_case_bestsellers_interval_hours: int = 24
 
     max_concurrent_flips: int = 1
-    max_concurrent_search_terms: int = 2  # Limit concurrent gem_radar searches to ease RAM pressure (95% full)
     # A separate OS thread watches this timeout, so it still protects the
     # queue if the asyncio event loop itself stops scheduling work.
     queue_stall_watchdog_seconds: int = 960
@@ -193,6 +243,9 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_pass: str = ""
     smtp_from: str = "noreply@flipflop.co.uk"
+    # In development, every outbound email is redirected here so real
+    # customer addresses are never contacted while testing email flows.
+    email_sandbox_recipient: str = ""
 
     # Email monitor (IMAP)
     imap_host: str = ""
@@ -204,11 +257,20 @@ class Settings(BaseSettings):
 
     # Auth
     secret_key: str = "dev-secret-key-change-in-production"  # MUST be set via environment in production
+    # Previous application key is read-only compatibility for tokens and
+    # encrypted values created before an intentional SECRET_KEY rotation.
+    secret_key_previous: str = ""
+    # Admin JWTs use a dedicated key so enabling admin sessions does not reuse
+    # the customer/portal signing key or its licence-encryption dependency.
+    admin_jwt_secret: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expiration_hours: int = 168  # 1 week
 
     # OAuth2 - Google
     google_client_id: str = ""
+    google_custom_search_api_key: str = ""
+    google_custom_search_engine_id: str = ""
+    serper_api_key: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:3000/auth/callback"
 
@@ -225,12 +287,60 @@ class Settings(BaseSettings):
     # Those remain on the GPU workstation and publish completed results to the
     # production database through the worker integration path.
     web_only: bool = False
+    # Allow the web tier to persist scan submissions for a separate
+    # Gem Radar worker to consume. This does not start any background work.
+    external_gem_radar_worker_enabled: bool = False
 
     class Config:
-        env_file = (".env.local", ".env")
+        env_file = (".env", ".env.local")
         extra = "ignore"
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_commercial_reconciliation_for_dev(cls, values):
+        """Enable the existing maintenance loop in local DEV, never implicitly in production."""
+        if not isinstance(values, dict) or values.get("commercial_reconciliation_enabled") is not None:
+            return values
+        app_env = str(values.get("app_env") or os.getenv("APP_ENV") or "dev").strip().casefold()
+        runtime_env = str(values.get("flipflop_runtime_env") or
+            os.getenv("FLIPFLOP_RUNTIME_ENV") or "").strip().casefold()
+        values["commercial_reconciliation_enabled"] = app_env == "dev" and runtime_env in {"", "development"}
+        return values
+
+    @model_validator(mode="after")
+    def use_development_ollama_priority(self):
+        """Keep local DEV inference on its reserved gateway priority port."""
+        if str(self.app_env or "").strip().casefold() != "dev" or not self.ollama_base_url:
+            return self
+        try:
+            parsed = urlsplit(self.ollama_base_url)
+            port = parsed.port
+        except ValueError:
+            return self
+        if parsed.hostname and parsed.hostname.casefold() in {"localhost", "127.0.0.1"} and port == 11434:
+            host = parsed.hostname
+            self.ollama_base_url = urlunsplit((parsed.scheme, f"{host}:11435", parsed.path,
+                parsed.query, parsed.fragment))
+        return self
+
+    @model_validator(mode="after")
+    def require_customer_jwt_secret_in_production(self):
+        """Fail closed outside local/test environments rather than use the public dev key."""
+        app_env = str(self.app_env or "").strip().casefold()
+        if app_env not in {"dev", "development", "test", "testing"}:
+            configured_secret = self.secret_key.strip()
+            if len(configured_secret) < 32 or configured_secret == "dev-secret-key-change-in-production":
+                raise ValueError("SECRET_KEY must be configured with at least 32 characters outside dev/test")
+        return self
+
+    @field_validator("ebay_environment", "ebay_listing_environment", "parcel2go_environment", mode="before")
+    @classmethod
+    def normalize_environment(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 @lru_cache
 def get_settings() -> Settings:
+    if os.getenv("APP_ENV", "").strip().casefold() in {"test", "testing"}:
+        return Settings(_env_file=None)
     return Settings()

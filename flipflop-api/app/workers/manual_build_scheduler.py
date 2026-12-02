@@ -11,7 +11,7 @@ tick instead of silently never publishing.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import structlog
 from sqlalchemy import select
@@ -43,7 +43,7 @@ async def run_deferred_manual_build_publish_job() -> dict:
 
         for build in due:
             try:
-                outcome = await _publish_due_build(build)
+                outcome = await _publish_due_build(build, db)
                 if outcome == "published":
                     published += 1
                 elif outcome == "no_token":
@@ -64,12 +64,10 @@ async def run_deferred_manual_build_publish_job() -> dict:
     }
 
 
-async def _publish_due_build(build) -> str:
+async def _publish_due_build(build, db) -> str:
     """Returns 'published', 'not_ready', or 'no_token'. Mutates `build`
     in place on success — caller commits."""
-    from app.services.traffic_bands import jittered_recreate_slot, DEFAULT_BAND
-
-    outcome = await post_build_to_ebay(build)
+    outcome = await post_build_to_ebay(build, db=db)
     if outcome == "published":
         build.status = "listed"
         build.deferred_publish_at = None
@@ -77,11 +75,22 @@ async def _publish_due_build(build) -> str:
             # Rows 1/2/5/6/9: start the recreate/relist cycle clock the
             # first time this build actually goes live.
             build.listed_at = datetime.utcnow()
-            build.next_recreate_at = jittered_recreate_slot(build.traffic_band or DEFAULT_BAND, datetime.utcnow())
+            from app.models.app_settings import AppSettings
+            policy = (
+                await db.execute(
+                    select(AppSettings).where(AppSettings.name == "default")
+                )
+            ).scalar_one_or_none()
+            interval_days = policy.relist_interval_days if policy else 7
+            build.next_recreate_at = (
+                build.listed_at + timedelta(days=interval_days or 7)
+                if build.relist_enabled
+                else None
+            )
     return outcome
 
 
-async def post_build_to_ebay(build) -> str:
+async def post_build_to_ebay(build, db=None, *, update_existing: bool = False) -> str:
     """
     Shared eBay-publish logic for a ManualBuild — used by the deferred
     first-publish job above and by the recreate-cycle end-and-republish job
@@ -90,6 +99,8 @@ async def post_build_to_ebay(build) -> str:
     Does NOT touch build.status/deferred_publish_at, since the recreate
     cycle re-publishes an already-listed build — callers that care about
     those fields (the deferred job) set them themselves.
+    When update_existing is true, revise the saved Inventory API offer using
+    its existing listing ID and SKU instead of creating a second offer.
     """
     if not build.generated_title or not build.generated_description:
         log.info("manual_build_scheduler.skip_not_ready", build_id=build.id, reason="no_listing_content")
@@ -123,7 +134,7 @@ async def post_build_to_ebay(build) -> str:
     listing_environment = settings.ebay_listing_environment
 
     try:
-        oauth_token = await get_valid_ebay_access_token(listing_environment)
+        oauth_token = await get_valid_ebay_access_token(listing_environment, db=db)
     except ValueError:
         log.info("manual_build_scheduler.skip_no_token", build_id=build.id)
         return "no_token"
@@ -140,6 +151,11 @@ async def post_build_to_ebay(build) -> str:
     if build.fulfillment_policy_id:
         fulfillment_policy_id = build.fulfillment_policy_id
 
+    existing_listing = (
+        {"listing_id": build.ebay_listing_id, "sku": build.ebay_sku}
+        if update_existing
+        else {}
+    )
     result = await post_flip_to_ebay(
         title=build.generated_title,
         description=build.generated_description,
@@ -152,6 +168,7 @@ async def post_build_to_ebay(build) -> str:
         return_policy_id=return_policy_id,
         fulfillment_policy_id=fulfillment_policy_id,
         aspects=build.generated_aspects or {},
+        **existing_listing,
     )
 
     if result.get("success"):

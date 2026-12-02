@@ -1,0 +1,5 @@
+INFO:     Started server process [67184]
+INFO:     Waiting for application startup.
+Recovered 4 stuck 'processing' submissions: [115034, 115035, 115037, 115036]
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:18000 (Press CTRL+C to quit)

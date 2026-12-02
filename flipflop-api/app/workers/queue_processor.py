@@ -41,13 +41,16 @@ _SUBMISSION_TIMEOUT_S = 900.0
 # doesn't increase outbound request pressure on eBay/Claude, it just means
 # more submissions can be IN FLIGHT (most of them waiting on that shared
 # semaphore) instead of queued behind a fixed-size batch.
-_WORKER_COUNT = 15
+_WORKER_COUNT = 4
 _EMPTY_QUEUE_POLL_SECONDS = 5
 
-# Track actively-processing search_ids to enforce concurrent search term limit
+# Fairness guard: a search term can have many queued pages/vendors, but only
+# one of them may occupy a worker at a time. This lets the four workers make
+# progress on four different search terms instead of one term monopolising
+# the queue. The DB claim and this reservation share one lock so workers
+# cannot select the same search term concurrently.
 _active_search_ids: set[str] = set()
 _active_search_lock = asyncio.Lock()
-
 
 _STALL_WATCHDOG_MAX_RETRIES = 5
 
@@ -285,6 +288,9 @@ async def process_submission_queue(process_interval_seconds: int = _EMPTY_QUEUE_
     LOCKED (see SubmissionQueueService.claim_next_pending) so workers never
     race for the same row.
     """
+    from app.services.runtime_heartbeats import configure_worker_heartbeats
+
+    configure_worker_heartbeats("gem-radar-queue", _WORKER_COUNT)
     logger.info("queue_processor.started", workers=_WORKER_COUNT)
 
     async with AsyncSessionLocal() as db:
@@ -300,7 +306,8 @@ async def process_submission_queue(process_interval_seconds: int = _EMPTY_QUEUE_
         ]
         reaper = asyncio.create_task(_stale_reaper_loop())
         phase2_trigger = asyncio.create_task(_phase2_trigger_loop())
-        await asyncio.gather(*workers, reaper, phase2_trigger, return_exceptions=True)
+        build_qa_worker = asyncio.create_task(_gem_build_qa_loop())
+        await asyncio.gather(*workers, reaper, phase2_trigger, build_qa_worker, return_exceptions=True)
     finally:
         watchdog_stop.set()
 
@@ -358,14 +365,40 @@ async def _phase2_trigger_loop() -> None:
                     if stats["pending"] == 0 and stats["processing"] == 0:
                         logger.info("phase2_trigger.queue_drained_running_phase2")
                         phase2_result = await run_phase2_classification(db)
+                        if phase2_result.coverage_errors:
+                            raise RuntimeError("Phase 2 coverage failed: " + "; ".join(phase2_result.coverage_errors))
+                        # Phase 2 is the authoritative hand-off from the
+                        # extension's current scrape ledger to the catalogue.
+                        # Keep this in the same drain boundary so the
+                        # catalogue cannot publish a partial sweep.
+                        from app.services.catalogue_service import run_catalogue_pipeline
+                        catalogue_result = await run_catalogue_pipeline(db)
+                        from app.gem_radar.listing_lifecycle import reconcile_listing_lifecycle
+                        lifecycle_result = await reconcile_listing_lifecycle(db)
                         logger.info(
                             "phase2_trigger.phase2_complete",
                             total_cpk_tagged=phase2_result.total_cpk_tagged,
                             classified=phase2_result.classified_count,
                             unsettled=phase2_result.unsettled_count,
+                            catalogue=catalogue_result,
+                            listing_lifecycle=lifecycle_result,
                         )
+                        # This is the scrape-completion boundary: the extension
+                        # has finished submitting, the queue drained, Phase 2 and
+                        # catalogue publication succeeded, and lifecycle was reconciled.
+                        from app.api.gem_radar import _runtime_environment
+                        from app.workers.gem_build_qa_worker import enqueue_completed_sweep_qa
+                        await enqueue_completed_sweep_qa(db, environment=_runtime_environment(),
+                            requested_at=signal.requested_at)
                         signal.pending = False
                         await db.commit()
+                        if get_settings().commercial_reconciliation_enabled:
+                            # Own session/transaction: failure cannot undo scan completion.
+                            from app.services.commercial_reconciliation import run_commercial_reconciliation
+                            try:
+                                await run_commercial_reconciliation()
+                            except Exception as error:
+                                logger.warning('commercial.scan_reconciliation_failed', error_type=type(error).__name__)
                         # Phase 2 classifying the whole sweep is the natural
                         # end of a "run" -- archive the Current Scan Run
                         # panel's totals and clear it so the next sweep's
@@ -378,53 +411,67 @@ async def _phase2_trigger_loop() -> None:
         await asyncio.sleep(_PHASE2_TRIGGER_POLL_SECONDS)
 
 
-async def _worker_loop(worker_id: int, poll_interval_seconds: int) -> None:
-    """One persistent worker: claim a submission, process it, repeat.
-    Sleeps briefly only when the queue is empty or concurrent search limit reached."""
-    settings = get_settings()
+async def _gem_build_qa_loop() -> None:
+    """Process completed-sweep QA events without blocking scrape submissions."""
     while True:
         try:
-            # Check-and-reserve the concurrent search term slot atomically
-            # under ONE lock hold, spanning the DB claim itself. Previously
-            # the length check released the lock before claim_next_pending's
-            # DB round-trip, and only re-acquired it afterward (inside
-            # _process_single_submission) to add the claimed search_id. That
-            # gap let multiple workers all see "under the limit" in the same
-            # instant, each claim a DIFFERENT search_id, and each add
-            # itself -- overshooting max_concurrent_search_terms (confirmed
-            # in practice: 4 distinct search_ids completing submissions
-            # concurrently with the limit set to 2). Holding the lock across
-            # the claim serializes claiming across workers (fast: one row,
-            # SKIP LOCKED) but leaves the actual heavy processing below fully
-            # concurrent, since the lock is released before that starts.
-            submission = None
-            async with _active_search_lock:
-                if len(_active_search_ids) < settings.max_concurrent_search_terms:
+            from app.workers.gem_build_qa_worker import process_pending_gem_build_qa_events
+            await process_pending_gem_build_qa_events(limit=1)
+        except Exception as exc:
+            logger.warning("gem_build_qa.worker_error", error_type=type(exc).__name__)
+        await asyncio.sleep(5)
+
+
+async def _worker_loop(worker_id: int, poll_interval_seconds: int) -> None:
+    """One persistent worker: claim a submission, process it, repeat.
+    Sleeps briefly only when the queue is empty or every pending row belongs
+    to a search term already being processed by another worker."""
+    from app.gem_radar.schema_guard import require_scan_schema
+    import time
+    schema_checked_at = 0.0
+    heartbeat_task = asyncio.create_task(_worker_heartbeat_loop(worker_id))
+    try:
+        while True:
+            try:
+                # Reserve one search term and claim its next page atomically from
+                # the workers' point of view. The lock is held only over the
+                # short DB claim; expensive processing runs fully concurrently.
+                async with _active_search_lock:
                     async with AsyncSessionLocal() as db:
-                        # Only one page/vendor submission for a search term may
-                        # score at once. Previously seven workers could all claim
-                        # submissions for the same two active search IDs; the set
-                        # still had length two, so the configured limit appeared
-                        # satisfied while expensive CPK/pricing work contended
-                        # seven ways and the queue stopped completing anything.
+                        # Check before claiming: incompatible code must leave work
+                        # pending rather than consuming every submission's retries.
+                        if time.monotonic() - schema_checked_at >= 30:
+                            await require_scan_schema(db)
+                            schema_checked_at = time.monotonic()
                         submission = await SubmissionQueueService.claim_next_pending(
                             db,
-                            excluded_search_ids=set(_active_search_ids),
+                            excluded_search_ids=_active_search_ids,
                         )
                     if submission is not None:
                         _active_search_ids.add(submission.search_id)
 
-            if submission is None:
+                if submission is None:
+                    await asyncio.sleep(poll_interval_seconds)
+                    continue
+
+                await _process_single_submission(submission)
+
+            except Exception as e:
+                logger.exception("queue_processor.worker_error", worker=worker_id, error=str(e))
+                # Avoid a tight error loop if DB briefly becomes unreachable.
                 await asyncio.sleep(poll_interval_seconds)
-                continue
+    finally:
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
 
-            await _process_single_submission(submission)
 
-        except Exception as e:
-            logger.exception("queue_processor.worker_error", worker=worker_id, error=str(e))
-            # Avoid a tight error loop if something is systematically broken
-            # (e.g. DB briefly unreachable) — back off before retrying.
-            await asyncio.sleep(poll_interval_seconds)
+async def _worker_heartbeat_loop(worker_id: int) -> None:
+    """Keep long-running submissions alive in monitoring without DB writes."""
+    from app.services.runtime_heartbeats import record_worker_heartbeat
+
+    while True:
+        record_worker_heartbeat("gem-radar-queue", str(worker_id))
+        await asyncio.sleep(10)
 
 
 async def _process_single_submission(submission):
@@ -433,9 +480,9 @@ async def _process_single_submission(submission):
     and this runs concurrently with whatever sibling submissions the other
     workers in the pool are independently processing.
 
-    The caller (_worker_loop) has already reserved this search_id in
-    _active_search_ids atomically alongside the DB claim -- this function
-    only owns releasing that reservation in its finally block."""
+    The caller (_worker_loop) has already reserved this search_id atomically
+    alongside the DB claim; this function owns releasing that reservation in
+    its finally block."""
     from app.api.gem_radar import _submit_scan_body
     from app.gem_radar import pipeline_status
     import time as _time
@@ -446,7 +493,6 @@ async def _process_single_submission(submission):
         search_id=submission.search_id,
         query=submission.query,
         n_listings=len(submission.listings_json),
-        active_searches=len(_active_search_ids),
     )
 
     try:
@@ -462,6 +508,7 @@ async def _process_single_submission(submission):
                 searchId=submission.search_id,
                 query=submission.query,
                 sourceUrl=submission.source_url,
+                tags=submission.search_tags or [],
                 maxCandidatesForDeepResearch=submission.max_candidates_for_deep_research,
                 listings=listings,
             )
@@ -508,12 +555,10 @@ async def _process_single_submission(submission):
                 await db.rollback()
                 await SubmissionQueueService.mark_failed(db, submission.id, str(e), max_retries=5)
     finally:
-        # Remove from active set once submission fully completes (success/fail/timeout)
-        async with _active_search_lock:
-            _active_search_ids.discard(submission.search_id)
         logger.info(
-            "queue_processor.search_term_released",
+            "queue_processor.submission_released",
             search_id=submission.search_id,
-            active_searches_remaining=len(_active_search_ids),
         )
         pipeline_status.finish_submission(submission.search_id, submission_id=submission.id)
+        async with _active_search_lock:
+            _active_search_ids.discard(submission.search_id)

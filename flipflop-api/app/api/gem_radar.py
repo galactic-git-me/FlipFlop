@@ -8,14 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import os
 import re
-from datetime import datetime, timedelta
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import structlog
-from fastapi import APIRouter, Depends, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import String, any_, bindparam, func, or_, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_operator
@@ -28,7 +33,9 @@ from app.gem_radar.inventory_match import fetch_inventory_awareness
 from app.gem_radar.marketplace import (
     fallback_listing_url,
     infer_marketplace,
+    is_implausibly_low_aliexpress_listing,
     is_malformed_awdit_listing,
+    is_parts_or_non_working_listing,
     usable_listing_url,
 )
 from app.gem_radar.observations import (
@@ -43,6 +50,7 @@ from app.gem_radar.cpk_market import upsert_listing_price
 from app.gem_radar.pipeline import score_listing
 from app.gem_radar import pipeline_status
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
+from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
 from app.models.submission_queue import SubmissionQueue
 from app.gem_radar.purchases import create_provisional_purchase
@@ -68,8 +76,117 @@ from app.gem_radar.schemas import (
     SoldCompTarget,
 )
 from app.services.submission_queue_service import SubmissionQueueService
+from app.services.hardware_performance import enrich_listing_performance, load_benchmark_context
+from app.services.product_reviews import aggregate_cpk_reviews
+from app.services.amazon_bestsellers import bestseller_item_matches_category
+from app.services.playbook_extension import bestseller_tags_for_cpks
 
 router = APIRouter(prefix="/gem-radar", tags=["gem-radar"])
+
+_GEM_SPOTLIGHT_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+@router.get('/playbook-market-searches')
+async def playbook_market_searches(db:AsyncSession=Depends(get_db), _:None=Depends(require_operator)):
+    from app.services.playbook_extension import search_feed
+    return await search_feed(db)
+
+
+@router.get('/ebay-item-details')
+async def ebay_item_details(
+    item_id: str = Query(..., pattern=r'^\d{9,15}$'),
+    variation_id: str | None = Query(default=None, max_length=40, pattern=r'^[A-Za-z0-9_-]+$'),
+    _: None = Depends(require_operator),
+):
+    """Capture eBay item details through the official Browse API."""
+    from app.services.ebay_product_details import EbayBrowseDetailsError, fetch_ebay_item_details
+    from app.services.proxy import apply_httpx_proxy
+
+    try:
+        async with httpx.AsyncClient(**apply_httpx_proxy({"timeout": 20, "follow_redirects": False})) as client:
+            return await fetch_ebay_item_details(client, item_id, variation_id)
+    except EbayBrowseDetailsError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+
+@router.get('/amazon-item-details')
+async def amazon_item_details(
+    asin: str = Query(..., pattern=r'^[A-Za-z0-9]{10}$'),
+    _: None = Depends(require_operator),
+):
+    """Capture Amazon technical details through SP-API Catalog Items."""
+    from app.services.amazon_product_details import fetch_amazon_item_details
+    from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
+
+    try:
+        return await fetch_amazon_item_details(AmazonSPAPI(), asin.upper())
+    except AmazonSPAPIError as error:
+        raise HTTPException(status_code=error.status_code or 502, detail=str(error)) from error
+
+
+@router.get('/amazon-search')
+async def amazon_search(
+    query: str = Query(..., min_length=1, max_length=200),
+    page_token: str | None = Query(default=None, max_length=4000),
+    _: None = Depends(require_operator),
+):
+    """Capture Amazon catalog matches and new consumer offer prices via SP-API."""
+    from app.services.amazon_catalog_search import search_amazon_catalog_with_offers
+    from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
+
+    try:
+        return await search_amazon_catalog_with_offers(AmazonSPAPI(), query, page_token=page_token)
+    except AmazonSPAPIError as error:
+        # Keep the failure actionable without returning Amazon's raw response,
+        # headers, request IDs, or token-exchange material.
+        safe = error.safe_diagnostics()
+        status = safe.get("statusCode") or error.status_code or 502
+        messages = [
+            ": ".join(part for part in (row.get("code"), row.get("message"), row.get("details")) if part)
+            for row in safe.get("errors", [])
+        ]
+        detail = str(error)[:300]
+        if messages:
+            detail += " " + " | ".join(messages)[:650]
+        if error.status_code == 403:
+            detail = f"{detail} Verify Product Listing role authorization for Catalog Items and Pricing role authorization for offer prices."
+        raise HTTPException(status_code=status, detail=detail[:900]) from error
+
+
+from pydantic import Field
+from app.schemas.commercial_quote import StrictModel
+from app.gem_radar.schemas import CamelModel
+
+
+class PlaybookMarketListing(CamelModel):
+    price_is_range: bool = False
+    url: str = Field(max_length=2000)
+    title: str = Field(min_length=1,max_length=1000)
+    item_price: float = Field(ge=0,allow_inf_nan=False)
+    postage_price: float = Field(ge=0,allow_inf_nan=False)
+    currency: str = Field(max_length=3)
+    condition_normalised: str = Field(max_length=40)
+    delivery_cost_known: bool = False
+    sold_confirmed: bool = False
+    sold_date_text: str | None = Field(default=None,max_length=160)
+    best_offer_enabled: bool = False
+
+
+class PlaybookMarketCapture(StrictModel):
+    playbook_id: int = Field(gt=0)
+    cell_id: str = Field(max_length=120)
+    bom_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+    search_id: str = Field(max_length=160)
+    vendor: str = Field(max_length=40)
+    kind: Literal['active','sold']
+    source_url: str = Field(max_length=4000)
+    listings: list[PlaybookMarketListing] = Field(max_length=100)
+
+
+@router.post('/playbook-market-captures')
+async def playbook_market_capture(body:PlaybookMarketCapture,db:AsyncSession=Depends(get_db), _:None=Depends(require_operator)):
+    from app.services.playbook_extension import ingest
+    return await ingest(db,body)
 
 # Phase 2 can persist temporary/non-actionable classifications while identity
 # resolution is still running (for example ``IDENTITY_PENDING``).  Those
@@ -77,6 +194,27 @@ router = APIRouter(prefix="/gem-radar", tags=["gem-radar"])
 # the ScoredListing contract consumed by the extension dashboard.
 _API_CLASSIFICATIONS = frozenset({"SUPER_GEM", "GEM", "OK_DEAL", "AVERAGE_DEAL", "POOR_DEAL"})
 log = structlog.get_logger(__name__)
+
+
+def _runtime_environment() -> Literal["DEV", "LIVE"]:
+    """Return the environment owned by this API instance.
+
+    The launcher sets FLIPFLOP_RUNTIME_ENV explicitly. DEV is the safe
+    default for an unset local process; production deployments must set LIVE.
+    """
+    value = os.getenv("FLIPFLOP_RUNTIME_ENV", "development").strip().lower()
+    return "LIVE" if value in {"live", "production"} else "DEV"
+
+
+def _run_id_prefix(environment: Literal["DEV", "LIVE"]) -> str:
+    return f"{environment.lower()}-%"
+
+# DEV and LIVE are separate MV3 service workers, so their in-process guards
+# cannot coordinate. This short lease lives in the local API process and is
+# renewed by the holder; an abandoned worker is automatically released.
+SCAN_LOCK_TTL_SECONDS = 180
+_scan_lock: dict[str, object] | None = None
+_scan_lock_guard = asyncio.Lock()
 
 # Opportunity #4: Statistical outlier detection
 # Precomputed category pricing stats (mean, stdev) for outlier detection
@@ -256,20 +394,14 @@ async def _score_listings_concurrently(
     return [r for r in results if r is not None]
 
 
-# Extension status tracking (ephemeral, in-memory)
-class _ExtensionState(BaseModel):
-    state: Literal["idle", "scanning", "error"]
-    lastScan: datetime | None = None
-    searchesCompleted: int = 0
-    error: str | None = None
-
-
-_extension_status = _ExtensionState(state="idle")
+_extension_status_by_environment: dict[str, "ExtensionStatusResponse"] = {}
 
 
 @router.get("/health")
-async def health() -> dict[str, bool]:
-    return {"ok": True}
+async def health() -> dict[str, object]:
+    from app.services.runtime_heartbeats import worker_heartbeat_status
+
+    return worker_heartbeat_status("gem-radar-queue")
 
 
 @router.get("/pipeline-status")
@@ -280,17 +412,30 @@ async def pipeline_status_endpoint(
     """Live snapshot of what /scans is doing right now — powers the
     Sourcing Dashboard's pipeline diagram. Ephemeral, in-memory (see
     app/gem_radar/pipeline_status.py); resets on API restart."""
-    snapshot = await pipeline_status.snapshot(db)
+    environment = _runtime_environment()
+    snapshot = await pipeline_status.snapshot(db, environment=environment)
     # The queue worker runs in a separate process, so it cannot update the
     # API process's ephemeral pipeline_status object.  Keep the original
     # response shape/card rendering, but hydrate activeScans from the shared
     # database whenever the in-memory view is empty.
-    if not snapshot.get("activeScans"):
+    # The queue worker runs in a separate process from the API. During an
+    # active sweep the API process can still have scan objects in memory while
+    # their counters remain at zero; the durable queue/observation rows are
+    # the authoritative progress source in that case as well.
+    active_scans = snapshot.get("activeScans") or []
+    active_totals = snapshot.get("totalsAcrossActive") or {}
+    needs_durable_hydration = (
+        not active_scans
+        or int(active_totals.get("ingestedCount") or 0) == 0
+    )
+    if needs_durable_hydration:
         from sqlalchemy import text
         from app.gem_radar.cpk_market import MIN_LISTINGS_FOR_SETTLED_PRICE
         from datetime import datetime
 
-        live_items = await SubmissionQueueService.get_live_items(db, limit=500)
+        live_items = await SubmissionQueueService.get_live_items(
+            db, limit=500
+        )
         # search_id is the configured search-term identity. One extension
         # sweep can submit pages with query text that differs only in generated
         # exclusions, so grouping by (search_id, query) created duplicate
@@ -309,13 +454,15 @@ async def pipeline_status_endpoint(
                 "cpkAssignedCount": 0,
                 "marketPricedCount": 0,
                 "classifiedCount": 0,
+                "eligibleScoreCount": 0,
+                "ineligibleScoreCount": 0,
                 "processedPercent": 0,
                 "excludedAuctionCount": 0,
                 "byVendor": {},
                 "isComplete": False,
                 "searchRunIds": set(),
             })
-            scan["totalListings"] += len(row.listings_json or [])
+            scan["totalListings"] += row.listings_count
             scan["searchRunIds"].add(row.search_run_id)
             # Queue work may be processed by a different process, where the
             # in-memory stopwatch is unavailable.  Use the durable enqueue
@@ -352,9 +499,21 @@ async def pipeline_status_endpoint(
                             WHERE mp.median_price IS NOT NULL
                               AND mp.listing_count >= :min_listings
                         ) AS priced_count,
-                        COUNT(DISTINCT o.listing_id) FILTER (
-                            WHERE sl.classification IS NOT NULL
-                        ) AS classified_count
+                    COUNT(DISTINCT o.listing_id) FILTER (
+                        WHERE sl.classification IS NOT NULL
+                    ) AS classified_count,
+                    COUNT(DISTINCT o.listing_id) FILTER (
+                        WHERE mp.median_price IS NOT NULL
+                          AND mp.listing_count >= :min_listings
+                          AND sl.classification IS NOT NULL
+                          AND sl.eligible IS TRUE
+                    ) AS eligible_score_count,
+                    COUNT(DISTINCT o.listing_id) FILTER (
+                        WHERE mp.median_price IS NOT NULL
+                          AND mp.listing_count >= :min_listings
+                          AND sl.classification IS NOT NULL
+                          AND sl.eligible IS NOT TRUE
+                    ) AS ineligible_score_count
                     FROM gem_radar_listing_observations o
                     LEFT JOIN gem_radar_listing_cpk lc ON lc.listing_id = o.listing_id
                     LEFT JOIN gem_radar_cpk_market_price mp ON mp.cpk = lc.cpk
@@ -365,12 +524,14 @@ async def pipeline_status_endpoint(
                 ),
                 {"run_ids": run_ids, "min_listings": MIN_LISTINGS_FOR_SETTLED_PRICE},
             )
-            for run_id, source, ingested, cpk, priced, classified in progress_rows:
+            for run_id, source, ingested, cpk, priced, classified, eligible_score, ineligible_score in progress_rows:
                 scan = run_id_to_scan[run_id]
                 scan["ingestedCount"] += ingested
                 scan["cpkAssignedCount"] += cpk
                 scan["marketPricedCount"] += priced
                 scan["classifiedCount"] += classified
+                scan["eligibleScoreCount"] += eligible_score
+                scan["ineligibleScoreCount"] += ineligible_score
                 vendor = source or "unknown"
                 scan["byVendor"][vendor] = scan["byVendor"].get(vendor, 0) + ingested
 
@@ -396,9 +557,10 @@ async def pipeline_status_endpoint(
             gem_scores: list[float] = []
             super_gem_scores: list[float] = []
             for _listing_id, classification, deal_score in latest_score_rows:
-                if classification == "GEM":
+                normalised_classification = str(classification or "").strip().upper()
+                if normalised_classification == "GEM":
                     gem_scores.append(float(deal_score))
-                elif classification == "SUPER_GEM":
+                elif normalised_classification == "SUPER_GEM":
                     super_gem_scores.append(float(deal_score))
 
             snapshot["gemCount"] = len(gem_scores)
@@ -471,6 +633,23 @@ async def pipeline_status_endpoint(
                 for s in snapshot["activeScans"]
             ),
         }
+    # The worker clears this flag only after Phase 2 and catalogue publication
+    # succeed. Its timestamp lets a separate API process report the sweep's
+    # terminal boundary to dashboard clients.
+    from app.models.gem_radar_sweep_signal import GemRadarSweepSignal
+    sweep_signal = (await db.execute(
+        select(GemRadarSweepSignal).where(GemRadarSweepSignal.id == 1)
+    )).scalar_one_or_none()
+    snapshot["completedSweepRequestedAt"] = (
+        sweep_signal.requested_at.isoformat() + "Z"
+        if sweep_signal and not sweep_signal.pending and sweep_signal.requested_at
+        else None
+    )
+    snapshot["pendingSweepRequestedAt"] = (
+        sweep_signal.requested_at.isoformat() + "Z"
+        if sweep_signal and sweep_signal.pending and sweep_signal.requested_at
+        else None
+    )
     return snapshot
 
 
@@ -557,7 +736,17 @@ _MOBILE_CPU_SUFFIX_RE = re.compile(r"\b(?:i[3579]|ryzen\s*[3579])-?\s*\d{3,5}[a-
 #   - CPU: Ryzen 3000-series+ (Zen2, 2019) or Intel 10th-gen+ (Comet Lake, 2020).
 #   - GPU: GeForce RTX-series or GTX 16-series, or Radeon RX 5000-series+.
 #     Excludes GTX 10-series and older, RX 500-series and older.
-_MODERN_MOBO_SOCKET_RE = re.compile(r"\b(?:am4|am5|lga\s*1200|lga\s*1700|lga\s*1851)\b", re.IGNORECASE)
+# Many motherboard bundles name the chipset/model rather than the CPU socket.
+# Recognise chipsets on the same supported desktop platforms so current boards
+# such as Z790 are not hidden merely because "LGA1700" is absent from the title.
+_MODERN_MOBO_SOCKET_RE = re.compile(
+    r"\b(?:am4|am5|lga\s*1200|lga\s*1700|lga\s*1851|"
+    r"a320|b350|x370|b450|x470|a520|b550|x570|"
+    r"a620|b650e?|x670e?|b840|b850|x870e?|"
+    r"h410|b460|h470|z490|h510|b560|h570|z590|"
+    r"h610|b660|h670|z690|b760|h770|z790|h810|b860|z890)\b",
+    re.IGNORECASE,
+)
 _MODERN_CPU_RE = re.compile(
     r"\bryzen\s*[3579]\s*[1-9]\d{2,3}[x]?\b|i[357](?:\s+Core)?[\s-]*[8-9][0-9]{3}|i9(?:\s+Core)?[\s-]*[89][0-9]{3}|i[3579](?:\s+Core)?[\s-]*1[0-9]{3}", re.IGNORECASE
 )
@@ -597,10 +786,8 @@ def _is_current_gen(title: str, category: str) -> bool:
 
 
 def _is_current_gen_ram(title: str) -> bool:
-    """RAM specifically: require DDR5 — DDR3/DDR4 kits routinely show up
-    with huge deal_score gaps (they're genuinely cheap relative to their
-    original price) but nobody building a current PC wants DDR3."""
-    return "ddr5" in title.lower()
+    """Accept DDR4 and DDR5 equally; generation does not change Gem ranking."""
+    return bool(re.search(r"\bddr[45]\b", title, re.IGNORECASE))
 
 
 def _is_damaged(title: str) -> bool:
@@ -628,7 +815,7 @@ async def _fetch_best_gem(db: AsyncSession, since, require_modern: bool = False)
     via is_likely_accessory.
 
     require_modern additionally excludes laptop/mobile parts, display-less
-    datacenter GPUs, and (for RAM) anything that isn't DDR5 — see
+    datacenter GPUs, and (for RAM) anything outside DDR4/DDR5 — see
     _is_desktop_appropriate/_is_current_gen_ram. Walks candidates in
     deal_score order and returns the first one that actually qualifies,
     rather than a single top-1 query, since the disqualifying signals live
@@ -799,10 +986,12 @@ async def get_scored_listings(
             "gem_radar.scored_listings.malformed_awdit_filtered",
             count=malformed_awdit_count,
         )
-        scored = [
-            row for row in scored
-            if not is_malformed_awdit_listing(row.url, row.title)
-        ]
+    scored = [
+        row for row in scored
+        if not is_malformed_awdit_listing(row.url, row.title)
+        and not is_implausibly_low_aliexpress_listing(row.url, row.delivered_price)
+        and not is_parts_or_non_working_listing(row.title)
+    ]
     if not scored:
         return []
 
@@ -811,10 +1000,18 @@ async def get_scored_listings(
     # its own raw UPDATE of these same columns), so read them the same way.
     ids = [s.id for s in scored]
     raw_result = await db.execute(
-        text("SELECT id, market_median_price FROM gem_radar_scored_listings WHERE id = ANY(:ids)"),
+        text("""
+            SELECT s.id, s.market_median_price,
+                (SELECT o.search_tags FROM gem_radar_listing_observations o
+                 WHERE o.listing_id = s.listing_id
+                 ORDER BY o.observed_at DESC, o.id DESC LIMIT 1) AS search_tags
+            FROM gem_radar_scored_listings s WHERE s.id = ANY(:ids)
+        """),
         {"ids": ids},
     )
-    median_by_id = {row.id: row.market_median_price for row in raw_result}
+    result_rows = raw_result.fetchall()
+    median_by_id = {row.id: row.market_median_price for row in result_rows}
+    tags_by_id = {row.id: row.search_tags for row in result_rows}
 
     response: list[ScoredListing] = []
     for rank, s in enumerate(scored, start=1):
@@ -841,6 +1038,9 @@ async def get_scored_listings(
                     watch_count=s.watch_count,
                     auction_end_at=None,
                     image_url=s.image_url,
+                    image_urls=s.image_urls or ([s.image_url] if s.image_url else []),
+                    video_urls=s.video_urls or [],
+                    search_tags=tags_by_id.get(s.id),
                     sponsored=False,
                     extracted_at=s.listing_observed_at,
                     epid=s.epid,
@@ -921,6 +1121,8 @@ async def get_scored_listings_current(
     scored = [
         row for row in scored
         if not is_malformed_awdit_listing(row.url, row.title)
+        and not is_implausibly_low_aliexpress_listing(row.url, row.delivered_price)
+        and not is_parts_or_non_working_listing(row.title)
     ]
 
     # market_lower/median/upper_price and pct_offset were added via a raw
@@ -943,6 +1145,11 @@ async def get_scored_listings_current(
             "condition": s.condition,
             "actual_price": s.actual_listing_price,
             "delivered_price": s.delivered_price,
+            "delivery_text": s.delivery_text,
+            "delivery_postcode": s.delivery_postcode,
+            "prime_eligible": s.prime_eligible,
+            "delivery_working_days": s.delivery_working_days,
+            "delivery_estimate_source": s.delivery_estimate_source,
             "market_new_price": s.market_new_price,
             "market_used_price": s.market_used_price,
             **cpk_price_fields.get(s.id, {}),
@@ -1014,61 +1221,237 @@ async def _fetch_cpk_price_fields(db: AsyncSession, ids: list[int]) -> dict[int,
     }
 
 
-@router.get("/scored-listings-latest-run")
-async def get_scored_listings_latest_run(
+@router.get("/scored-listings-facets")
+async def get_scored_listings_facets(db: AsyncSession = Depends(get_db), _: None = Depends(require_operator)) -> dict:
+    """Full active scored BIN population behind the Listings tab filters."""
+    from sqlalchemy import text
+
+    rows = (await db.execute(text("""
+        WITH latest_observation AS (
+            SELECT DISTINCT ON (listing_id) listing_id, listing_type, observed_at
+            FROM gem_radar_listing_observations
+            ORDER BY listing_id, observed_at DESC, id DESC
+        ), active AS (
+            SELECT o.listing_id FROM latest_observation o
+            LEFT JOIN gem_radar_listing_lifecycle lifecycle USING (listing_id)
+            WHERE o.listing_type = 'buy_it_now'
+              AND (lifecycle.status IS NULL OR lifecycle.status = 'active'
+                   OR o.observed_at > lifecycle.archived_at)
+              AND NOT EXISTS (SELECT 1 FROM listing_archive a WHERE a.external_id = o.listing_id)
+              AND NOT EXISTS (SELECT 1 FROM listings l WHERE l.external_id = o.listing_id AND l.status <> 'active')
+        ), latest AS (
+            SELECT DISTINCT ON (s.listing_id)
+                   s.source, s.category, s.classification, s.condition
+            FROM gem_radar_scored_listings s
+            JOIN active a ON a.listing_id = s.listing_id
+            ORDER BY s.listing_id, s.scored_at DESC, s.id DESC
+        )
+        SELECT source, category, classification, condition, COUNT(*) AS n
+        FROM latest GROUP BY source, category, classification, condition
+    """))).fetchall()
+    categories: dict[str, int] = {}
+    vendors: dict[str, dict] = {}
+    classes: dict[str, int] = {}
+    category_classes: dict[str, dict[str, int]] = {}
+    stock = {"all": 0, "new": 0, "open_box": 0, "used": 0}
+    total = 0
+    known = {"cpu", "motherboard", "ram", "psu", "ssd", "gpu", "cooler", "fan", "case"}
+    for row in rows:
+        n = int(row.n)
+        total += n
+        stock["all"] += n
+        condition = (row.condition or "").lower().replace("-", " ").replace("_", " ")
+        if condition == "new":
+            stock["new"] += n
+        elif any(term in condition for term in ("refurb", "open box", "new other", "b grade")):
+            stock["open_box"] += n
+        elif any(term in condition for term in ("used", "pre owned")):
+            stock["used"] += n
+        category = row.category if row.category in known else "other"
+        categories[category] = categories.get(category, 0) + n
+        source = row.source or "unknown"
+        vendor = vendors.setdefault(source, {"total": 0, "classifications": {}})
+        vendor["total"] += n
+        tier = row.classification or "unknown"
+        vendor["classifications"][tier] = vendor["classifications"].get(tier, 0) + n
+        classes[tier] = classes.get(tier, 0) + n
+        category_bucket = category_classes.setdefault(category, {})
+        category_bucket[tier] = category_bucket.get(tier, 0) + n
+    return {"total": total, "categories": categories, "vendors": vendors, "classifications": classes, "category_classifications": category_classes, "stock": stock}
+
+
+@router.get("/sourcing-analytics")
+async def get_sourcing_analytics(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_operator),
-) -> list[dict]:
+) -> dict:
+    """Chart cohort across all active listings, independent of table paging.
+
+    Keep every BSR-linked row and a bounded, classification-stratified sample
+    of the rest so rare tiers remain visible without rendering tens of
+    thousands of scatter points in the browser.
+    """
+    from sqlalchemy import text
+
+    rows = (await db.execute(text("""
+        WITH active AS (
+            SELECT DISTINCT listing_id FROM gem_radar_listing_observations
+            WHERE observed_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+              AND listing_type = 'buy_it_now'
+        ), latest AS (
+            SELECT DISTINCT ON (s.listing_id) s.*
+            FROM gem_radar_scored_listings s JOIN active a USING (listing_id)
+            ORDER BY s.listing_id, s.scored_at DESC, s.id DESC
+        ), latest_bsr AS (
+            SELECT DISTINCT ON (cpk) cpk, rank
+            FROM amazon_bestseller_observations WHERE cpk IS NOT NULL
+            ORDER BY cpk, captured_at DESC, id DESC
+        ), ranked AS (
+            SELECT l.id, l.title, l.classification, l.deal_score,
+                   l.roi_pct, l.expected_profit, l.delivered_price,
+                   l.market_median_price, l.market_confidence,
+                   l.market_sample_size, l.sell_through_rate_pct,
+                   l.sold_listing_count, b.rank AS amazon_bestseller_rank,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY l.classification ORDER BY l.scored_at DESC, l.id DESC
+                   ) AS sample_rank
+            FROM latest l LEFT JOIN latest_bsr b ON b.cpk = l.cpk
+        )
+        SELECT title, classification, deal_score, roi_pct, expected_profit,
+               delivered_price, market_median_price, market_confidence,
+               market_sample_size, sell_through_rate_pct, sold_listing_count,
+               amazon_bestseller_rank
+        FROM ranked
+        WHERE sample_rank <= 250 OR amazon_bestseller_rank IS NOT NULL
+        ORDER BY classification, sample_rank
+    """))).mappings().all()
+    counts = (await db.execute(text("""
+        WITH latest_observation AS (
+            SELECT DISTINCT ON (listing_id) listing_id, listing_type, observed_at
+            FROM gem_radar_listing_observations
+            ORDER BY listing_id, observed_at DESC, id DESC
+        ), active AS (
+            SELECT o.listing_id FROM latest_observation o
+            LEFT JOIN gem_radar_listing_lifecycle lifecycle USING (listing_id)
+            WHERE o.listing_type = 'buy_it_now'
+              AND (lifecycle.status IS NULL OR lifecycle.status = 'active'
+                   OR o.observed_at > lifecycle.archived_at)
+              AND NOT EXISTS (SELECT 1 FROM listing_archive a WHERE a.external_id = o.listing_id)
+              AND NOT EXISTS (SELECT 1 FROM listings l WHERE l.external_id = o.listing_id AND l.status <> 'active')
+        ), latest AS (
+            SELECT DISTINCT ON (s.listing_id) s.listing_id, s.classification
+            FROM gem_radar_scored_listings s JOIN active a USING (listing_id)
+            ORDER BY s.listing_id, s.scored_at DESC, s.id DESC
+        ) SELECT classification, COUNT(*) AS total FROM latest GROUP BY classification
+    """))).all()
+    return {
+        "total": sum(row.total for row in counts),
+        "classification_counts": {row.classification or "UNKNOWN": row.total for row in counts},
+        "items": [dict(row) for row in rows],
+    }
+
+
+@router.get("/scored-listings-latest-run")
+async def get_scored_listings_latest_run(
+    environment: Literal["DEV", "LIVE"] | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
+    paged: bool = Query(default=False),
+    category: str | None = Query(default=None),
+    classification: str | None = Query(default=None),
+    stock_lane: Literal["all", "new", "open_box", "used"] = Query(default="all"),
+    title_query: str | None = Query(default=None, max_length=120),
+    sort_key: str = Query(default="deal_score"),
+    sort_dir: Literal["asc", "desc"] = Query(default="desc"),
+    limit: int = Query(
+        default=500,
+        ge=1,
+        le=1000,
+        description="Maximum actionable listings to return",
+    ),
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> list[dict] | dict:
     """Get the latest scored row for every active fixed-price listing.
 
     Historical and auction rows remain in the database for evidence and
     Auction Intel, but are never actionable sourcing cards.
     """
-    from sqlalchemy import select, func, text
+    from sqlalchemy import select, func, text, or_
 
-    actionable_ids = await get_active_buy_it_now_listing_ids(db)
-    if not actionable_ids:
-        return []
-
-    # Get the most recent search_run_id
-    latest_run_query = (
-        select(GemRadarScoredListing.search_run_id)
-        .where(GemRadarScoredListing.search_run_id.is_not(None))
-        .order_by(GemRadarScoredListing.scored_at.desc())
-        .limit(1)
+    # The API/database instance is already environment-specific: the live API
+    # points at the production database and the local API points at the DEV
+    # database. Observation search_run_id values are UUIDs (and some older
+    # rows use internal pipeline IDs), so they must not be filtered by a
+    # fabricated DEV/LIVE prefix here.
+    # Keep the active snapshot in PostgreSQL. Expanding every active ID into
+    # Python and back into an IN clause exceeded asyncpg's 32,767-argument
+    # limit during large sweeps and made every five-second dashboard poll
+    # transfer and re-plan the same large list.
+    from app.models.gem_radar_observation import GemRadarListingObservation
+    actionable_ids = select(GemRadarListingObservation.listing_id).where(
+        GemRadarListingObservation.observed_at >= func.now() - text("INTERVAL '24 hours'"),
+        GemRadarListingObservation.listing_type == 'buy_it_now',
     )
-    result = await db.execute(latest_run_query)
-    latest_run_id = result.scalar_one_or_none()
 
-    if not latest_run_id:
-        return []
-
-    # Get the latest scored row for each listing_id in this run
+    # Get the latest scored row for each listing in this environment's active
+    # observation snapshot.  This remains isolated even when DEV and LIVE
+    # rows share the same database after a refresh.
     latest_scored_at = (
         select(
             GemRadarScoredListing.listing_id,
             func.max(GemRadarScoredListing.scored_at).label("scored_at"),
         )
         .where(
-            GemRadarScoredListing.search_run_id == latest_run_id,
             GemRadarScoredListing.listing_id.in_(actionable_ids),
         )
         .group_by(GemRadarScoredListing.listing_id)
         .subquery()
     )
-    result = await db.execute(
+    statement = (
         select(GemRadarScoredListing)
         .join(
             latest_scored_at,
             (GemRadarScoredListing.listing_id == latest_scored_at.c.listing_id)
             & (GemRadarScoredListing.scored_at == latest_scored_at.c.scored_at),
         )
-        .order_by(GemRadarScoredListing.scored_at.desc())
     )
+    if category == "other":
+        statement = statement.where(or_(GemRadarScoredListing.category.is_(None), ~GemRadarScoredListing.category.in_(["cpu", "motherboard", "ram", "psu", "ssd", "gpu", "cooler", "fan", "case"])))
+    elif category:
+        statement = statement.where(GemRadarScoredListing.category == category.lower())
+    if classification and classification != "all":
+        statement = statement.where(GemRadarScoredListing.classification == classification)
+    condition = func.lower(func.coalesce(GemRadarScoredListing.condition, ""))
+    if stock_lane == "new":
+        statement = statement.where(condition == "new")
+    elif stock_lane == "open_box":
+        statement = statement.where(or_(condition.contains("refurb"), condition.contains("open"), condition.contains("new other"), condition.contains("new_other"), condition.contains("b grade"), condition.contains("b_grade")))
+    elif stock_lane == "used":
+        statement = statement.where(or_(condition.contains("used"), condition.contains("pre owned"), condition.contains("pre_owned")))
+    if title_query:
+        statement = statement.where(GemRadarScoredListing.title.ilike(f"%{title_query.strip()}%"))
+    total = (await db.execute(select(func.count()).select_from(statement.order_by(None).subquery()))).scalar_one() if paged else 0
+    sort_columns = {
+        "source": GemRadarScoredListing.source,
+        "title": GemRadarScoredListing.title,
+        "condition": GemRadarScoredListing.condition,
+        "delivered_price": GemRadarScoredListing.delivered_price,
+        "classification": GemRadarScoredListing.classification,
+        "decision": GemRadarScoredListing.decision,
+        "deal_score": GemRadarScoredListing.deal_score,
+    }
+    sort_column = sort_columns.get(sort_key, GemRadarScoredListing.deal_score)
+    statement = statement.order_by(sort_column.asc().nulls_last() if sort_dir == "asc" else sort_column.desc().nulls_last(), GemRadarScoredListing.id.desc())
+    result = await db.execute(statement.offset(offset).limit(limit + 1 if paged else limit))
     scored = result.scalars().all()
+    has_more = paged and len(scored) > limit
+    if paged:
+        scored = scored[:limit]
     scored = [
         row for row in scored
         if not is_malformed_awdit_listing(row.url, row.title)
+        and not is_implausibly_low_aliexpress_listing(row.url, row.delivered_price)
+        and not is_parts_or_non_working_listing(row.title)
     ]
 
     cpk_price_fields = await _fetch_cpk_price_fields(db, [s.id for s in scored])
@@ -1092,7 +1475,152 @@ async def get_scored_listings_latest_run(
         for row in observation_result
     }
 
-    return [
+    # Product reviews must be aggregated over the entire CPK, not merely
+    # vendors that happen to be present on the current paginated page.
+    page_cpks = list({row.cpk for row in scored if row.cpk})
+    # Use the very cohort retained in each row's market explanation, not a
+    # generic CPK search result. Quantiles can be interpolated, so link the
+    # nearest contributing listing rather than claiming an exact-price match.
+    from collections import defaultdict
+    from app.gem_radar.market_links import market_endpoint_links
+    market_candidates: dict[tuple[str, str, str], list[tuple[str, str, float]]] = defaultdict(list)
+    if page_cpks:
+        sold_link_rows = await db.execute(text("""
+            SELECT cpk, LOWER(condition), price + COALESCE(postage, 0), source_url
+            FROM gem_radar_sold_observations
+            WHERE cpk = ANY(:cpks) AND source_url IS NOT NULL
+              AND observed_at >= CURRENT_TIMESTAMP - INTERVAL '90 days' AND price > 0
+        """), {"cpks": page_cpks})
+        for cpk, condition, price, url in sold_link_rows:
+            cohort = "new" if condition == "new" else "used"
+            market_candidates[(cpk, cohort, "sold")].append((url, url, float(price)))
+        active_link_rows = await db.execute(text("""
+            WITH latest_observation AS (
+                SELECT DISTINCT ON (listing_id) listing_id, title, source, condition_normalised
+                FROM gem_radar_listing_observations
+                WHERE listing_id IN (
+                    SELECT listing_id FROM gem_radar_cpk_listing_price WHERE cpk = ANY(:cpks)
+                )
+                ORDER BY listing_id, observed_at DESC, id DESC
+            ), latest_scored AS (
+                SELECT DISTINCT ON (listing_id) listing_id, url
+                FROM gem_radar_scored_listings
+                WHERE listing_id IN (
+                    SELECT listing_id FROM gem_radar_cpk_listing_price WHERE cpk = ANY(:cpks)
+                )
+                ORDER BY listing_id, scored_at DESC, id DESC
+            )
+            SELECT p.cpk, p.listing_id, p.price, o.source, o.title,
+                   o.condition_normalised, s.url
+            FROM gem_radar_cpk_listing_price p
+            JOIN latest_observation o ON o.listing_id = p.listing_id
+            LEFT JOIN latest_scored s ON s.listing_id = p.listing_id
+            WHERE p.cpk = ANY(:cpks) AND p.price > 0
+              AND p.updated_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
+        """), {"cpks": page_cpks})
+        fixed_sources = {"amazon", "overclockers", "scan", "awd_it", "computer_orbit", "bargain_hardware", "cex"}
+        for cpk, listing_id, price, source, title, condition, url in active_link_rows:
+            cohort = "used" if re.search(r"\b(?:b[ -]?grade|open[ -]?box|refurbished|renewed)\b", title or "", re.I) else ("new" if (condition or "").lower() == "new" else "used")
+            factor = 1.0 if source in fixed_sources else (0.92 if cohort == "new" else 0.88)
+            key = f"{source or 'active'}://{listing_id}"
+            if url:
+                market_candidates[(cpk, cohort, "active")].append((key, url, float(price) * factor))
+    market_links_by_id = {}
+    for listing in scored:
+        prices = cpk_price_fields.get(listing.id, {})
+        explanation = listing.scoring_explanation or {}
+        basis = (explanation.get("market") or {}).get("basis", "")
+        cohort = "used" if re.search(r"\b(?:b[ -]?grade|open[ -]?box|refurbished|renewed)\b", listing.title or "", re.I) else ("new" if (listing.condition or "").lower() == "new" else "used")
+        candidates = market_candidates.get((listing.cpk, cohort, "sold" if basis == "SOLD_REFINED" else "active"), [])
+        market_links_by_id[listing.id] = market_endpoint_links(
+            explanation, prices.get("market_lower_price"), prices.get("market_upper_price"), candidates,
+        )
+    review_observations = []
+    if page_cpks:
+        scored_review_result = await db.execute(
+            text("""
+                SELECT cpk, source, review_average_rating, review_count
+                FROM gem_radar_scored_listings
+                WHERE cpk = ANY(:cpks)
+                  AND review_average_rating IS NOT NULL AND review_count > 0
+            """), {"cpks": page_cpks},
+        )
+        review_observations.extend(tuple(row) for row in scored_review_result)
+        observed_review_result = await db.execute(
+            text("""
+                WITH latest AS (
+                    SELECT DISTINCT ON (listing_id) listing_id, source,
+                           review_average_rating, review_count
+                    FROM gem_radar_listing_observations
+                    WHERE review_average_rating IS NOT NULL AND review_count > 0
+                      AND listing_id IN (
+                          SELECT listing_id FROM gem_radar_listing_cpk WHERE cpk = ANY(:cpks)
+                      )
+                    ORDER BY listing_id, observed_at DESC, id DESC
+                )
+                SELECT c.cpk, l.source, l.review_average_rating, l.review_count
+                FROM latest l JOIN gem_radar_listing_cpk c ON c.listing_id = l.listing_id
+                WHERE c.cpk = ANY(:cpks)
+            """), {"cpks": page_cpks},
+        )
+        review_observations.extend(tuple(row) for row in observed_review_result)
+    amazon_review_result = await db.execute(
+        text("""
+            SELECT DISTINCT ON (cpk)
+                   cpk, rating, review_count
+            FROM amazon_bestseller_observations
+            WHERE cpk = ANY(:cpks)
+              AND (rating IS NOT NULL OR review_count IS NOT NULL)
+            ORDER BY cpk, captured_at DESC, id DESC
+        """), {"cpks": page_cpks}
+    )
+    review_observations.extend(
+        (row.cpk, "amazon", row.rating, row.review_count)
+        for row in amazon_review_result
+    )
+    product_reviews = aggregate_cpk_reviews(review_observations)
+
+    # Amazon bestseller rank is a product signal, not a marketplace-listing
+    # signal. Share the most recent rank for each CPK with every listing that
+    # carries that CPK, while retaining the exact list name for the tooltip.
+    bestseller_result = await db.execute(
+        text("""
+            SELECT DISTINCT ON (cpk)
+                   cpk, category, title, list_name, rank, captured_at
+            FROM amazon_bestseller_observations
+            WHERE cpk = ANY(:cpks)
+            ORDER BY cpk, captured_at DESC, id DESC
+        """), {"cpks": page_cpks}
+    )
+    bestseller_by_cpk = {
+        row.cpk: {
+            "amazon_bestseller_rank": row.rank,
+            "amazon_bestseller_list": row.list_name,
+            "amazon_bestseller_category": row.category,
+            "amazon_bestseller_captured_at": row.captured_at.isoformat() if row.captured_at else None,
+        }
+        for row in bestseller_result
+        if bestseller_item_matches_category(row.title, row.category)
+    }
+
+    benchmark_index, peer_scores = await load_benchmark_context(db)
+    performance_by_cpk: dict[str, dict] = {}
+    for row in scored:
+        if not row.cpk:
+            continue
+        performance = enrich_listing_performance(
+            category=row.category,
+            title=row.title,
+            canonical_model_id=row.canonical_model_id,
+            release_year=row.release_year,
+            delivered_price=row.delivered_price,
+            benchmark_index=benchmark_index,
+            peer_scores=peer_scores,
+        )
+        if performance.get("performance_status") == "MATCHED":
+            performance_by_cpk.setdefault(row.cpk, performance)
+
+    items = [
         {
             "id": s.id,
             "listing_id": s.listing_id,
@@ -1109,8 +1637,17 @@ async def get_scored_listings_latest_run(
             "market_new_price": s.market_new_price,
             "market_used_price": s.market_used_price,
             **cpk_price_fields.get(s.id, {}),
+            **market_links_by_id.get(s.id, {}),
             "watch_count": observation_fields.get(s.listing_id, {}).get("watch_count", s.watch_count),
             "best_offer_enabled": observation_fields.get(s.listing_id, {}).get("best_offer_enabled", False),
+            "review_average_rating": (product_reviews.get(s.cpk) or (s.review_average_rating, s.review_count))[0],
+            "review_count": (product_reviews.get(s.cpk) or (s.review_average_rating, s.review_count))[1],
+            **bestseller_by_cpk.get(s.cpk, {
+                "amazon_bestseller_rank": None,
+                "amazon_bestseller_list": None,
+                "amazon_bestseller_category": None,
+                "amazon_bestseller_captured_at": None,
+            }),
             "classification": s.classification,
             "deal_score": s.deal_score,
             "confidence": s.confidence_band,
@@ -1140,9 +1677,19 @@ async def get_scored_listings_latest_run(
             "scored_at": s.scored_at.isoformat() if s.scored_at else None,
             "listing_observed_at": s.listing_observed_at.isoformat() if s.listing_observed_at else None,
             "search_run_id": s.search_run_id,
+            **(performance_by_cpk.get(s.cpk) or enrich_listing_performance(
+                category=s.category,
+                title=s.title,
+                canonical_model_id=s.canonical_model_id,
+                release_year=s.release_year,
+                delivered_price=s.delivered_price,
+                benchmark_index=benchmark_index,
+                peer_scores=peer_scores,
+            )),
         }
         for s in scored
     ]
+    return {"items": items, "has_more": has_more, "total": total} if paged else items
 
 
 async def _new_vs_recurring_counts(db: AsyncSession, active_ids: set[str]) -> dict[str, dict[str, int]]:
@@ -1732,18 +2279,28 @@ def _is_obsolete_socket(title: str, price: float | None = None) -> bool:
     return False
 
 
-async def _fetch_best_gem_for_category(db: AsyncSession, category: str, since, require_modern: bool = False) -> dict | None:
+async def _fetch_best_gem_for_category(
+    db: AsyncSession,
+    category: str,
+    since,
+    require_modern: bool = False,
+    actionable_ids: set[str] | None = None,
+    require_image: bool = False,
+) -> dict | None:
     """Best gem for a specific component category, sorted by deal_score.
     If no qualifying GEM/SUPER_GEM exists, falls back to the highest-scoring listing."""
     from sqlalchemy import select
+    from app.services.curated_media import media_urls
 
-    actionable_ids = await get_active_buy_it_now_listing_ids(db)
+    if actionable_ids is None:
+        actionable_ids = await get_active_buy_it_now_listing_ids(db)
     if not actionable_ids:
         return None
+    active_ids_param = bindparam("actionable_ids", type_=ARRAY(String()))
     query = (
         select(GemRadarScoredListing)
         .where(
-            GemRadarScoredListing.listing_id.in_(actionable_ids),
+            GemRadarScoredListing.listing_id == any_(active_ids_param),
             GemRadarScoredListing.listing_observed_at >= since,
             GemRadarScoredListing.category == category,
             GemRadarScoredListing.classification.in_(("GEM", "SUPER_GEM")),
@@ -1752,7 +2309,7 @@ async def _fetch_best_gem_for_category(db: AsyncSession, category: str, since, r
     )
     if not require_modern:
         query = query.limit(1)
-        result = await db.execute(query)
+        result = await db.execute(query, {"actionable_ids": list(actionable_ids)})
         best = result.scalar_one_or_none()
         if best and (
             _is_damaged(best.title)
@@ -1768,11 +2325,18 @@ async def _fetch_best_gem_for_category(db: AsyncSession, category: str, since, r
         ):
             best = None
     else:
-        result = await db.execute(query.limit(200))
+        result = await db.execute(query.limit(200), {"actionable_ids": list(actionable_ids)})
         best = None
         for candidate in result.scalars():
+            if require_image and not media_urls([candidate.image_url, *(candidate.image_urls or [])]):
+                continue
             # Priority 1: Blocking filters (reject immediately)
             if not _has_valid_category(candidate.category):  # Malformed or unknown
+                continue
+            resolved_category = identity_mod.resolve_identity(
+                candidate.title, delivered_price=candidate.delivered_price
+            ).category
+            if resolved_category and resolved_category != category:
                 continue
             if _is_server_hardware(candidate.title, candidate.category):  # Server/professional
                 continue
@@ -1813,19 +2377,25 @@ async def _fetch_best_gem_for_category(db: AsyncSession, category: str, since, r
             best = candidate
             break
 
-    if best is None:
+    if best is None and not require_image:
         fallback_query = (
             select(GemRadarScoredListing)
             .where(
-                GemRadarScoredListing.listing_id.in_(actionable_ids),
+                GemRadarScoredListing.listing_id == any_(active_ids_param),
                 GemRadarScoredListing.listing_observed_at >= since,
                 GemRadarScoredListing.category == category,
             )
             .order_by(GemRadarScoredListing.deal_score.desc())
             .limit(1)
         )
-        result = await db.execute(fallback_query)
+        result = await db.execute(fallback_query, {"actionable_ids": list(actionable_ids)})
         best = result.scalar_one_or_none()
+
+    # It is normal for a category to have no active, qualifying listing. The
+    # dashboard treats null as an empty card; never turn absence of a gem into
+    # a whole-page 500 while live ingestion is in progress.
+    if best is None:
+        return None
 
     cpu = None
     if best.category == "cpu" and best.title:
@@ -1833,13 +2403,17 @@ async def _fetch_best_gem_for_category(db: AsyncSession, category: str, since, r
         if cpu_match:
             cpu = cpu_match.group(0)
 
+    image_urls = media_urls([best.image_url, *(best.image_urls or [])])
     return {
+        "id": best.id,
         "title": best.title,
         "price": best.delivered_price,
+        "market_median_price": best.market_median_price,
         "seller": best.seller_name,
         "condition": best.condition,
         "url": usable_listing_url(best.url, best.listing_id, best.source, best.title),
-        "image_url": best.image_url,
+        "image_url": image_urls[0] if image_urls else None,
+        "image_urls": image_urls,
         "deal_score": best.deal_score,
         "classification": best.classification,
         "category": best.category,
@@ -1847,94 +2421,725 @@ async def _fetch_best_gem_for_category(db: AsyncSession, category: str, since, r
     }
 
 
+def _is_motherboard_bundle_gem(title: str) -> bool:
+    """Require an actual motherboard + CPU/RAM bundle, not a support kit or compatibility claim."""
+    lowered = title.casefold()
+    has_motherboard = any(term in lowered for term in ("motherboard", "mainboard", "mobo"))
+    has_bundle_label = re.search(r"\b(?:bundle|combo)\b", lowered) is not None
+    has_cpu = re.search(
+        r"\b(?:ryzen\s+[3579]|core\s+i[3579]|i[3579]-\d{4,5}|xeon\s+[a-z0-9-]+)\b",
+        lowered,
+    ) is not None
+    has_memory = re.search(
+        r"\b(?:\d{1,3}\s?gb\s+(?:ddr[45]\s+)?(?:ram|memory)|ddr[45]\s+(?:ram|memory))\b",
+        lowered,
+    ) is not None
+    return has_motherboard and has_bundle_label and (has_cpu or has_memory)
+
+
+async def _fetch_best_motherboard_bundle_gem(
+    db: AsyncSession,
+    actionable_ids: set[str],
+) -> dict | None:
+    """Find the best current, image-backed motherboard bundle that passes Gem safety filters."""
+    from app.services.curated_media import media_urls
+
+    if not actionable_ids:
+        return None
+    active_ids_param = bindparam("actionable_ids", type_=ARRAY(String()))
+    result = await db.execute(
+        select(GemRadarScoredListing)
+        .where(
+            GemRadarScoredListing.listing_id == any_(active_ids_param),
+            GemRadarScoredListing.listing_observed_at >= datetime.min,
+            GemRadarScoredListing.category == "motherboard",
+            GemRadarScoredListing.classification.in_(("GEM", "SUPER_GEM")),
+            or_(
+                GemRadarScoredListing.title.ilike("%motherboard%"),
+                GemRadarScoredListing.title.ilike("%mainboard%"),
+                GemRadarScoredListing.title.ilike("%mobo%"),
+            ),
+            or_(
+                GemRadarScoredListing.title.ilike("%bundle%"),
+                GemRadarScoredListing.title.ilike("%combo%"),
+            ),
+        )
+        .order_by(GemRadarScoredListing.deal_score.desc())
+        .limit(100),
+        {"actionable_ids": list(actionable_ids)},
+    )
+    for candidate in result.scalars():
+        if not _is_motherboard_bundle_gem(candidate.title):
+            continue
+        if (
+            not _is_current_gen(candidate.title, "motherboard")
+            or _is_damaged(candidate.title)
+            or _is_obsolete_socket(candidate.title, candidate.delivered_price)
+            or not _is_reasonable_price("motherboard", candidate.delivered_price)
+            or _is_server_hardware(candidate.title, "motherboard")
+            or _is_complete_system(candidate.title)
+            or _is_component_price_anomaly("motherboard", candidate.title, candidate.delivered_price)
+            or _is_price_misaligned_to_market(
+                candidate.delivered_price, candidate.market_new_price, candidate.market_used_price
+            )
+        ):
+            continue
+        images = media_urls([candidate.image_url, *(candidate.image_urls or [])])
+        if not images:
+            continue
+        return {
+            "id": candidate.id,
+            "title": candidate.title,
+            "price": candidate.delivered_price,
+            "market_median_price": candidate.market_median_price,
+            "seller": candidate.seller_name,
+            "condition": candidate.condition,
+            "url": usable_listing_url(candidate.url, candidate.listing_id, candidate.source, candidate.title),
+            "image_url": images[0],
+            "image_urls": images,
+            "deal_score": candidate.deal_score,
+            "classification": candidate.classification,
+            "category": "bundle",
+            "cpu": None,
+        }
+    return None
+
+
+async def _gem_spotlight_candidates(
+    db: AsyncSession,
+    category: str,
+    actionable_ids: set[str],
+    benchmark_context=None,
+    *,
+    preserve_full_pool: bool = False,
+) -> list[dict]:
+    """Return a bounded, image-ready candidate pool covering all five build objectives."""
+    from app.services.curated_media import media_urls
+
+    if not actionable_ids:
+        return []
+    active_ids_param = bindparam("actionable_ids", type_=ARRAY(String()))
+    query = (select(GemRadarScoredListing)
+        .where(GemRadarScoredListing.listing_id == any_(active_ids_param),
+            GemRadarScoredListing.category == category,
+            GemRadarScoredListing.classification.in_(("GEM", "SUPER_GEM"))))
+    reference_value = func.coalesce(GemRadarScoredListing.conservative_resale_price,
+        GemRadarScoredListing.market_median_price, GemRadarScoredListing.market_new_price,
+        GemRadarScoredListing.market_used_price)
+    profit_value = func.coalesce(GemRadarScoredListing.expected_profit,
+        reference_value - GemRadarScoredListing.delivered_price)
+    popularity_value = (func.coalesce(GemRadarScoredListing.desirability_score, 0)
+        + func.coalesce(GemRadarScoredListing.liquidity_score, 0)
+        + func.coalesce(GemRadarScoredListing.watch_count, 0)
+        + func.coalesce(GemRadarScoredListing.bid_count, 0))
+    orderings = (GemRadarScoredListing.deal_score.desc(), GemRadarScoredListing.delivered_price.asc(),
+        reference_value.desc().nullslast(), profit_value.desc().nullslast(), popularity_value.desc())
+    candidate_rows = {}
+    for ordering in orderings:
+        result = await db.execute(query.order_by(ordering).limit(200), {"actionable_ids": list(actionable_ids)})
+        for row in result.scalars():
+            candidate_rows[row.id] = row
+    candidates = []
+    for row in candidate_rows.values():
+        if not media_urls([row.image_url, *(row.image_urls or [])]):
+            continue
+        resolved_category = identity_mod.resolve_identity(
+            row.title, delivered_price=row.delivered_price
+        ).category
+        if resolved_category and resolved_category != category:
+            continue
+        if (not _has_valid_category(category) or _is_server_hardware(row.title, category)
+                or _is_complete_system(row.title) or _is_bundled_components(row.title)
+                or _is_obsolete_socket(row.title, row.delivered_price) or _is_damaged(row.title)
+                or not _is_reasonable_price(category, row.delivered_price)
+                or not _is_desktop_appropriate(row.title, category)
+                or _is_component_price_anomaly(category, row.title, row.delivered_price)
+                or _is_price_misaligned_to_market(row.delivered_price, row.market_new_price, row.market_used_price)):
+            continue
+        if category == "ram" and not _is_current_gen_ram(row.title):
+            continue
+        if category != "ram" and not _is_current_gen(row.title, category):
+            continue
+        reference_price = next((float(value) for value in (row.conservative_resale_price, row.market_median_price,
+            row.market_new_price, row.market_used_price) if value is not None and float(value) > 0), None)
+        if row.expected_profit is not None:
+            expected_profit = float(row.expected_profit)
+        else:
+            expected_profit = round(reference_price - float(row.delivered_price), 2) if reference_price is not None else None
+        performance_percentile = None
+        if category in {"cpu", "gpu"} and benchmark_context:
+            from app.services.hardware_performance import enrich_listing_performance
+            benchmark_index, peer_scores = benchmark_context
+            performance = enrich_listing_performance(category=category, title=row.title,
+                canonical_model_id=row.canonical_model_id, release_year=row.release_year,
+                delivered_price=row.delivered_price, benchmark_index=benchmark_index, peer_scores=peer_scores)
+            performance_percentile = performance.get("performance_percentile")
+        cpu_match = re.search(r'(Intel|AMD)\s+(?:Core\s+)?(?:i[3-9]|Ryzen\s+[3-9]|[A-Z]+\s+\d+)[^\s]*', row.title, re.IGNORECASE) if category == "cpu" else None
+        popularity_score = float(row.desirability_score or 0) + float(row.liquidity_score or 0)
+        popularity_score += float(row.watch_count or 0) + float(row.bid_count or 0)
+        candidates.append({"id": row.id, "listing_id": row.listing_id, "title": row.title, "category": category,
+            "classification": row.classification, "deal_score": float(row.deal_score or 0),
+            "price": float(row.delivered_price), "image_url": media_urls([row.image_url, *(row.image_urls or [])])[0],
+            "url": usable_listing_url(row.url, row.listing_id, row.source, row.title),
+            "seller": row.seller_name, "condition": row.condition, "source": row.source,
+            "cpu": cpu_match.group(0) if cpu_match else None,
+            "market_reference": reference_price,
+            "market_median_price": float(row.market_median_price) if row.market_median_price is not None else None,
+            "expected_profit": expected_profit,
+            "performance_percentile": performance_percentile,
+            "desirability_score": float(row.desirability_score) if row.desirability_score is not None else None,
+            "liquidity_score": float(row.liquidity_score) if row.liquidity_score is not None else None,
+            "sell_through_rate_pct": float(row.sell_through_rate_pct or 0),
+            "watch_count": int(row.watch_count or 0), "bid_count": int(row.bid_count or 0),
+            "popularity_score": popularity_score})
+
+    if not candidates:
+        return []
+    # Platform builds need the reviewed-fact compatibility filter to see
+    # candidates before global objective cutoffs remove lower-ranked items.
+    if preserve_full_pool:
+        return candidates
+
+    selected: dict[int, dict] = {}
+    rankings = (
+        sorted(candidates, key=lambda item: item["deal_score"], reverse=True)[:8],
+        sorted(candidates, key=lambda item: item["price"])[:5],
+        sorted(candidates, key=lambda item: (item["performance_percentile"] if item["performance_percentile"] is not None else (item["market_reference"] or 0)), reverse=True)[:5],
+        sorted(candidates, key=lambda item: (item["expected_profit"] if item["expected_profit"] is not None else -1e9), reverse=True)[:5],
+        sorted(candidates, key=lambda item: item["popularity_score"], reverse=True)[:5],
+    )
+    for ranked in rankings:
+        selected.update((item["id"], item) for item in ranked)
+    return list(selected.values())
+
+
+async def get_gem_spotlight(db: AsyncSession, actionable_ids: set[str] | None = None,
+                            platform: str | None = None) -> dict:
+    """Select five objective-ranked Gem builds without running compatibility checks."""
+    from app.services.hardware_performance import load_benchmark_context
+
+    all_categories = ("motherboard", "cpu", "cooler", "ram", "gpu", "ssd", "psu", "case")
+    objectives = ("best", "cheapest", "highest_end", "most_profitable", "most_popular")
+    titles = {"best": "Top Deal Score Concept", "cheapest": "Lowest Parts Cost Concept",
+        "highest_end": "Highest Benchmark Tier Concept", "most_profitable": "Combined Profit Signal Concept",
+        "most_popular": "Top Demand Signal Concept"}
+    actionable_ids = actionable_ids if actionable_ids is not None else await get_active_buy_it_now_listing_ids(db)
+    benchmark_context = await load_benchmark_context(db)
+    pools = {category: await _gem_spotlight_candidates(
+        db,
+        category,
+        actionable_ids,
+        benchmark_context,
+        preserve_full_pool=platform is not None,
+    )
+        for category in all_categories}
+    if platform is not None:
+        builds = await _gem_spotlight_platform_builds(db, pools, platform)
+        return {"platform": platform.upper(), "builds": builds}
+    cache_facts = {category: [{key: item[key] for key in ("id", "deal_score", "price", "market_reference",
+        "expected_profit", "performance_percentile", "popularity_score")} for item in pools[category]]
+        for category in all_categories}
+    pool_key = hashlib.sha256(json.dumps(cache_facts, sort_keys=True).encode()).hexdigest()
+    cached = _GEM_SPOTLIGHT_CACHE.get(pool_key)
+    if cached and time.monotonic() - cached[0] < 300:
+        return cached[1]
+
+    gem_index = {category: {item["id"]: item for item in pools[category]} for category in all_categories}
+    ranked: dict[str, dict[str, list[int]]] = {}
+    for objective in objectives:
+        ranked[objective] = {}
+        for category in all_categories:
+            values = pools[category]
+            if objective == "best":
+                ordered = sorted(values, key=lambda item: item["deal_score"], reverse=True)
+            elif objective == "cheapest":
+                ordered = sorted(values, key=lambda item: item["price"])
+            elif objective == "highest_end":
+                ordered = sorted(values, key=lambda item: (item["performance_percentile"] if item["performance_percentile"] is not None else (item["market_reference"] or 0)), reverse=True)
+            elif objective == "most_profitable":
+                ordered = sorted(values, key=lambda item: item["expected_profit"] if item["expected_profit"] is not None else -1e9, reverse=True)
+            else:
+                ordered = sorted(values, key=lambda item: item["popularity_score"], reverse=True)
+            ranked[objective][category] = [item["id"] for item in ordered]
+
+    builds = {}
+    for objective in objectives:
+        builds[objective] = {"title": titles[objective], "gems": {}, "metrics": {}}
+        for category in all_categories:
+            # Seed every concept from its own objective ranking. Keep these
+            # visible if the model service is unavailable so its outage does
+            # not erase listing images and price evidence from the page.
+            first_ranked_id = ranked[objective][category][0] if ranked[objective][category] else None
+            builds[objective]["gems"][category] = gem_index[category].get(first_ranked_id)
+
+    for objective, build in builds.items():
+        selected = [build["gems"][category] for category in all_categories]
+        priced = [item for item in selected if item]
+        build["metrics"] = {
+            "parts_total": round(sum(float(item["price"]) for item in priced), 2),
+            "component_profit_signal": round(sum(float(item.get("expected_profit") or 0) for item in priced), 2),
+            "component_profit_evidence_count": sum(item.get("expected_profit") is not None for item in priced),
+            "market_reference_total": (round(sum(float(item["market_reference"]) for item in priced), 2)
+                if priced and all(item.get("market_reference") is not None for item in priced) else None),
+            "popularity_signal": round(sum(float(item.get("popularity_score") or 0) for item in priced), 2),
+            "listing_watch_count": sum(int(item.get("watch_count") or 0) for item in priced),
+            "listing_bid_count": sum(int(item.get("bid_count") or 0) for item in priced),
+            "performance_percentile": round(sum(float(item["performance_percentile"]) for item in priced if item.get("performance_percentile") is not None)
+                / max(1, sum(item.get("performance_percentile") is not None for item in priced)), 1),
+        }
+    result = {"builds": builds}
+    _GEM_SPOTLIGHT_CACHE[pool_key] = (time.monotonic(), result)
+    return result
+
+
+async def _gem_spotlight_platform_builds(db: AsyncSession, pools: dict, platform: str) -> dict:
+    """Re-rank concepts for a platform using exact reviewed listing facts only."""
+    from app.models.gem_radar_observation import GemRadarListingObservation
+    from app.models.listing import Listing
+    from app.services.gem_build_qa import _engineering
+
+    socket = {"am4": "am4", "am5": "am5"}[platform]
+    roles = {"cpu": "cpu", "motherboard": "motherboard", "ram": "ram",
+             "gpu": "gpu", "case": "case"}
+    listing_ids = {str(item["listing_id"]) for category in roles
+                   for item in pools.get(category, []) if item.get("listing_id")}
+    observations = (await db.execute(select(GemRadarListingObservation)
+        .where(GemRadarListingObservation.listing_id.in_(listing_ids or {"__none__"}))
+        .order_by(GemRadarListingObservation.observed_at.desc(),
+                  GemRadarListingObservation.id.desc()))).scalars().all()
+    source_by_id = {}
+    for observation in observations:
+        source_by_id.setdefault(str(observation.listing_id), observation.commercial_source_evidence or {})
+    urls = {str(source.get("url")) for source in source_by_id.values()
+            if isinstance(source, dict) and source.get("url")}
+    urls.update(str(item.get("url")) for category in roles for item in pools.get(category, [])
+                if item.get("url"))
+    listing_rows = (await db.execute(select(Listing).where(Listing.url.in_(urls or {"__none__"}))
+        .order_by(Listing.id.desc()))).scalars().all()
+    listing_by_url = {}
+    for row in listing_rows:
+        listing_by_url.setdefault(str(row.url), row)
+
+    facts_by_id = {}
+    for category, role in roles.items():
+        for candidate in pools.get(category, []):
+            evidence = source_by_id.get(str(candidate.get("listing_id")), {})
+            url = str(evidence.get("url") or candidate.get("url") or "") if isinstance(evidence, dict) else str(candidate.get("url") or "")
+            listing = listing_by_url.get(url)
+            if listing is not None and listing.url == url:
+                facts_by_id[candidate["id"]] = _engineering(role, listing, candidate.get("title", ""))
+
+    def reviewed(item, key):
+        facts = facts_by_id.get(item["id"], {})
+        return facts.get(key) if facts.get("reviewed") is True else None
+
+    def supports_board(board, component_case):
+        board_form = reviewed(board, "form_factor")
+        supported = reviewed(component_case, "supported_form_factors")
+        if not board_form:
+            return False
+        if isinstance(supported, list):
+            return board_form.casefold() in {str(value).casefold() for value in supported}
+        case_form = reviewed(component_case, "form_factor")
+        supported_by_size = {"atx": {"atx", "matx", "itx"},
+                             "matx": {"matx", "itx"}, "itx": {"itx"}}
+        return bool(case_form and board_form.casefold() in supported_by_size.get(case_form.casefold(), set()))
+
+    orderings = {}
+    for objective in ("best", "cheapest", "highest_end", "most_profitable", "most_popular"):
+        def score(category, item):
+            if objective == "best": return item["deal_score"]
+            if objective == "cheapest": return -item["price"]
+            if objective == "highest_end": return item.get("performance_percentile") if item.get("performance_percentile") is not None else (item.get("market_reference") or 0)
+            if objective == "most_profitable": return item.get("expected_profit") if item.get("expected_profit") is not None else -1e9
+            return item["popularity_score"]
+        orderings[objective] = {category: sorted(pools.get(category, []),
+            key=lambda item: score(category, item), reverse=True) for category in pools}
+
+    titles = {"best": "Top Deal Score Concept", "cheapest": "Lowest Parts Cost Concept",
+        "highest_end": "Highest Benchmark Tier Concept", "most_profitable": "Combined Profit Signal Concept",
+        "most_popular": "Top Demand Signal Concept"}
+    builds = {}
+    for objective, ordered in orderings.items():
+        chosen = None
+        # Try motherboards in the selected objective's order and keep the first
+        # one for which exact facts identify a complete platform-compatible set.
+        for board in ordered["motherboard"]:
+            if reviewed(board, "socket") != socket or not reviewed(board, "ram_type") or not reviewed(board, "form_factor"):
+                continue
+            cpu = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
+            ram = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+            gpu = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"
+                and isinstance(reviewed(board, "gpu_interfaces"), list)
+                and any("pcie" in str(value).casefold() for value in reviewed(board, "gpu_interfaces"))), None)
+            component_case = next((item for item in ordered["case"] if supports_board(board, item)), None)
+            if cpu and ram and gpu and component_case:
+                chosen = (board, cpu, ram, gpu, component_case)
+                break
+        gems = {category: None for category in pools}
+        if chosen:
+            for category, item in zip(("motherboard", "cpu", "ram", "gpu", "case"), chosen):
+                gems[category] = item
+        else:
+            # Show individually verified matches even when the active pool is
+            # too sparse to produce a complete platform-compatible set.
+            board = next((item for item in ordered["motherboard"]
+                if reviewed(item, "socket") == socket and reviewed(item, "ram_type") and reviewed(item, "form_factor")), None)
+            gems["motherboard"] = board
+            if board:
+                gems["cpu"] = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
+                gems["ram"] = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+                if isinstance(reviewed(board, "gpu_interfaces"), list) and any(
+                    "pcie" in str(value).casefold() for value in reviewed(board, "gpu_interfaces")):
+                    gems["gpu"] = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"), None)
+                gems["case"] = next((item for item in ordered["case"] if supports_board(board, item)), None)
+        for category in ("cooler", "ssd", "psu"):
+            gems[category] = orderings[objective][category][0] if orderings[objective][category] else None
+        priced = [item for item in gems.values() if item]
+        benchmark_values = [float(item["performance_percentile"]) for item in priced
+                            if item.get("performance_percentile") is not None]
+        builds[objective] = {"title": f"{platform.upper()} · {titles[objective]}", "gems": gems,
+            "metrics": {"parts_total": round(sum(float(item["price"]) for item in priced), 2),
+                "market_reference_total": (round(sum(float(item["market_reference"]) for item in priced), 2)
+                    if priced and all(item.get("market_reference") is not None for item in priced) else None),
+                "component_profit_signal": round(sum(float(item.get("expected_profit") or 0) for item in priced), 2),
+                "component_profit_evidence_count": sum(item.get("expected_profit") is not None for item in priced),
+                "popularity_signal": round(sum(float(item.get("popularity_score") or 0) for item in priced), 2),
+                "listing_watch_count": sum(int(item.get("watch_count") or 0) for item in priced),
+                "listing_bid_count": sum(int(item.get("bid_count") or 0) for item in priced),
+                "performance_percentile": round(sum(benchmark_values) / len(benchmark_values), 1) if benchmark_values else None}}
+    return builds
+
+
+async def _review_gem_spotlight_compatibility(db: AsyncSession, builds: dict) -> dict:
+    """Return one bounded local LLM cross-check for the assembled concepts."""
+    from app.models.gem_radar_observation import GemRadarListingObservation
+    from app.models.listing import Listing
+    from app.services.compatibility_llm_review import validate_compatibility_review
+    from app.services.model_selection_service import model_selection_service
+
+    listing_ids = {str(gem.get("listing_id")) for build in builds.values()
+        for gem in build.get("gems", {}).values() if gem and gem.get("listing_id")}
+    if not listing_ids:
+        return {"reviews": {}}
+    latest_rows = (await db.execute(select(GemRadarListingObservation).where(
+        GemRadarListingObservation.listing_id.in_(listing_ids)
+    ).order_by(GemRadarListingObservation.observed_at.desc(),
+        GemRadarListingObservation.id.desc()))).scalars().all()
+    source_by_listing = {}
+    for row in latest_rows:
+        source_by_listing.setdefault(row.listing_id, row.commercial_source_evidence or {})
+    source_urls = {str(source.get("url")) for source in source_by_listing.values()
+        if isinstance(source, dict) and source.get("url")}
+    catalogue_rows = (await db.execute(select(Listing).where(Listing.url.in_(source_urls))
+        .order_by(Listing.id.desc()))).scalars().all() if source_urls else []
+    catalogue_by_url = {}
+    for row in catalogue_rows:
+        catalogue_by_url.setdefault(row.url, row)
+
+    roles_by_build = {}
+    components_by_build = {}
+    for key, build in builds.items():
+        components = []
+        for role, gem in build.get("gems", {}).items():
+            if not gem:
+                continue
+            source = source_by_listing.get(str(gem.get("listing_id")), {})
+            source_url = source.get("url") if isinstance(source, dict) else None
+            catalogue = catalogue_by_url.get(source_url)
+            raw_specs = catalogue.raw_specs if catalogue and isinstance(catalogue.raw_specs, dict) else {}
+            # Product page captures live on the exact-URL catalogue record, not
+            # on Gem Radar's commercial observation. Only captured property maps
+            # matching the observed listing URL enter the advisory model input.
+            specs = {}
+            capture = raw_specs.get("playbook_product_capture") if isinstance(raw_specs.get("playbook_product_capture"), dict) else {}
+            engineering_capture = raw_specs.get("playbook_product_engineering_capture") if isinstance(raw_specs.get("playbook_product_engineering_capture"), dict) else {}
+            catalog_capture = raw_specs.get("playbook_amazon_catalog_capture") if isinstance(raw_specs.get("playbook_amazon_catalog_capture"), dict) else {}
+            captured_property_maps = []
+            if capture.get("status") == "captured" and capture.get("url") == source_url:
+                captured_property_maps.append(capture.get("product_properties"))
+            if engineering_capture.get("url") == source_url:
+                captured_property_maps.append(engineering_capture.get("product_properties"))
+            if catalog_capture.get("status") == "captured" and catalog_capture.get("url") == source_url:
+                from app.services.playbook_service import _amazon_catalog_engineering_properties
+                captured_property_maps.append(_amazon_catalog_engineering_properties(
+                    catalog_capture, "storage" if role == "ssd" else role, source_url))
+            for properties in captured_property_maps:
+                if not isinstance(properties, dict):
+                    continue
+                for property_name, value in properties.items():
+                    if re.search(r"socket|memory|ram|form.factor|motherboard|pcie|interface", str(property_name), re.I):
+                        specs[str(property_name)[:80]] = value
+                    if len(specs) >= 12:
+                        break
+            components.append({"role": role, "title": gem.get("title", ""),
+                "source_observation": {"product_properties": specs},
+                "manufacturer_facts": {}, "engineering": {}})
+        roles_by_build[key] = {part["role"] for part in components}
+        components_by_build[key] = components
+
+    expected = [(key, pair) for key, roles in roles_by_build.items() for pair, required in (
+        ("cpu_motherboard", {"cpu", "motherboard"}), ("ram_motherboard", {"ram", "motherboard"}),
+        ("gpu_motherboard", {"gpu", "motherboard"}), ("motherboard_case", {"motherboard", "case"}))
+        if required.issubset(roles)]
+    if not expected:
+        return {"reviews": {key: {"status": "insufficient_evidence", "summary": "No complete hardware pair was available to review.", "checks": []}
+            for key in builds}}
+    pair_roles = {
+        "cpu_motherboard": (("cpu", "socket"), ("motherboard", "socket")),
+        "ram_motherboard": (("ram", "memory|ram"), ("motherboard", "memory|ram")),
+        "gpu_motherboard": (("gpu", "pcie|interface"), ("motherboard", "pcie|interface")),
+        "motherboard_case": (("motherboard", "form.factor"), ("case", "form.factor|motherboard.support|supported.form")),
+    }
+    compact_checks = []
+    for build_key, pair in expected:
+        facts = {}
+        for role, pattern in pair_roles[pair]:
+            component = next((row for row in components_by_build[build_key] if row["role"] == role), None)
+            properties = ((component or {}).get("source_observation") or {}).get("product_properties") or {}
+            relevant = {name: value for name, value in properties.items()
+                if re.search(pattern, str(name), re.I)}
+            facts[role] = relevant
+        compact_checks.append({"build": build_key, "pair": pair, "facts": facts})
+    compact_by_build = {key: [row for row in compact_checks if row["build"] == key] for key in builds}
+    reviews = {}
+    build_keys = list(builds)
+    for index, key in enumerate(build_keys):
+        requested = compact_by_build[key]
+        if not requested:
+            reviews[key] = {"status": "insufficient_evidence",
+                "summary": "No complete hardware pair was available to review.", "checks": []}
+            continue
+        input_facts = {"build": key, "pairs": [{"pair": row["pair"], "facts": row["facts"]}
+            for row in requested]}
+        prompt = (
+            "Assess this build's PC compatibility using only the captured facts below, never product names. "
+            "CPU/motherboard sockets and RAM/motherboard generations must match. GPU and motherboard must both show PCIe. "
+            "The case must list support for the motherboard form factor. Missing facts mean insufficient_evidence. "
+            "Create a new JSON object with a checks property. Put exactly one [build,pair,verdict] string triple for each input pair, in order. "
+            "Do not copy the input, add keys, explain, or include prose. Verdicts are compatible, incompatible, or insufficient_evidence. "
+            "Output shape: {\"checks\":[[\"best\",\"cpu_motherboard\",\"insufficient_evidence\"]]}. Input facts: "
+            + json.dumps(input_facts, ensure_ascii=True, separators=(",", ":")))
+        try:
+            result = await model_selection_service.complete(task="Gem pre-build compatibility cross-check",
+                messages=[{"role": "user", "content": prompt}],
+                system_prompt="Return a new object with a checks array of compact [build,pair,verdict] string triples. Never copy the input keys or facts. No explanations.",
+                # Five reviews are sequential behind a 120s admin proxy deadline.
+                # Bound LLM time to 15s each, leaving time for DB work and response handling.
+                max_tokens=256, timeout=15, json_mode=True, local_only=True)
+        except Exception as error:
+            failure = {"status": "review_unavailable",
+                "summary": f"LLM compatibility review unavailable ({type(error).__name__}).", "checks": []}
+            for remaining in build_keys[index:]:
+                reviews[remaining] = (failure if compact_by_build[remaining] else {
+                    "status": "insufficient_evidence",
+                    "summary": "No complete hardware pair was available to review.", "checks": []})
+            break
+        try:
+            payload = _parse_gem_compatibility_response(result.text or "")
+            allowed = {(key, row["pair"]) for row in requested}
+            checks = []
+            seen = set()
+            for check in payload.get("checks", []):
+                if not isinstance(check, dict):
+                    continue
+                pair_key = (check.get("build"), check.get("pair"))
+                if pair_key not in allowed or pair_key[1] in seen:
+                    continue
+                seen.add(pair_key[1])
+                verdict = check.get("verdict")
+                if verdict not in {"compatible", "incompatible", "insufficient_evidence"}:
+                    verdict = "insufficient_evidence"
+                checks.append({"pair": pair_key[1], "verdict": verdict,
+                    "explanation": "LLM assessment based on captured listing specs; advisory only."})
+            evidence_offer = {"name": builds[key].get("title"), "components": components_by_build[key]}
+            reviews[key] = validate_compatibility_review(evidence_offer, {
+                "status": "reviewed", "summary": "LLM cross-check is advisory; exact captured facts determine the displayed verdict.",
+                "authority": "advisory_only", "model": getattr(result, "model", None), "checks": checks})
+        except Exception as error:
+            reviews[key] = {"status": "review_unavailable",
+                "summary": f"LLM compatibility review unavailable ({type(error).__name__}).", "checks": []}
+    return {"reviews": reviews}
+
+
+def _parse_gem_compatibility_response(text: str) -> dict:
+    """Read the requested JSON object and normalize compact triple rows."""
+    decoder = json.JSONDecoder()
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", candidate,
+            flags=re.IGNORECASE).strip()
+    starts = [index for index, char in enumerate(candidate) if char == "{"]
+    for start in starts:
+        try:
+            value, _ = decoder.raw_decode(candidate[start:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("checks"), list):
+            value["checks"] = [
+                {"build": row[0], "pair": row[1], "verdict": row[2]}
+                if isinstance(row, list) and len(row) == 3 and all(isinstance(item, str) for item in row)
+                else row
+                for row in value["checks"]
+            ]
+            return value
+    raise ValueError("The compatibility model returned no complete checks JSON object")
+
+
 @router.get("/gem-by-component")
 async def get_gem_by_component(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_operator),
 ) -> dict:
-    """Best active fixed-price gem in each major component category."""
-    from datetime import datetime, timedelta, timezone
+    """One current image-ready Gem per component category for the Sourcing dashboard."""
+    from datetime import datetime
 
-    active_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
-    categories = ["cpu", "gpu", "motherboard", "ssd", "psu"]
-
+    actionable_ids = await get_active_buy_it_now_listing_ids(db)
+    categories = ("motherboard", "cpu", "cooler", "ram", "gpu", "ssd", "psu", "case")
     gems = {}
     for category in categories:
-        gem = await _fetch_best_gem_for_category(db, category, active_cutoff.replace(tzinfo=None), require_modern=True)
-        gems[category] = gem
-
+        gems[category] = await _fetch_best_gem_for_category(db, category, datetime.min,
+            require_modern=True, actionable_ids=actionable_ids, require_image=True)
+    gems["bundle"] = await _fetch_best_motherboard_bundle_gem(db, actionable_ids)
     return gems
+
+
+@router.get("/gem-build-concepts")
+async def get_gem_build_concepts(
+    db: AsyncSession = Depends(get_db),
+    platform: Literal["AM4", "AM5"] | None = Query(None),
+    _: None = Depends(require_operator),
+) -> dict:
+    """Five Gem build concepts, optionally re-ranked for a compatible AM platform."""
+    actionable_ids = await get_active_buy_it_now_listing_ids(db)
+    return await get_gem_spotlight(db, actionable_ids, platform.casefold() if platform else None)
+
+
+@router.post("/gem-build-concepts/compatibility")
+async def review_gem_build_concepts_compatibility(
+    db: AsyncSession = Depends(get_db),
+    platform: Literal["AM4", "AM5"] | None = Query(None),
+    _: None = Depends(require_operator),
+) -> dict:
+    """Run a local LLM evidence cross-check for the currently selected concepts."""
+    actionable_ids = await get_active_buy_it_now_listing_ids(db)
+    result = await get_gem_spotlight(db, actionable_ids, platform.casefold() if platform else None)
+    return await _review_gem_spotlight_compatibility(db, result.get("builds", {}))
+
+
+@router.get("/source-activity")
+async def get_source_activity(db: AsyncSession = Depends(get_db), _: None = Depends(require_operator)) -> dict:
+    """Last actual listing observation per vendor, not a connection heartbeat."""
+    from sqlalchemy import text
+
+    rows = (await db.execute(text("""
+        SELECT source, MAX(observed_at) AS last_seen
+        FROM gem_radar_listing_observations
+        WHERE source IS NOT NULL
+        GROUP BY source
+    """))).fetchall()
+    return {row.source: row.last_seen.isoformat() if row.last_seen else None for row in rows}
 
 
 @router.get("/market-snapshot")
 async def get_market_snapshot(db: AsyncSession = Depends(get_db), _: None = Depends(require_operator)) -> dict:
-    """Whole-DB view of the current market — same categories as the Current
-    Scan Run panel (Listings/SUPER GEMs/GEMs/Avg scores/BIN Prices/Sold
-    Prices), but scoped to every currently-active listing (see
-    observations.get_active_listing_ids) rather than just the latest run.
-    This is the "most up to date view of the market" total, not a run delta.
+    """Whole-DB market totals across stored, unarchived listings.
+
+    Unlike the live Listings table, this snapshot is cumulative across scan
+    runs. Known archived and non-active listings are excluded.
 
     Dedupes to each listing's most recent scored row (gem_radar_scored_listings
     is append-only, same reasoning as /scored-listings) so a re-scored
     listing isn't double-counted or counted under a stale classification.
     """
-    from sqlalchemy import select, func, text
+    # Keep the population inside PostgreSQL. Materialising every listing
+    # ID in Python and binding it to several ANY(:ids) predicates
+    # caused PostgreSQL OOM once the market grew into the hundreds of
+    # thousands of rows.
+    from sqlalchemy import text
 
-    active_ids = await get_active_listing_ids(db)
-    if not active_ids:
-        return {
-            "ingestedCount": 0, "superGemCount": 0, "gemCount": 0,
-            "avgSuperGemScore": 0.0, "avgGemScore": 0.0,
-            "binPricesCount": 0, "soldPricesCount": 0,
-        }
-
-    latest_scored_at = (
-        select(
-            GemRadarScoredListing.listing_id,
-            func.max(GemRadarScoredListing.scored_at).label("scored_at"),
-        )
-        .where(GemRadarScoredListing.listing_id.in_(active_ids))
-        .group_by(GemRadarScoredListing.listing_id)
-        .subquery()
-    )
-    class_rows = (
-        await db.execute(
-            select(GemRadarScoredListing.classification, GemRadarScoredListing.deal_score)
-            .join(
-                latest_scored_at,
-                (GemRadarScoredListing.listing_id == latest_scored_at.c.listing_id)
-                & (GemRadarScoredListing.scored_at == latest_scored_at.c.scored_at),
-            )
-        )
-    ).all()
-
-    super_gem_scores = [r.deal_score for r in class_rows if r.classification == "SUPER_GEM"]
-    gem_scores = [r.deal_score for r in class_rows if r.classification == "GEM"]
-
-    price_counts_row = (
+    row = (
         await db.execute(
             text(
                 """
+                WITH stored_ids AS (
+                    SELECT listing_id, MAX(observed_at) AS last_seen_at
+                    FROM gem_radar_listing_observations
+                    GROUP BY listing_id
+                ),
+                candidate_ids AS (
+                    -- The lifecycle table is the durable current-state index.
+                    -- Do not require a retained observation row for an active
+                    -- listing: observations are pruned after 30 days, while an
+                    -- active lifecycle row remains authoritative until the
+                    -- listing is sold or missed in consecutive scan snapshots.
+                    SELECT lifecycle.listing_id
+                    FROM gem_radar_listing_lifecycle lifecycle
+                    WHERE lifecycle.status = 'active'
+
+                    UNION
+
+                    -- Include listings not yet reconciled, and fresh sightings
+                    -- that have reappeared since their last archived decision.
+                    SELECT s.listing_id
+                    FROM stored_ids s
+                    LEFT JOIN gem_radar_listing_lifecycle lifecycle
+                      ON lifecycle.listing_id = s.listing_id
+                    WHERE lifecycle.status IS NULL
+                       OR s.last_seen_at > lifecycle.archived_at
+                ),
+                active_ids AS (
+                    SELECT candidates.listing_id
+                    FROM candidate_ids candidates
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM listing_archive a
+                        WHERE a.external_id = candidates.listing_id
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM listings l
+                        WHERE l.external_id = candidates.listing_id
+                          AND l.status <> 'active'
+                    )
+                ),
+                latest_scored AS (
+                    SELECT DISTINCT ON (s.listing_id)
+                           s.listing_id, s.classification, s.deal_score
+                    FROM gem_radar_scored_listings s
+                    JOIN active_ids a ON a.listing_id = s.listing_id
+                    ORDER BY s.listing_id, s.scored_at DESC, s.id DESC
+                ),
+                active_cpks AS (
+                    SELECT DISTINCT c.cpk
+                    FROM gem_radar_listing_cpk c
+                    JOIN active_ids a ON a.listing_id = c.listing_id
+                    WHERE c.cpk IS NOT NULL
+                )
                 SELECT
-                    (SELECT COUNT(*) FROM gem_radar_cpk_listing_price WHERE listing_id = ANY(:ids)) AS bin_count,
-                    (
-                        SELECT COUNT(*) FROM gem_radar_sold_observations
-                        WHERE cpk IN (SELECT DISTINCT cpk FROM gem_radar_listing_cpk WHERE listing_id = ANY(:ids))
-                    ) AS sold_count
+                    (SELECT COUNT(*) FROM active_ids) AS ingested_count,
+                    (SELECT COUNT(*) FROM latest_scored WHERE classification = 'SUPER_GEM') AS super_gem_count,
+                    (SELECT COUNT(*) FROM latest_scored WHERE classification = 'GEM') AS gem_count,
+                    COALESCE((SELECT AVG(deal_score) FROM latest_scored WHERE classification = 'SUPER_GEM'), 0) AS avg_super_gem_score,
+                    COALESCE((SELECT AVG(deal_score) FROM latest_scored WHERE classification = 'GEM'), 0) AS avg_gem_score,
+                    (SELECT COUNT(*)
+                     FROM gem_radar_cpk_listing_price p
+                     JOIN active_ids a ON a.listing_id = p.listing_id) AS bin_prices_count,
+                    (SELECT COUNT(*)
+                     FROM gem_radar_sold_observations s
+                     JOIN active_cpks c ON c.cpk = s.cpk
+                       ) AS sold_prices_count
                 """
-            ),
-            {"ids": list(active_ids)},
+            ), {}
         )
-    ).fetchone()
+    ).mappings().one()
 
     return {
-        "ingestedCount": len(active_ids),
-        "superGemCount": len(super_gem_scores),
-        "gemCount": len(gem_scores),
-        "avgSuperGemScore": round(sum(super_gem_scores) / len(super_gem_scores), 1) if super_gem_scores else 0.0,
-        "avgGemScore": round(sum(gem_scores) / len(gem_scores), 1) if gem_scores else 0.0,
-        "binPricesCount": price_counts_row[0] if price_counts_row else 0,
-        "soldPricesCount": price_counts_row[1] if price_counts_row else 0,
+        "ingestedCount": int(row["ingested_count"] or 0),
+        "superGemCount": int(row["super_gem_count"] or 0),
+        "gemCount": int(row["gem_count"] or 0),
+        "avgSuperGemScore": round(float(row["avg_super_gem_score"] or 0), 1),
+        "avgGemScore": round(float(row["avg_gem_score"] or 0), 1),
+        "binPricesCount": int(row["bin_prices_count"] or 0),
+        "soldPricesCount": int(row["sold_prices_count"] or 0),
     }
 
 
@@ -2109,6 +3314,50 @@ async def record_scan_run_history(
     await db.flush()
     await db.refresh(row)
     return ScanRunHistoryOut.model_validate(row, from_attributes=True)
+
+
+@router.get("/scan-run-history-chart")
+async def scan_run_history_chart(
+    basis: Literal["processed", "observations"] = Query("processed"),
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> list[dict]:
+    """Aggregate every stored run into chart sessions, without a record limit."""
+    if basis == "processed":
+        statement = text("""
+            SELECT occurred_at, total_listings_found, vendors, run_by
+            FROM gem_radar_scan_runs ORDER BY occurred_at, id
+        """)
+    else:
+        statement = text("""
+            SELECT MAX(observed_at) AS occurred_at, COUNT(*) AS total_listings_found,
+                   ARRAY_REMOVE(ARRAY_AGG(DISTINCT source), NULL) AS vendors,
+                   'Unknown (historical)' AS run_by
+            FROM gem_radar_listing_observations
+            WHERE search_run_id IS NOT NULL AND search_query IS NOT NULL
+            GROUP BY search_run_id ORDER BY MAX(observed_at), search_run_id
+        """)
+    sessions = []
+    previous_at = None
+    for row in (await db.execute(statement)).mappings():
+        occurred_at = row["occurred_at"]
+        if previous_at is None or occurred_at - previous_at > timedelta(minutes=10):
+            sessions.append({"occurredAt": occurred_at.isoformat(),
+                "runBy": row["run_by"], "searchCount": 0,
+                "totalListings": 0, "vendorTotals": {}})
+        session = sessions[-1]
+        if session["runBy"] != row["run_by"]:
+            session["runBy"] = "Mixed"
+        count = int(row["total_listings_found"] or 0)
+        session["searchCount"] += 1
+        session["totalListings"] += count
+        vendors = row["vendors"] or ["unknown"]
+        share, remainder = divmod(count, len(vendors))
+        for index, vendor in enumerate(vendors):
+            totals = session["vendorTotals"]
+            totals[vendor] = totals.get(vendor, 0) + share + int(index < remainder)
+        previous_at = occurred_at
+    return sessions
 
 
 @router.get("/scan-run-history", response_model=list[ScanRunHistoryOut])
@@ -2405,7 +3654,12 @@ async def _submit_scan_body(
     import time as _time
 
     from app.gem_radar.cpk_pipeline import assign_cpk_and_accumulate_price
+    from app.gem_radar.cpk_pipeline import _deterministic_identity, _lookup_unique_catalog_alias
     from app.gem_radar.observations import find_existing_listing
+
+    # Search terms are generic. Product labels are attached below from the
+    # resolved CPK and current Amazon bestseller observations, never copied
+    # from a per-Playbook search definition.
 
     malformed_awdit = [
         listing for listing in payload.listings
@@ -2417,14 +3671,28 @@ async def _submit_scan_body(
             count=len(malformed_awdit),
             titles=[listing.title for listing in malformed_awdit[:5]],
         )
-        payload = payload.model_copy(
-            update={
-                "listings": [
-                    listing for listing in payload.listings
-                    if not is_malformed_awdit_listing(listing.url, listing.title)
-                ]
-            }
+    implausibly_low_aliexpress = [
+        listing for listing in payload.listings
+        if is_implausibly_low_aliexpress_listing(listing.url, listing.current_delivered_price)
+    ]
+    if implausibly_low_aliexpress:
+        log.warning(
+            "gem_radar.reject_implausibly_low_aliexpress_listings",
+            count=len(implausibly_low_aliexpress),
+            titles=[listing.title for listing in implausibly_low_aliexpress[:5]],
         )
+    payload = payload.model_copy(
+        update={
+            "listings": [
+                listing for listing in payload.listings
+                if not is_malformed_awdit_listing(listing.url, listing.title)
+                and not is_implausibly_low_aliexpress_listing(
+                    listing.url, listing.current_delivered_price
+                )
+                and not is_parts_or_non_working_listing(listing.title)
+            ]
+        }
+    )
 
     # Search terms are configured by component category, but individual
     # listing payloads do not carry that field.  Preserve the search-level
@@ -2448,6 +3716,16 @@ async def _submit_scan_body(
         if term in query_lower
     ]
     category_hint = max(category_matches, default=(0, None))[1]
+
+    def listing_category_hint(listing):
+        # The extension persists both search and component tags on each result.
+        # Prefer that per-result scope over inferring it again from a generic
+        # query such as "AMD CPU".
+        allowed_categories = {"cpu", "gpu", "motherboard", "ram", "ssd", "psu", "cooler", "case"}
+        for tag in listing.search_tags:
+            if tag.startswith("category:") and tag.removeprefix("category:") in allowed_categories:
+                return tag.removeprefix("category:")
+        return category_hint
 
     excluded_auction_count = 0
     ingested_count = 0
@@ -2498,7 +3776,9 @@ async def _submit_scan_body(
             # This listing was seen in a previous run
             price_unchanged = abs(existing.delivered_price - listing.current_delivered_price) < 0.01
 
-            if price_unchanged:
+            identifiers_changed = any(getattr(listing, name, None) != getattr(existing, name, None)
+                for name in ('gtin', 'mpn', 'model_number') if getattr(listing, name, None))
+            if price_unchanged and not identifiers_changed and not listing.stock_evidence and not existing.commercial_source_evidence:
                 # Price hasn't changed, just touch to update observed_at
                 await touch_observation(
                     db,
@@ -2508,10 +3788,18 @@ async def _submit_scan_body(
                     if listing.extracted_at.tzinfo
                     else listing.extracted_at,
                     search_query=payload.query,
+                    image_url=listing.image_url,
+                    image_urls=listing.image_urls,
+                    video_urls=listing.video_urls,
+                    search_tags=None,
+                    delivery_text=listing.delivery_text,
+                    delivery_postcode=listing.delivery_postcode,
+                    prime_eligible=listing.prime_eligible,
                 )
                 touched_unchanged_count += 1
             else:
-                # Price changed: record new observation with new price, but skip CPK
+                # Preserve a fresh commercial capture even when price is unchanged.
+                # A sighting touch cannot renew original price/stock provenance.
                 # This lets us track price history and update market pricing without
                 # reprocessing the identity/research (CPK already exists from first run)
                 await record_observation(
@@ -2529,12 +3817,23 @@ async def _submit_scan_body(
             # skipping extraction must not let a still-live price age out of
             # the 14-day CPK market window.
             cpk_result = await db.execute(
-                select(GemRadarListingCpk.cpk).where(
+                select(GemRadarListingCpk.cpk, GemRadarListingCpk.cpk_data).where(
                     GemRadarListingCpk.listing_id == listing.listing_id
                 ).limit(1)
             )
-            existing_cpk = cpk_result.scalar_one_or_none()
-            if existing_cpk is not None:
+            identity_row = cpk_result.first()
+            existing_cpk = identity_row[0] if identity_row else None
+            cached_identity = (identity_row[1] or {}) if identity_row else {}
+            from app.gem_radar.cpk_pipeline import _valid_existing_cpk
+            from app.gem_radar.search_identity import SEARCH_IDENTITY_VERSION
+            import hashlib as identity_hashlib
+            import re as identity_re
+            title_signature = identity_hashlib.sha256(identity_re.sub(r'\s+', ' ', listing.title.casefold()).strip().encode()).hexdigest()
+            reusable = bool(existing_cpk and not identifiers_changed
+                and cached_identity.get('identity_validation_version') == SEARCH_IDENTITY_VERSION
+                and cached_identity.get('identity_title_sha256') == title_signature
+                and _valid_existing_cpk(cached_identity, listing.title))
+            if reusable:
                 await upsert_listing_price(
                     db, existing_cpk, listing.listing_id,
                     float(listing.current_delivered_price),
@@ -2599,10 +3898,15 @@ async def _submit_scan_body(
                         task_db,
                         listing.listing_id,
                         listing.title,
-                        category=category_hint,
+                        category=listing_category_hint(listing),
                         condition=listing.condition_normalised,
                         price=listing.current_delivered_price,
                         scan_price=listing.scan_price,
+                        source_url=listing.url,
+                        gtin=listing.gtin, mpn=listing.mpn,
+                        model_number=listing.model_number, brand=listing.brand,
+                        epid=listing.epid,
+                        vendor_product_id=listing.vendor_product_id,
                     )
                     await task_db.commit()
                     return (listing.listing_id, cpk)
@@ -2634,6 +3938,39 @@ async def _submit_scan_body(
                 # separately so is_complete doesn't wait on a count that can
                 # never be reached this run.
                 pipeline_status.increment(payload.search_id, cpk_failed_count=1)
+
+    # Resolve bestseller labels for the complete batch, including listings
+    # whose CPK was already known and listings just assigned one above.
+    listing_cpks = (await db.execute(select(
+        GemRadarListingCpk.listing_id, GemRadarListingCpk.cpk
+    ).where(GemRadarListingCpk.listing_id.in_(
+        [listing.listing_id for listing in payload.listings]
+    )))).all() if payload.listings else []
+    cpk_by_listing = {listing_id: cpk for listing_id, cpk in listing_cpks if cpk}
+    bestseller_tags = await bestseller_tags_for_cpks(db, cpk_by_listing.values())
+    if payload.listings:
+        from app.models.gem_radar_observation import GemRadarListingObservation
+        listing_ids = list({listing.listing_id for listing in payload.listings})
+        latest_rows = select(
+            GemRadarListingObservation.id.label('id'),
+            func.row_number().over(
+                partition_by=GemRadarListingObservation.listing_id,
+                order_by=(GemRadarListingObservation.observed_at.desc(),
+                          GemRadarListingObservation.id.desc()),
+            ).label('row_number'),
+        ).where(GemRadarListingObservation.listing_id.in_(listing_ids)).subquery()
+        rows = (await db.execute(select(GemRadarListingObservation).join(
+            latest_rows, latest_rows.c.id == GemRadarListingObservation.id
+        ).where(latest_rows.c.row_number == 1))).scalars().all()
+        for row in rows:
+            tags = bestseller_tags.get(cpk_by_listing.get(row.listing_id), [])
+            existing_tags = [tag for tag in (row.search_tags or [])
+                if not tag.startswith('Playbook:')
+                and tag != 'Complete-build-market'
+                and not re.match(r'^(?:ASIN|CPK):(?:cpu|gpu|motherboard|ram|storage|psu|cooling|case):', tag)]
+            row.search_tags = list(dict.fromkeys([*existing_tags, *tags]))
+        await db.commit()
+
     log.info(
         "diag.scan.phase1_ingest_done",
         elapsed_s=round(_time.monotonic() - _t0, 1),
@@ -2673,12 +4010,23 @@ async def submit_scan_queued(
     """Queue a scan for async processing. Returns immediately with 202 Accepted.
     The background worker will process the submission asynchronously.
     This ensures no data is lost if the backend restarts."""
+    from app.gem_radar.schema_guard import require_scan_schema
+    from fastapi import HTTPException
+    from app.config import get_settings
+    settings = get_settings()
+    if settings.web_only and not settings.external_gem_radar_worker_enabled:
+        raise HTTPException(status_code=503, detail="Sourcing workers are disabled in WEB_ONLY mode. Start normal DEV mode before submitting scans.")
+    try:
+        await require_scan_schema(db)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     submission = await SubmissionQueueService.enqueue_submission(
         db,
         search_run_id=payload.search_run_id,
         search_id=payload.search_id,
         query=payload.query,
         source_url=payload.source_url,
+        search_tags=None,
         max_candidates_for_deep_research=payload.max_candidates_for_deep_research,
         # mode="json" — plain model_dump() leaves extracted_at/auction_end_at
         # as Python datetime objects, which the listings_json JSON column's
@@ -2722,7 +4070,9 @@ async def queue_status(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_operator),
 ) -> QueueStatusResponse:
-    stats = await SubmissionQueueService.get_queue_stats(db)
+    stats = await SubmissionQueueService.get_queue_stats(
+        db
+    )
     return QueueStatusResponse(**stats)
 
 @router.get("/queue-items", response_model=QueueItemsResponse)
@@ -2730,16 +4080,97 @@ async def queue_items(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_operator),
 ) -> QueueItemsResponse:
-    rows = await SubmissionQueueService.get_live_items(db)
+    rows = await SubmissionQueueService.get_live_items(
+        db
+    )
     return QueueItemsResponse(items=[QueueItemResponse(
         id=row.id, search_run_id=row.search_run_id, search_id=row.search_id,
-        query=row.query, status=row.status, listings_count=len(row.listings_json or []),
+        query=row.query, status=row.status, listings_count=row.listings_count,
         last_attempt_at=row.last_attempt_at,
     ) for row in rows])
 
 
 class SweepCompleteResponse(BaseModel):
     acknowledged: bool
+
+
+class ScanLockRequest(BaseModel):
+    owner: str
+    environment: Literal["DEV", "LIVE"]
+
+
+class ScanLockResponse(BaseModel):
+    acquired: bool
+    state: Literal["idle", "waiting", "held"]
+    environment: Literal["DEV", "LIVE"]
+    holderEnvironment: Literal["DEV", "LIVE"] | None
+    waitStartedAt: datetime | None
+    acquiredAt: datetime | None
+    expiresAt: datetime | None
+
+
+def _scan_lock_response(environment: Literal["DEV", "LIVE"], acquired: bool) -> ScanLockResponse:
+    now = datetime.now(timezone.utc)
+    lease = _scan_lock
+    if lease is None or lease["expires_at"] <= now:
+        return ScanLockResponse(acquired=acquired, state="idle", environment=environment,
+                                holderEnvironment=None, waitStartedAt=None,
+                                acquiredAt=None, expiresAt=None)
+    return ScanLockResponse(acquired=acquired, state="held" if acquired else "waiting",
+                            environment=environment,
+                            holderEnvironment=lease["environment"],
+                            waitStartedAt=None,
+                            acquiredAt=lease["acquired_at"], expiresAt=lease["expires_at"])
+
+
+@router.get("/scan-lock", response_model=ScanLockResponse)
+async def scan_lock_status(_: None = Depends(require_operator)) -> ScanLockResponse:
+    global _scan_lock
+    async with _scan_lock_guard:
+        # Expired locks must be cleared during status reads as well as during
+        # acquisition. Otherwise a crashed/closed DEV scan leaves a stale
+        # warning visible forever and makes later dashboard polls flicker
+        # between an old waiting state and live pipeline data.
+        if _scan_lock is not None and _scan_lock["expires_at"] <= datetime.now(timezone.utc):
+            _scan_lock = None
+        return _scan_lock_response("DEV", False)
+
+
+@router.post("/scan-lock/acquire", response_model=ScanLockResponse)
+async def scan_lock_acquire(payload: ScanLockRequest, _: None = Depends(require_operator)) -> ScanLockResponse:
+    global _scan_lock
+    async with _scan_lock_guard:
+        now = datetime.now(timezone.utc)
+        if _scan_lock is not None and _scan_lock["expires_at"] <= now:
+            _scan_lock = None
+        if _scan_lock is None:
+            _scan_lock = {"owner": payload.owner, "environment": payload.environment,
+                          "acquired_at": now, "expires_at": now + timedelta(seconds=SCAN_LOCK_TTL_SECONDS)}
+            return _scan_lock_response(payload.environment, True)
+        if _scan_lock["owner"] == payload.owner:
+            _scan_lock["expires_at"] = now + timedelta(seconds=SCAN_LOCK_TTL_SECONDS)
+            return _scan_lock_response(payload.environment, True)
+        return _scan_lock_response(payload.environment, False)
+
+
+@router.post("/scan-lock/renew", response_model=ScanLockResponse)
+async def scan_lock_renew(payload: ScanLockRequest, _: None = Depends(require_operator)) -> ScanLockResponse:
+    global _scan_lock
+    async with _scan_lock_guard:
+        now = datetime.now(timezone.utc)
+        if _scan_lock is not None and _scan_lock["owner"] == payload.owner and _scan_lock["expires_at"] > now:
+            _scan_lock["expires_at"] = now + timedelta(seconds=SCAN_LOCK_TTL_SECONDS)
+            return _scan_lock_response(payload.environment, True)
+        return _scan_lock_response(payload.environment, False)
+
+
+@router.post("/scan-lock/release", response_model=ScanLockResponse)
+async def scan_lock_release(payload: ScanLockRequest, _: None = Depends(require_operator)) -> ScanLockResponse:
+    global _scan_lock
+    async with _scan_lock_guard:
+        if _scan_lock is not None and _scan_lock["owner"] == payload.owner:
+            _scan_lock = None
+        return _scan_lock_response(payload.environment, True)
 
 
 @router.post("/scan-sweep-complete", response_model=SweepCompleteResponse)
@@ -2764,8 +4195,9 @@ async def scan_sweep_complete(
     if signal is None:
         signal = GemRadarSweepSignal(id=1)
         db.add(signal)
+    if not signal.pending or signal.requested_at is None:
+        signal.requested_at = datetime.now(timezone.utc).replace(tzinfo=None)
     signal.pending = True
-    signal.requested_at = datetime.now(timezone.utc).replace(tzinfo=None)
     await db.commit()
 
     log.info("scan_sweep_complete.signalled")
@@ -2874,14 +4306,28 @@ async def ingest_listings(
             count=len(malformed_awdit),
             titles=[listing.title for listing in malformed_awdit[:5]],
         )
-        payload = payload.model_copy(
-            update={
-                "listings": [
-                    listing for listing in payload.listings
-                    if not is_malformed_awdit_listing(listing.url, listing.title)
-                ]
-            }
+    implausibly_low_aliexpress = [
+        listing for listing in payload.listings
+        if is_implausibly_low_aliexpress_listing(listing.url, listing.current_delivered_price)
+    ]
+    if implausibly_low_aliexpress:
+        log.warning(
+            "gem_radar.reject_implausibly_low_aliexpress_listings",
+            count=len(implausibly_low_aliexpress),
+            titles=[listing.title for listing in implausibly_low_aliexpress[:5]],
         )
+    payload = payload.model_copy(
+        update={
+            "listings": [
+                listing for listing in payload.listings
+                if not is_malformed_awdit_listing(listing.url, listing.title)
+                and not is_implausibly_low_aliexpress_listing(
+                    listing.url, listing.current_delivered_price
+                )
+                and not is_parts_or_non_working_listing(listing.title)
+            ]
+        }
+    )
 
     # Collect all listing IDs from recent observations (7-day window)
     existing_ids = set()
@@ -2945,28 +4391,55 @@ async def ingest_listings(
 
 
 class ExtensionStatusResponse(BaseModel):
-    """Extension health status for traffic light indicator."""
+    """Last browser extension heartbeat, including explicit staleness state."""
+    state: Literal["offline", "idle", "scanning", "error"]
+    lastScan: datetime | None = None
+    searchesCompleted: int = 0
+    lastHeartbeat: datetime | None = None
+    activeSearches: int = 0
+    extensionVersion: str | None = None
+    environment: Literal["DEV", "LIVE"] | None = None
+    error: str | None = None
+
+
+class ExtensionHeartbeatIn(BaseModel):
     state: Literal["idle", "scanning", "error"]
     lastScan: datetime | None = None
     searchesCompleted: int = 0
+    activeSearches: int = 0
+    extensionVersion: str | None = None
+    environment: Literal["DEV", "LIVE"]
+    error: str | None = None
 
 
 @router.get("/extension-status", response_model=ExtensionStatusResponse)
-async def extension_status(
-    _: None = Depends(require_operator),
-) -> ExtensionStatusResponse:
-    """Return extension connection state for FlipFlop admin traffic light.
+async def extension_status(environment: Literal["DEV", "LIVE"] | None = Query(default=None)) -> ExtensionStatusResponse:
+    """Read the extension heartbeat; mark it offline after three missed minutes."""
+    status = _extension_status_by_environment.get(environment) if environment else None
+    if status is None and environment is None and _extension_status_by_environment:
+        status = max(
+            _extension_status_by_environment.values(),
+            key=lambda item: item.lastHeartbeat or datetime.min.replace(tzinfo=timezone.utc),
+        )
+    if status is None:
+        return ExtensionStatusResponse(state="offline", environment=environment)
+    status = ExtensionStatusResponse.model_validate(status)
+    if status.lastHeartbeat is None:
+        return status
+    age_seconds = (datetime.now(timezone.utc) - status.lastHeartbeat).total_seconds()
+    if age_seconds > 180:
+        return status.model_copy(update={"state": "offline", "activeSearches": 0})
+    return status
 
-    States:
-      - idle: extension connected but not currently scanning
-      - scanning: currently running a scan
-      - error: last scan failed or extension unreachable
-    """
-    return ExtensionStatusResponse(
-        state=_extension_status.state,
-        lastScan=_extension_status.lastScan,
-        searchesCompleted=_extension_status.searchesCompleted,
+
+@router.post("/extension-status/heartbeat", dependencies=[Depends(require_operator)])
+async def update_extension_heartbeat(body: ExtensionHeartbeatIn) -> dict[str, bool]:
+    """Accept a short, authenticated runtime heartbeat from FlipFlopXtension."""
+    _extension_status_by_environment[body.environment] = ExtensionStatusResponse(
+        **body.model_dump(),
+        lastHeartbeat=datetime.now(timezone.utc),
     )
+    return {"ok": True}
 
 
 class ClearListingsResponse(BaseModel):
@@ -3074,6 +4547,8 @@ async def get_cpk_price_history(
     """
     from app.models.gem_radar_observation import GemRadarListingObservation
     from app.models.gem_radar_listing_cpk import GemRadarListingCpk
+    from app.models.gem_radar_scored_listing import GemRadarScoredListing
+    from app.models.gem_radar_sold_observation import GemRadarSoldObservation
     from sqlalchemy import select, desc, func
 
     # Get the listing to find its CPK
@@ -3084,10 +4559,31 @@ async def get_cpk_price_history(
     result = await db.execute(listing_stmt)
     row = result.first()
 
-    if not row or not row[0]:
+    cpk = row[0] if row and row[0] else None
+    if not cpk:
+        scored_row = await db.execute(
+            select(GemRadarScoredListing.cpk)
+            .where(
+                GemRadarScoredListing.listing_id == listing_id,
+                GemRadarScoredListing.cpk.is_not(None),
+            )
+            .order_by(GemRadarScoredListing.scored_at.desc(), GemRadarScoredListing.id.desc())
+            .limit(1)
+        )
+        cpk = scored_row.scalar_one_or_none()
+    if not cpk:
         return {"prices": []}
 
-    cpk = row[0]
+    # Some older or non-eBay listings have a CPK on their scored row before
+    # the association ledger is backfilled. Include both association paths so
+    # their observations still contribute to the shared CPK trend.
+    cpk_listing_ids = select(GemRadarListingCpk.listing_id).where(
+        GemRadarListingCpk.cpk == cpk
+    ).union(
+        select(GemRadarScoredListing.listing_id).where(
+            GemRadarScoredListing.cpk == cpk
+        )
+    )
 
     # Bucket observations by day. Listings are normally scanned at slightly
     # different timestamps, so grouping by the raw timestamp would produce
@@ -3098,11 +4594,7 @@ async def get_cpk_price_history(
             observed_day.label("observed_day"),
             func.avg(GemRadarListingObservation.delivered_price).label("avg_price"),
         )
-        .join(
-            GemRadarListingCpk,
-            GemRadarListingCpk.listing_id == GemRadarListingObservation.listing_id,
-        )
-        .where(GemRadarListingCpk.cpk == cpk)
+        .where(GemRadarListingObservation.listing_id.in_(cpk_listing_ids))
         .group_by(observed_day)
         .order_by(desc(observed_day))
         .limit(100)
@@ -3110,6 +4602,21 @@ async def get_cpk_price_history(
 
     result = await db.execute(obs_stmt)
     observations = result.fetchall()
+
+    sold_day = func.date_trunc("day", GemRadarSoldObservation.observed_at)
+    sold_stmt = (
+        select(
+            sold_day.label("observed_day"),
+            func.avg(GemRadarSoldObservation.price + GemRadarSoldObservation.postage).label("avg_price"),
+            func.count(GemRadarSoldObservation.id).label("sold_count"),
+        )
+        .where(GemRadarSoldObservation.cpk == cpk)
+        .group_by(sold_day)
+        .order_by(desc(sold_day))
+        .limit(100)
+    )
+    sold_result = await db.execute(sold_stmt)
+    sold_observations = sold_result.fetchall()
 
     return {
         "cpk": cpk,
@@ -3119,6 +4626,14 @@ async def get_cpk_price_history(
                 "delivered_price": float(obs[1]) if obs[1] else 0,
             }
             for obs in observations
+        ],
+        "sold_prices": [
+            {
+                "observed_at": obs[0].isoformat() if obs[0] else None,
+                "delivered_price": float(obs[1]) if obs[1] else 0,
+                "sold_count": int(obs[2]),
+            }
+            for obs in sold_observations
         ]
     }
 
@@ -3139,7 +4654,6 @@ async def ebay_search(
     from app.services.ebay_browse import search_active_listings
     from datetime import datetime, timezone
 
-    log = structlog.get_logger()
     try:
         offset = (page - 1) * limit
         log.info("ebay_search.searching", query=query, page=page, offset=offset, limit=limit)
@@ -3184,6 +4698,8 @@ async def ebay_search(
                     "gtin": listing.get("gtin"),  # Global Trade Item Number from eBay Browse API productSummary
                     "mpn": listing.get("mpn"),  # Manufacturer Part Number from eBay Browse API productSummary
                     "modelNumber": listing.get("model_number"),  # Model number from eBay Browse API productSummary
+                    "deliveryCostKnown": listing.get('delivery_cost_known', False),
+                    "bestOfferEnabled": listing.get('best_offer_enabled', False),
                 }
                 for listing in listings
             ],
@@ -3222,3 +4738,208 @@ async def get_about_flipflop(
         "error": "About FlipFlop file not found",
         "content": "",
     }
+@router.get("/best-sellers")
+async def get_best_sellers(
+    category: str = Query(default="case"),
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> dict:
+    """Latest observed Amazon list, with explicit per-category freshness."""
+    from sqlalchemy import text
+    from app.services.amazon_bestsellers import COMPONENT_BESTSELLER_LISTS
+
+    if category not in COMPONENT_BESTSELLER_LISTS:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Unsupported bestseller category")
+    category_rows = (await db.execute(text("""
+        SELECT category, MAX(captured_at) AS latest
+        FROM amazon_bestseller_observations
+        WHERE category = ANY(:categories)
+        GROUP BY category
+    """), {"categories": list(COMPONENT_BESTSELLER_LISTS)})).all()
+    latest_by_category = {row.category: row.latest for row in category_rows}
+    summaries = []
+    for key, (name, url) in COMPONENT_BESTSELLER_LISTS.items():
+        latest = latest_by_category.get(key)
+        count = matched = rated = 0
+        if latest:
+            counts = (await db.execute(text("""
+                SELECT COUNT(DISTINCT asin), COUNT(DISTINCT asin) FILTER (WHERE cpk IS NOT NULL),
+                       COUNT(DISTINCT asin) FILTER (WHERE rating IS NOT NULL AND review_count > 0)
+                FROM amazon_bestseller_observations
+                WHERE category=:category AND captured_at >= CAST(:latest AS timestamp) - INTERVAL '1 second'
+            """), {"category": key, "latest": latest})).one()
+            count, matched, rated = map(int, counts)
+        summaries.append({"category": key, "name": name, "source_url": url,
+                          "count": count, "matched": matched, "rated": rated,
+                          "last_captured_at": latest.isoformat() if latest else None})
+    current = next(row for row in summaries if row["category"] == category)
+    products = []
+    if current["last_captured_at"]:
+        rows = (await db.execute(text("""
+            SELECT DISTINCT ON (asin) asin, title, url, image_url, rank, cpk,
+                   rating, review_count, price, rrp, sales_velocity, captured_at
+            FROM amazon_bestseller_observations
+            WHERE category=:category
+              AND captured_at >= CAST(:latest AS timestamp) - INTERVAL '1 second'
+            ORDER BY asin, captured_at DESC, id DESC
+        """), {"category": category, "latest": latest_by_category[category]})).all()
+        products = [
+            {"asin": row.asin, "title": row.title, "url": row.url, "image_url": row.image_url,
+             "category": category, "list_name": current["name"],
+             "rank": row.rank, "cpk": row.cpk, "rating": row.rating,
+             "review_count": row.review_count, "price": row.price, "rrp": row.rrp,
+             "sales_velocity": row.sales_velocity, "captured_at": row.captured_at.isoformat(),
+             "performance_rank": None, "performance_peer_count": None,
+             "marketplace_listing_count": None, "marketplace_sources": [],
+             "cheapest_market_price": None, "cheapest_market_url": None,
+             "cheapest_market_source": None,
+             "market_low": None, "market_median": None, "market_high": None}
+            for row in sorted(rows, key=lambda item: item.rank)
+        ]
+        cpks = list({product["cpk"] for product in products if product["cpk"]})
+        listing_counts: dict[str, dict] = {}
+        if cpks:
+            benchmark_index, peer_scores = await load_benchmark_context(db)
+            for product in products:
+                if not product["cpk"]:
+                    continue
+                performance = enrich_listing_performance(
+                    category=category,
+                    title=product["title"],
+                    canonical_model_id=None,
+                    release_year=None,
+                    delivered_price=float(product["price"] or 0),
+                    benchmark_index=benchmark_index,
+                    peer_scores=peer_scores,
+                )
+                product["performance_rank"] = performance.get("performance_rank")
+                product["performance_peer_count"] = performance.get("performance_peer_count")
+            count_rows = (await db.execute(text("""
+                WITH resolved_listing_cpks AS (
+                    SELECT d.listing_id, d.cpk, COALESCE(s.source, o.source) AS source
+                    FROM gem_radar_listing_cpk d
+                    LEFT JOIN LATERAL (
+                        SELECT source FROM gem_radar_scored_listings
+                        WHERE listing_id=d.listing_id
+                        ORDER BY scored_at DESC NULLS LAST, id DESC LIMIT 1
+                    ) s ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT source FROM gem_radar_listing_observations
+                        WHERE listing_id=d.listing_id
+                        ORDER BY observed_at DESC, id DESC LIMIT 1
+                    ) o ON TRUE
+                    WHERE d.cpk = ANY(:cpks)
+                    UNION
+                    SELECT s.listing_id, s.cpk, COALESCE(s.source, o.source) AS source
+                    FROM gem_radar_scored_listings s
+                    LEFT JOIN LATERAL (
+                        SELECT source FROM gem_radar_listing_observations
+                        WHERE listing_id=s.listing_id
+                        ORDER BY observed_at DESC, id DESC LIMIT 1
+                    ) o ON TRUE
+                    WHERE s.cpk = ANY(:cpks)
+                )
+                , active_listing_cpks AS (
+                    SELECT r.listing_id, r.cpk, r.source
+                    FROM resolved_listing_cpks r
+                    LEFT JOIN gem_radar_listing_lifecycle lifecycle
+                      ON lifecycle.listing_id = r.listing_id
+                    WHERE (lifecycle.status IS NULL OR lifecycle.status = 'active'
+                           OR EXISTS (
+                               SELECT 1 FROM gem_radar_listing_observations o
+                               WHERE o.listing_id = r.listing_id
+                                 AND o.observed_at > lifecycle.archived_at
+                           ))
+                      AND NOT EXISTS (
+                          SELECT 1 FROM listing_archive a
+                          WHERE a.external_id = r.listing_id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM listings l
+                          WHERE l.external_id = r.listing_id AND l.status <> 'active'
+                      )
+                )
+                , latest_offer_details AS (
+                    SELECT DISTINCT ON (p.listing_id)
+                           p.listing_id, p.cpk, p.price,
+                           COALESCE(o.source, s.source) AS source,
+                           s.url
+                    FROM gem_radar_cpk_listing_price p
+                    LEFT JOIN LATERAL (
+                        SELECT source FROM gem_radar_listing_observations
+                        WHERE listing_id=p.listing_id
+                        ORDER BY observed_at DESC, id DESC LIMIT 1
+                    ) o ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT source, url FROM gem_radar_scored_listings
+                        WHERE listing_id=p.listing_id
+                        ORDER BY scored_at DESC NULLS LAST, id DESC LIMIT 1
+                    ) s ON TRUE
+                    WHERE p.cpk = ANY(:cpks) AND p.price > 0
+                      AND p.updated_at >= CURRENT_TIMESTAMP - INTERVAL '14 days'
+                      AND EXISTS (
+                          SELECT 1 FROM active_listing_cpks active
+                          WHERE active.listing_id = p.listing_id AND active.cpk = p.cpk
+                      )
+                    ORDER BY p.listing_id, p.updated_at DESC
+                )
+                SELECT active_listing_cpks.cpk,
+                       COUNT(DISTINCT active_listing_cpks.listing_id) AS listing_count,
+                       ARRAY_AGG(DISTINCT active_listing_cpks.source) FILTER (WHERE active_listing_cpks.source IS NOT NULL) AS marketplace_sources,
+                       MIN(offers.price) FILTER (WHERE offers.price > 0) AS cheapest_market_price,
+                       (ARRAY_AGG(offers.url ORDER BY offers.price ASC NULLS LAST) FILTER (WHERE offers.price > 0))[1] AS cheapest_market_url,
+                       (ARRAY_AGG(offers.source ORDER BY offers.price ASC NULLS LAST) FILTER (WHERE offers.price > 0))[1] AS cheapest_market_source
+                FROM active_listing_cpks
+                LEFT JOIN LATERAL (
+                    SELECT listing_id, url, price, source
+                    FROM latest_offer_details d
+                    WHERE d.cpk = active_listing_cpks.cpk
+                ) offers ON offers.listing_id = active_listing_cpks.listing_id
+                WHERE active_listing_cpks.cpk = ANY(:cpks)
+                GROUP BY active_listing_cpks.cpk
+            """), {"cpks": cpks})).all()
+            listing_counts = {
+                row.cpk: {
+                    "marketplace_listing_count": int(row.listing_count),
+                    "marketplace_sources": list(row.marketplace_sources or []),
+                    "cheapest_market_price": row.cheapest_market_price,
+                    "cheapest_market_url": row.cheapest_market_url,
+                    "cheapest_market_source": row.cheapest_market_source,
+                }
+                for row in count_rows
+            }
+            market_rows = (await db.execute(text("""
+                SELECT cpk, min_price, median_price, max_price
+                FROM gem_radar_cpk_market_price
+                WHERE cpk = ANY(:cpks)
+            """), {"cpks": cpks})).all()
+            for row in market_rows:
+                listing_counts.setdefault(row.cpk, {
+                    "marketplace_listing_count": 0,
+                    "marketplace_sources": [],
+                    "cheapest_market_price": None,
+                    "cheapest_market_url": None,
+                    "cheapest_market_source": None,
+                }).update({
+                    "market_low": row.min_price,
+                    "market_median": row.median_price,
+                    "market_high": row.max_price,
+                })
+        for product in products:
+            product.update(listing_counts.get(product["cpk"], {
+                "marketplace_listing_count": None if not product["cpk"] else 0,
+                "marketplace_sources": [],
+                "market_low": None,
+                "market_median": None,
+                "market_high": None,
+            }))
+            amazon_price = product.get("price")
+            market_price = product.get("cheapest_market_price")
+            if amazon_price is not None and amazon_price > 0 and (
+                market_price is None or amazon_price <= market_price
+            ):
+                product["cheapest_market_price"] = amazon_price
+                product["cheapest_market_url"] = product.get("url")
+                product["cheapest_market_source"] = "amazon"
+    return {"categories": summaries, "selected_category": category, "products": products}

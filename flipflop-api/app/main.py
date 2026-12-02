@@ -1,7 +1,10 @@
 import structlog
 import asyncio
 import os
+import re
+import subprocess
 import sys
+import threading
 
 # Windows' console defaults to cp1252, which crashes on emoji/unicode in log
 # output (e.g. AI-generated listing descriptions). Force UTF-8 before any
@@ -12,10 +15,9 @@ if sys.platform == "win32":
 
 # Load .env files FIRST, before any config imports
 from pathlib import Path
-from dotenv import load_dotenv
+from app.environment import load_application_environment
 _app_dir = Path(__file__).parent.parent
-load_dotenv(_app_dir / ".env")
-load_dotenv(_app_dir / ".env.local")
+load_application_environment(_app_dir)
 
 # Playwright requires ProactorEventLoop on Windows to launch browser subprocesses.
 # Must be set before any asyncio usage.
@@ -34,9 +36,14 @@ from app.config import get_settings
 from app.database import engine, Base
 from app import models as _models  # noqa: F401  Ensures all ORM models are registered before create_all
 from app.workers.scheduler import start_scheduler, stop_scheduler, run_startup_bootstrap
-from app.api import listings, flips, parts, sources, chat, config, swarms, inventory, inventory_allocations, inventory_intelligence
-from app.api import intel, settings_router, debug, logs as logs_api, playbooks, demand, manual_submit, schedule, search_telemetry, source_search_terms, price_evidence
+from app.api import listings, flips, parts, sources, chat, config, swarms, inventory, inventory_allocations, inventory_intelligence, growth
+from app.api import intel, settings_router, debug, logs as logs_api, playbooks, demand, manual_submit, schedule, search_telemetry, source_search_terms, price_evidence, recommendations, commerce_intelligence, upgrades
 from app.api import alerts, reselling, ebay_listings, favourites
+from app.api import email_events
+from app.api import live_builds
+from app.api import cross_listing
+from app.api import browser_listing_jobs
+from app.api import pricewatch
 from app.api import price_alerts
 from app.api import cases_bulk_import
 from app.routes.cases import router as cases_router
@@ -57,14 +64,72 @@ from app.api.benchmarks import router as benchmarks_router
 from app.api.companion import router as companion_router
 from app.api.price_benchmarks import router as price_benchmarks_router
 from app.api.catalogue import router as catalogue_router
+from app.api.curated_builds import router as curated_builds_router
+from app.api.custom_builds import router as custom_builds_router, public_router as custom_builds_public_router
 from app.api.configurator_admin import router as configurator_admin_router
 from app.api.public_catalogue import router as public_catalogue_router
 from app.api.public_configurator import router as public_configurator_router
+from app.api.public_studio import router as public_studio_router
+from app.api.pc_parts_compatibility import router as pc_parts_compatibility_router
+from app.api.public_support import router as public_support_router
+
+
+async def _ensure_additive_columns(conn, statements) -> None:
+    """Apply startup-added columns only when the active schema lacks them."""
+    pattern = re.compile(r"^ALTER TABLE ([a-z_][a-z0-9_]*) ADD COLUMN IF NOT EXISTS ([a-z_][a-z0-9_]*)\b", re.I)
+    for statement in statements:
+        match = pattern.match(statement.strip())
+        if match:
+            table, column = match.groups()
+            result = await conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema=current_schema()
+                      AND table_name=:table_name AND column_name=:column_name
+                )
+            """), {"table_name": table, "column_name": column})
+            if result.scalar_one():
+                continue
+        await conn.exec_driver_sql(statement)
+
+
+async def _relax_listing_price_constraint(conn) -> None:
+    """Allow an exact source candidate to exist while its offer price is unknown."""
+    if conn.dialect.name != "postgresql":
+        return
+    result = await conn.execute(text("""
+        SELECT is_nullable = 'YES'
+        FROM information_schema.columns
+        WHERE table_schema=current_schema()
+          AND table_name='listings' AND column_name='price'
+    """))
+    if result.scalar_one() is True:
+        return
+    await conn.exec_driver_sql("ALTER TABLE listings ALTER COLUMN price DROP NOT NULL")
 
 
 async def _install_manual_build_delete_guard(conn) -> None:
     """Install the final database-layer guard for irreplaceable build rows."""
     if conn.dialect.name != "postgresql":
+        return
+    installed = await conn.execute(text("""
+        SELECT to_regclass('public.manual_build_deletion_audit') IS NOT NULL
+          AND to_regprocedure('public.protect_manual_build_from_delete()') IS NOT NULL
+          AND to_regprocedure('public.audit_manual_build_archive()') IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM pg_trigger
+              WHERE tgrelid=to_regclass('public.manual_builds')
+                AND tgname='trg_protect_manual_build_delete' AND NOT tgisinternal
+                AND tgfoid=to_regprocedure('public.protect_manual_build_from_delete()')
+          )
+          AND EXISTS (
+              SELECT 1 FROM pg_trigger
+              WHERE tgrelid=to_regclass('public.manual_builds')
+                AND tgname='trg_audit_manual_build_archive' AND NOT tgisinternal
+                AND tgfoid=to_regprocedure('public.audit_manual_build_archive()')
+          )
+    """))
+    if installed.scalar_one():
         return
     statements = [
         """
@@ -134,6 +199,7 @@ from app.api.glb_proxy import router as glb_proxy_router
 from app.api.gem_radar import router as gem_radar_router
 from app.api.margin_verification import router as margin_verification_router
 from app.api.builds_pricing import router as builds_pricing_router
+from app.api.newsletter import router as newsletter_router
 from app.routes.auth import router as auth_router
 from app.routes.oauth import router as oauth_router
 from app.routes.quotes import router as quotes_router
@@ -144,6 +210,9 @@ from app.routes.admin import router as admin_router
 from app.routes.gems import router as gems_router
 from app.routes.admin_auth import router as admin_auth_router
 from app.api.motherboard_specs import router as motherboard_specs_router
+from app.api.curated_promotion import router as curated_promotion_router
+from app.api.meshy_asset_downloader import router as meshy_asset_downloader_router
+from app.api.curated_availability import public_router as curated_availability_public_router, admin_router as curated_availability_admin_router
 from app.api.logs import install_log_capture
 from app.services.playwright_scraper import chromium_available
 from app.services.antibot_preflight import run_antibot_preflight
@@ -385,11 +454,17 @@ def _install_sigchld_reaper() -> None:
     import signal as _signal
     import platform
     # SIGCHLD only exists on Unix-like systems, not Windows
-    if platform.system() != "Windows" and hasattr(_signal, 'SIGCHLD'):
+    # Signal handlers can only be installed from the main interpreter thread;
+    # ASGI test clients run lifespan in a worker thread.
+    if (
+        platform.system() != "Windows"
+        and hasattr(_signal, "SIGCHLD")
+        and threading.current_thread() is threading.main_thread()
+    ):
         _signal.signal(_signal.SIGCHLD, _signal.SIG_IGN)
         log.info("browser_pool.sigchld_reaper_installed")
     else:
-        log.info("browser_pool.sigchld_reaper_skipped (Windows or no SIGCHLD support)")
+        log.info("browser_pool.sigchld_reaper_skipped (Windows, no SIGCHLD support, or non-main thread)")
 
 
 async def _reap_zombie_children() -> None:
@@ -398,6 +473,8 @@ async def _reap_zombie_children() -> None:
     SIGCHLD=SIG_IGN approach above.  Catches both ChildProcessError and
     the broader OSError so it never silently dies.
     """
+    if not hasattr(os, "WNOHANG"):
+        return
     while True:
         try:
             reaped = 0
@@ -482,9 +559,60 @@ async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
     loop.set_exception_handler(_loop_exception_handler)
     log.info("app.startup", event_loop_type=type(loop).__name__, app_env=settings.app_env)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await _install_manual_build_delete_guard(conn)
+    if settings.app_env == "dev":
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            # Local DEV retains additive bootstrap support. Production schema
+            # changes are applied only by reviewed Alembic migrations after
+            # the DEV schema attestation gate succeeds.
+            await _ensure_additive_columns(conn, (
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS customer_email VARCHAR(320)",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS dispatch_status VARCHAR(30) DEFAULT 'awaiting_dispatch'",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS collection_date TIMESTAMP",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMP",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS warranty_started_at TIMESTAMP",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS customer_id INTEGER",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS ebay_ship_by_date TIMESTAMP",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS delivery_followup_sent_at TIMESTAMP",
+            "ALTER TABLE manual_builds ADD COLUMN IF NOT EXISTS relist_enabled BOOLEAN DEFAULT TRUE",
+            "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS relist_interval_days INTEGER DEFAULT 7",
+            "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS relist_enabled_default BOOLEAN DEFAULT TRUE",
+            "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS storefront_trust_messages JSON DEFAULT '[]'",
+            "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS storefront_trust_message_seconds INTEGER DEFAULT 6",
+            "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS approved_vendors JSON NOT NULL DEFAULT '[\"eBay UK\",\"Amazon UK\",\"AWD-IT\",\"Overclockers UK\",\"Scan\",\"Computer Orbit\",\"Bargain Hardware\",\"Newegg UK\",\"Ebuyer\",\"Very\",\"Vinted\",\"AliExpress\",\"PCPartPicker UK\",\"Google Shopping\",\"Currys\",\"Tesco\",\"CCL\",\"Box.co.uk\",\"Corsair UK\",\"Joybuy UK\",\"CPC Farnell\",\"CeX\"]'",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS recreate_enabled BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS recreate_interval_days INTEGER",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS next_recreate_at TIMESTAMP",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS last_recreate_at TIMESTAMP",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS recreate_count INTEGER DEFAULT 0",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS last_recreate_status VARCHAR(30)",
+            "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS last_recreate_message VARCHAR(500)",
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS item_specifics JSON",
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS platform_category_id VARCHAR(30)",
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS platform_category_name VARCHAR(150)",
+            "ALTER TABLE gem_radar_scored_listings ADD COLUMN IF NOT EXISTS cpk VARCHAR(64)",
+            ))
+            # Canonical Product Keys can be up to 64 characters. ADD COLUMN IF
+            # NOT EXISTS does not widen an older VARCHAR(16) column, so normalize
+            # existing Gem Radar tables before background scoring updates run.
+            for table in ("gem_radar_scored_listings", "cpk_pricing_index"):
+                width = await conn.execute(text("""
+                SELECT character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema=current_schema()
+                  AND table_name=:table_name AND column_name='cpk'
+                """), {"table_name": table})
+                current_width = width.scalar_one_or_none()
+                if current_width is not None and current_width < 64:
+                    await conn.exec_driver_sql(
+                        f"ALTER TABLE {table} ALTER COLUMN cpk TYPE VARCHAR(64)"
+                    )
+            await _install_manual_build_delete_guard(conn)
+    else:
+        log.info(
+            "app.startup_schema_mutations_skipped",
+            note="Apply production schema changes only through validated Alembic releases",
+        )
     # DISABLED: migrations deadlock on ALTER TABLE (PostgreSQL constraint acquisition)
     # Safe to skip because all migrations use IF NOT EXISTS and are idempotent
     # await _migrate_add_columns()
@@ -493,7 +621,6 @@ async def lifespan(app: FastAPI):
     # if settings.app_env == "dev":
     #     await _wipe_dev_data()
     # await _seed_default_data()
-    await _load_db_settings_into_config()
     reaper = None
     gem_radar_retention = None
     queue_processor = None
@@ -502,6 +629,13 @@ async def lifespan(app: FastAPI):
     cache = None
 
     if not settings.web_only:
+        # create_all does not migrate existing tables. Refuse to start
+        # sourcing against incompatible scan models instead of exhausting
+        # the entire queue's retries on the same missing column.
+        from app.gem_radar.schema_guard import require_scan_schema
+        from app.database import AsyncSessionLocal
+        async with AsyncSessionLocal() as schema_db:
+            await require_scan_schema(schema_db)
         start_workers()  # Uses DEFAULT_WORKERS (16) for 4x throughput
         start_eval_workers()
         start_part_eval_workers()
@@ -526,7 +660,7 @@ async def lifespan(app: FastAPI):
         cache = await get_sold_comps_cache()
         log.info("app.ready", note="full pipeline enabled - ingest/eval/build workers + scheduler + queue processor + margin verifier + sold comps cache running")
     else:
-        log.info("app.ready", note="web-only production API enabled; background and AI workers disabled")
+        log.info("app.ready", note="web-only API enabled; background and AI workers disabled")
     yield
     # Cleanup Redis cache connection
     if cache is not None:
@@ -574,45 +708,15 @@ async def _queue_unevaluated_gems():
         log.warning("startup.gem_queue_backfill_failed", error=str(exc))
 
 
-async def _load_db_settings_into_config():
-    """
-    Push DB-stored API keys and model config into the live Settings cache
-    so ai_service.py picks them up immediately on startup without requiring
-    a server restart after the user saves a key in the Settings UI.
-    """
-    from app.database import AsyncSessionLocal
-    from app.models.app_settings import AppSettings
-    from app.models.source_search_term import SourceSearchTerm
-    from sqlalchemy import select
-    try:
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(select(AppSettings).where(AppSettings.name == "default"))
-            db_settings = result.scalar_one_or_none()
-            if not db_settings:
-                return
-            cfg = get_settings()
-            if db_settings.openrouter_api_key:
-                cfg.openrouter_api_key = db_settings.openrouter_api_key
-            if db_settings.openrouter_primary_model:
-                cfg.openrouter_primary_model = db_settings.openrouter_primary_model
-            if db_settings.ollama_model:
-                cfg.ollama_model = db_settings.ollama_model
-            if db_settings.ollama_base_url:
-                cfg.ollama_base_url = db_settings.ollama_base_url
-            log.info(
-                "config.loaded_from_db",
-                has_openrouter_key=bool(db_settings.openrouter_api_key),
-                model=cfg.openrouter_primary_model,
-            )
-    except Exception as exc:
-        log.warning("config.db_load_failed", error=str(exc))
-
-
+_docs_enabled = settings.app_env.strip().casefold() in {"dev", "development", "test", "testing"}
 app = FastAPI(
     title="PC Flip Profit Maximizer API",
     version="5.0.0",
     description="AI-powered PC flipping intelligence platform",
     lifespan=lifespan,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
 # Locally-stored build photos / branded cards (spec card, registration plate).
@@ -620,10 +724,13 @@ app = FastAPI(
 # uploads live under data/uploads and are served directly by this process.
 _uploads_dir = _app_dir / "data" / "uploads"
 _uploads_dir.mkdir(parents=True, exist_ok=True)
+_three_d_media_dir = _app_dir / "data" / "3d-media"
+_three_d_media_dir.mkdir(parents=True, exist_ok=True)
 # Mounted under /api so Caddy's existing /api/* proxy to this service (see
 # flipflop-shop's next.config.ts) makes these reachable publicly — plain
 # /uploads/* would fall through to the customer Next app instead.
 app.mount("/api/uploads", StaticFiles(directory=str(_uploads_dir)), name="uploads")
+app.mount("/api/3d-media", StaticFiles(directory=str(_three_d_media_dir)), name="3d-media")
 
 app.add_middleware(
     CORSMiddleware,
@@ -668,6 +775,40 @@ class PrivateNetworkAccessMiddleware:
 
 app.add_middleware(PrivateNetworkAccessMiddleware)
 
+
+class SecurityHeadersMiddleware:
+    """Apply safe browser-facing headers to API, portal, and file responses."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = message.setdefault("headers", [])
+                existing = {name.lower() for name, _ in headers}
+                defaults = (
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"no-referrer"),
+                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+                    (b"content-security-policy", b"frame-ancestors 'none'"),
+                )
+                headers.extend((name, value) for name, value in defaults if name not in existing)
+                path = scope.get("path", "")
+                if path.startswith(("/api/auth", "/api/orders", "/api/payments")) and b"cache-control" not in existing:
+                    headers.append((b"cache-control", b"no-store"))
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
 app.include_router(listings.router, prefix="/api")
 app.include_router(flips.router, prefix="/api")
 app.include_router(parts.router, prefix="/api")
@@ -680,9 +821,21 @@ app.include_router(config.router, prefix="/api")
 app.include_router(swarms.router, prefix="/api")
 app.include_router(intel.router, prefix="/api")
 app.include_router(settings_router.router, prefix="/api")
+app.include_router(settings_router.public_router, prefix="/api")
+app.include_router(settings_router.storefront_public_router, prefix="/api")
 app.include_router(debug.router, prefix="/api")
 app.include_router(logs_api.router, prefix="/api")
 app.include_router(playbooks.router, prefix="/api")
+app.include_router(recommendations.router, prefix="/api")
+app.include_router(commerce_intelligence.router, prefix="/api")
+app.include_router(upgrades.router, prefix="/api")
+app.include_router(upgrades.admin_router, prefix="/api")
+app.include_router(growth.router, prefix="/api")
+# Keep the dashboard's legacy `/api/admin/orders` handlers ahead of the newer
+# async order-management router.  Both routers expose the same paths; route
+# registration order is therefore part of the API contract used by the admin
+# dashboard and its compatibility tests.
+app.include_router(admin_router)
 app.include_router(orders_router, prefix="")
 app.include_router(orders_admin_router, prefix="")
 app.include_router(drafts_router, prefix="")
@@ -698,6 +851,12 @@ app.include_router(price_evidence.router, prefix="/api")
 app.include_router(facebook_router, prefix="/api")
 app.include_router(build_wizard_router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
+app.include_router(email_events.router, prefix="/api")
+app.include_router(live_builds.router, prefix="/api")
+app.include_router(pricewatch.router, prefix="/api")
+app.include_router(cross_listing.router, prefix="/api")
+app.include_router(browser_listing_jobs.router, prefix="/api")
+app.include_router(browser_listing_jobs.worker_router, prefix="/api")
 app.include_router(price_alerts.router, prefix="/api")
 app.include_router(favourites.router, prefix="/api")
 app.include_router(reselling.router, prefix="/api")
@@ -712,9 +871,15 @@ app.include_router(companion_router, prefix="/api")
 app.include_router(ram_watch_router, prefix="/api")
 app.include_router(price_benchmarks_router, prefix="/api")
 app.include_router(catalogue_router, prefix="/api")
+app.include_router(curated_builds_router, prefix="/api")
+app.include_router(custom_builds_router, prefix="/api")
+app.include_router(custom_builds_public_router, prefix="/api")
 app.include_router(configurator_admin_router, prefix="/api")
 app.include_router(public_catalogue_router, prefix="/api")
 app.include_router(public_configurator_router, prefix="/api")
+app.include_router(public_studio_router, prefix="/api")
+app.include_router(pc_parts_compatibility_router, prefix="/api")
+app.include_router(public_support_router, prefix="/api")
 app.include_router(public_products_router, prefix="/api")
 app.include_router(public_showcase_router, prefix="/api")
 app.include_router(public_reviews_router, prefix="/api")
@@ -731,19 +896,26 @@ app.include_router(pc_builder_router, prefix="")
 app.include_router(build_stage_items_router, prefix="")
 app.include_router(builds_pricing_router, prefix="")
 app.include_router(auth_router, prefix="/api")
+app.include_router(newsletter_router, prefix="/api")
 app.include_router(oauth_router, prefix="/api")
 app.include_router(admin_auth_router, prefix="/api")
 app.include_router(motherboard_specs_router, prefix="/api")
+app.include_router(curated_promotion_router, prefix="")
+app.include_router(meshy_asset_downloader_router, prefix="")
+app.include_router(curated_availability_public_router, prefix="")
+app.include_router(curated_availability_admin_router, prefix="")
 app.include_router(quotes_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(webhooks_router, prefix="/api")
 app.include_router(guides_router)
-app.include_router(admin_router)
 app.include_router(gems_router)
 
 # Register after API routers so any future `/api/builds/...` API routes retain
 # precedence; model files are served from the non-overlapping build asset path.
-_builds_dir = _app_dir.parent / "builds"
+# In Docker the compose file mounts the repository's builds directory at
+# `/builds`; on the Windows checkout it lives beside `flipflop-api`.
+from app.services.build_asset_paths import build_assets_root
+_builds_dir = build_assets_root()
 _builds_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/api/builds", StaticFiles(directory=str(_builds_dir)), name="build-assets")
 
@@ -751,13 +923,107 @@ app.mount("/api/builds", StaticFiles(directory=str(_builds_dir)), name="build-as
 _startup_time: datetime = datetime.now(timezone.utc)
 
 
+def _source_metadata() -> dict[str, str | bool]:
+    metadata: dict[str, str | bool] = {
+        "source_commit": os.getenv("FLIPFLOP_SOURCE_COMMIT", "unknown"),
+        "source_branch": os.getenv("FLIPFLOP_SOURCE_BRANCH", "unknown"),
+        "source_dirty": os.getenv("FLIPFLOP_SOURCE_DIRTY", "false").lower() == "true",
+    }
+    if os.getenv("FLIPFLOP_RUNTIME_ENV") != "development":
+        return metadata
+
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        def git(*args: str, check: bool = True) -> str:
+            result = subprocess.run(
+                ["git", "-C", str(repo_root), *args],
+                check=check,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            return result.stdout.strip()
+
+        metadata["source_commit"] = git("rev-parse", "HEAD")
+        metadata["source_branch"] = (
+            git("symbolic-ref", "--short", "-q", "HEAD", check=False)
+            or os.getenv("FLIPFLOP_SOURCE_BRANCH", "detached")
+        )
+        metadata["source_dirty"] = bool(git("status", "--porcelain"))
+    except (OSError, subprocess.SubprocessError):
+        # Preserve launch-time metadata if Git is unavailable during reload.
+        pass
+    return metadata
+
+
 @app.get("/health")
 async def health():
     return {
         "status": "ok",
         "version": "5.0.0",
+        **_source_metadata(),
         "app_env": settings.app_env,
+        "web_only": settings.web_only,
+        "provider_modes": {
+            "ebay_listing": settings.ebay_listing_environment,
+            "amazon_listing": settings.amazon_sp_api_environment,
+            "courier": settings.parcel2go_environment,
+            "stripe": "test" if settings.stripe_secret_key.startswith("sk_test_") else "live" if settings.stripe_secret_key.startswith("sk_live_") else "unconfigured",
+        },
         "started_at": _startup_time.isoformat(),
+    }
+
+
+@app.get("/health/live")
+@app.get("/api/health/live")
+async def liveness():
+    """Cheap process liveness probe; deliberately avoids DB and git calls."""
+    return {"ok": True, "service": "api", "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/health/database")
+@app.get("/api/health/database")
+async def database_liveness():
+    """Check an actual database round trip for the admin service indicator."""
+    from fastapi import HTTPException
+
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        log.warning("health.database_probe_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Database health check failed") from exc
+    return {"ok": True, "service": "database", "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/health/shop")
+@app.get("/api/health/shop")
+async def storefront_liveness():
+    """Probe the storefront over HTTP so the admin can read a real status."""
+    import httpx
+    from fastapi import HTTPException
+
+    if settings.app_env.strip().casefold() in {"dev", "development"}:
+        storefront_url = "http://127.0.0.1:4313/"
+    else:
+        storefront_url = settings.google_merchant_store_url.rstrip("/") + "/"
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(3.5, connect=1.5),
+            follow_redirects=True,
+        ) as client:
+            response = await client.get(storefront_url)
+            response.raise_for_status()
+    except (httpx.HTTPError, ValueError) as exc:
+        log.warning("health.shop_probe_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Storefront health check failed") from exc
+
+    return {
+        "ok": True,
+        "service": "shop",
+        "status_code": response.status_code,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -816,6 +1082,7 @@ async def _migrate_add_columns():
         ("app_settings", "gem_radar_consecutive_misses_before_inactive", "INTEGER DEFAULT 2"),
         ("app_settings", "gem_radar_scrape_artifacts_hours", "INTEGER DEFAULT 24"),
         ("app_settings", "gem_radar_preserve_watched_evidence", "BOOLEAN DEFAULT TRUE"),
+        ("app_settings", "indirect_channel_recreate_interval_days", "INTEGER DEFAULT 7"),
         # Playbook + demand fit (added with playbook system)
         ("listings", "playbook_match",        "VARCHAR(200)"),
         ("listings", "demand_fit",            "VARCHAR(20)"),
@@ -868,6 +1135,7 @@ async def _migrate_add_columns():
         ("gem_radar_scored_listings", "url", "VARCHAR(1000)"),
         # Manual build → sell lifecycle (purchased components → built → listed)
         ("manual_builds", "status",                "VARCHAR(20) DEFAULT 'in_progress'"),
+        ("manual_builds", "creation_method",       "VARCHAR(20) DEFAULT 'manual'"),
         ("manual_builds", "generated_title",        "VARCHAR(80)"),
         ("manual_builds", "generated_description",  "TEXT"),
         ("manual_builds", "ebay_listing_id",         "VARCHAR(60)"),
@@ -929,6 +1197,11 @@ async def _migrate_add_columns():
         ("manual_builds", "promoted_ad_rate_pct", "FLOAT"),
         ("manual_builds", "promoted_enabled", "BOOLEAN DEFAULT FALSE"),
         ("manual_builds", "markdown_event_opt_in", "BOOLEAN DEFAULT FALSE"),
+        ("manual_builds", "customer_email", "VARCHAR(320)"),
+        ("manual_builds", "dispatch_status", "VARCHAR(30) DEFAULT 'awaiting_dispatch'"),
+        ("manual_builds", "collection_date", "TIMESTAMP"),
+        ("manual_builds", "delivered_at", "TIMESTAMP"),
+        ("manual_builds", "warranty_started_at", "TIMESTAMP"),
     ]
     async with engine.begin() as conn:
         log.info("migration.start", total_columns=len(new_cols))
@@ -943,6 +1216,12 @@ async def _migrate_add_columns():
                 # Log and continue - the column might already exist or operation might fail
                 # but we don't want to block startup completely
                 log.warning("migration.column_skipped", index=i, table=table, column=col, error=str(exc)[:100])
+
+        try:
+            await _relax_listing_price_constraint(conn)
+            log.debug("migration.constraint_relaxed", table="listings", column="price")
+        except Exception as exc:
+            log.warning("migration.constraint_relax_failed", table="listings", column="price", error=str(exc)[:100])
 
         # playbook_proposals.playbook_id was originally NOT NULL, but a
         # CREATE-action proposal has no playbook yet (see app/api/playbooks.py
@@ -1139,6 +1418,7 @@ async def _seed_default_data():
             ("John Pye",          "https://www.johnpye.co.uk",    False),
             ("Amazon",            "https://www.amazon.co.uk",      True),
             ("eBuyer",            "https://www.ebuyer.com",        True),
+            ("Gamers Outlet",     "https://www.gamers-outlet.net", True),
             ("Temu",              "https://www.temu.com",          True),
             ("AliExpress",        "https://www.aliexpress.com",    True),
             ("Alibaba",           "https://www.alibaba.com",       True),
@@ -1253,10 +1533,8 @@ async def _seed_default_data():
         if settings_count == 0:
             db.add(AppSettings(
                 name="default",
-                ollama_model=settings.ollama_model,
-                ollama_base_url=settings.ollama_base_url,
             ))
-            log.info("seeded.app_settings", model=settings.ollama_model)
+            log.info("seeded.app_settings")
 
         # ── Seed / migrate canonical playbooks ───────────────────────────────
         # Handled by playbook_seeder: retires old playbooks, renames, inserts

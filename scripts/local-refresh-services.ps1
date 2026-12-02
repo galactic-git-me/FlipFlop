@@ -15,13 +15,16 @@ if ($Action -eq 'Stop') {
         $running += @{port=$port; pid=$proc.ProcessId}
     }
     $running | ConvertTo-Json -AsArray | Set-Content -LiteralPath $statePath
-    foreach ($proc in $running) { Stop-Process -Id $proc.pid -Force }
+    foreach ($proc in $running) { & taskkill.exe /PID $proc.pid /T /F 2>&1 | Out-Null }
 } else {
     if (-not (Test-Path -LiteralPath $statePath)) { return }
     $running = @(Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json)
     $env:APP_ENV='development'
     $env:ENVIRONMENT='development'
-    $env:EBAY_LISTING_ENVIRONMENT='production'
+    # These are local DEV services. Never let the post-refresh restart send
+    # listing writes to the production eBay account.
+    $env:EBAY_ENVIRONMENT='production'
+    $env:EBAY_LISTING_ENVIRONMENT='sandbox'
     $env:PARCEL2GO_ENVIRONMENT='sandbox'
     $env:WEB_ONLY='true'
     foreach ($proc in $running) {

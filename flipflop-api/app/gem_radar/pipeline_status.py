@@ -26,6 +26,7 @@ real threading.
 from __future__ import annotations
 
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from collections.abc import Iterable
@@ -130,7 +131,7 @@ class SearchRunState:
     # than the last as a run goes on. These let snapshot() only ask the DB
     # about listing_ids it hasn't already gotten a definitive answer for.
     resolved_priced_ids: set[str] = field(default_factory=set)
-    resolved_classification: dict[str, tuple[str, float]] = field(default_factory=dict)
+    resolved_classification: dict[str, tuple[str, float, bool]] = field(default_factory=dict)
 
     def elapsed_s(self) -> float:
         return round(time.monotonic() - self.started_at, 1)
@@ -139,6 +140,7 @@ class SearchRunState:
 # Search terms with at least one submission processed since the last
 # reset_run(), keyed by search_id.
 _active: dict[str, SearchRunState] = {}
+_active_run_id: str | None = None
 
 # Search terms archived by the last reset_run() — gives the dashboard a
 # sense of the previous run's throughput even though nothing here is
@@ -170,6 +172,13 @@ def start_submission(
     behind the "processed" gauge capping out well short of 100%. Callers
     that don't have a submission_id (the unqueued /scans path) fall back to
     the old always-add behaviour."""
+    # A new in-memory run begins with the first submission, including queued
+    # submissions. This is the boundary the dashboard uses to discard values
+    # from the previous sweep.
+    global _active_run_id
+    if not _active:
+        _active_run_id = uuid.uuid4().hex
+
     state = _active.get(search_id)
     if state is None:
         state = SearchRunState(search_id=search_id, query=query)
@@ -252,12 +261,34 @@ def finish_submission(search_id: str, submission_id: object | None = None) -> No
         state.active_submissions = len(state.active_submission_ids)
 
 
+def is_scan_complete(
+    *,
+    active_submissions: int,
+    queued_submissions: int,
+    ingested_count: int,
+    cpk_assigned_count: int,
+    cpk_failed_count: int,
+    market_priced_count: int,
+    eligible_score_count: int,
+    ineligible_score_count: int,
+) -> bool:
+    """Return true only when the Scores gauge has no blank segment."""
+    return (
+        active_submissions == 0
+        and queued_submissions == 0
+        and ingested_count > 0
+        and (cpk_assigned_count + cpk_failed_count) >= ingested_count
+        and (eligible_score_count + ineligible_score_count) >= market_priced_count
+    )
+
+
 def reset_run() -> None:
     """Archives every search's final tally into history and clears the
     board. Called once Phase 2 has classified the whole sweep (see
     queue_processor.py's _phase2_trigger_loop), marking the natural end of
     a run so the next sweep's progress starts from zero instead of visually
     blending with leftover totals from the previous one."""
+    global _active_run_id
     for state in _active.values():
         _history.appendleft(
             {
@@ -270,6 +301,7 @@ def reset_run() -> None:
             }
         )
     _active.clear()
+    _active_run_id = None
 
 
 async def _vendor_breakdown_from_db(db, search_id_run_ids: list[tuple[str, set[str]]]) -> dict[str, dict[str, int]]:
@@ -341,7 +373,7 @@ async def _vendor_breakdown_from_db(db, search_id_run_ids: list[tuple[str, set[s
     return breakdown
 
 
-async def snapshot(db) -> dict:
+async def snapshot(db, environment: str = "DEV") -> dict:
     """Everything the dashboard's "Current Scan Run" panel needs in one call.
     Takes a DB session to look up which CPK-assigned listings now have a
     settled market price and classification — that can only be answered by the DB.
@@ -359,7 +391,17 @@ async def snapshot(db) -> dict:
     from sqlalchemy import text
     from app.gem_radar.cpk_market import MIN_LISTINGS_FOR_SETTLED_PRICE
 
-    states = sorted(_active.values(), key=lambda s: s.started_at)
+    run_id_prefix = f"{environment.lower()}-"
+    # DEV and LIVE can share the same API process. A single in-memory
+    # registry must therefore be filtered before any totals are calculated;
+    # otherwise real work from the other environment leaks into this run.
+    states = sorted(
+        (
+            state for state in _active.values()
+            if any(str(run_id).lower().startswith(run_id_prefix) for run_id in state.search_run_ids)
+        ),
+        key=lambda s: s.started_at,
+    )
 
     configured_vendors_by_search: dict[str, list[str]] = {}
 
@@ -371,6 +413,30 @@ async def snapshot(db) -> dict:
     vendor_breakdown_by_search = await _vendor_breakdown_from_db(
         db, [(s.search_id, s.search_run_ids) for s in states]
     )
+
+    # The queue worker runs outside this process, so the in-memory
+    # ``active_submissions`` counter can briefly be zero while a submission
+    # is still durable in ``submission_queue`` (or after an API restart).
+    # Completion must use the queue as the source of truth, otherwise cards
+    # can remain in processing indefinitely or complete too early.
+    live_queue_by_search: dict[str, int] = {}
+    all_search_run_ids = [run_id for s in states for run_id in s.search_run_ids]
+    if all_search_run_ids:
+        queue_result = await db.execute(
+            text(
+                """
+                SELECT search_id, COUNT(*)
+                FROM submission_queue
+                WHERE search_run_id = ANY(:run_ids)
+                  AND status IN ('pending', 'processing')
+                GROUP BY search_id
+                """
+            ),
+            {"run_ids": all_search_run_ids},
+        )
+        live_queue_by_search = {
+            search_id: int(count) for search_id, count in queue_result.fetchall()
+        }
 
     all_listing_ids = [lid for s in states for lid in s.listing_ids]
     priced_listing_ids: set[str] = set()
@@ -436,25 +502,38 @@ async def snapshot(db) -> dict:
         result = await db.execute(
             text(
                 """
-                SELECT listing_id, classification, deal_score
+            SELECT listing_id, classification, deal_score, eligible
                 FROM gem_radar_scored_listings
                 WHERE listing_id = ANY(:ids) AND classification IS NOT NULL
                 """
             ),
             {"ids": unresolved_classified_ids},
         )
-        for lid, classification, deal_score in result.fetchall():
+        for lid, classification, deal_score, eligible in result.fetchall():
             classified_listing_ids.add(lid)
-            owning_state_by_listing_id[lid].resolved_classification[lid] = (classification, deal_score)
+            owning_state_by_listing_id[lid].resolved_classification[lid] = (
+                classification,
+                deal_score,
+                bool(eligible),
+            )
 
     # classification_counts / classification_avg_score are derived fresh
     # each call from the (now mostly-cached) resolved_classification maps --
     # cheap, pure-Python bookkeeping, not a DB round-trip.
     scores_by_class: dict[str, list[float]] = {}
     for s in states:
-        for classification, deal_score in s.resolved_classification.values():
-            classification_counts[classification] = classification_counts.get(classification, 0) + 1
-            scores_by_class.setdefault(classification, []).append(deal_score)
+        for classification, deal_score, _eligible in s.resolved_classification.values():
+            # Older rows and a few enrichment paths have emitted casing or
+            # surrounding whitespace inconsistently.  The dashboard counters
+            # are tier counters, so normalise at the boundary rather than
+            # silently turning valid GEM/SUPER_GEM rows into zeros.
+            normalised_classification = str(classification or "").strip().upper()
+            if not normalised_classification:
+                continue
+            classification_counts[normalised_classification] = (
+                classification_counts.get(normalised_classification, 0) + 1
+            )
+            scores_by_class.setdefault(normalised_classification, []).append(deal_score)
     classification_avg_score = {
         cls: round(sum(scores) / len(scores), 1) for cls, scores in scores_by_class.items()
     }
@@ -487,6 +566,28 @@ async def snapshot(db) -> dict:
     for s in states:
         priced_count = sum(1 for lid in s.listing_ids if lid in priced_listing_ids)
         classified_count = sum(1 for lid in s.listing_ids if lid in classified_listing_ids)
+        eligible_score_count = sum(
+            1
+            for lid in s.listing_ids
+            if lid in priced_listing_ids
+            and (score := s.resolved_classification.get(lid)) is not None
+            and score[2]
+        )
+        ineligible_score_count = sum(
+            1
+            for lid in s.listing_ids
+            if lid in priced_listing_ids
+            and (score := s.resolved_classification.get(lid)) is not None
+            and not score[2]
+        )
+        scan_gem_count = sum(
+            1 for classification, _score, _eligible in s.resolved_classification.values()
+            if str(classification or "").strip().upper() == "GEM"
+        )
+        scan_super_gem_count = sum(
+            1 for classification, _score, _eligible in s.resolved_classification.values()
+            if str(classification or "").strip().upper() == "SUPER_GEM"
+        )
 
         # ``listing_ids`` only fills after CPK assignment. It is therefore a
         # progress numerator, never a valid denominator: using it here made the
@@ -528,25 +629,25 @@ async def snapshot(db) -> dict:
             1,
         )
 
-        # Complete only once:
-        # 1. No submissions still in flight
-        # 2. At least one listing was encountered
-        # 3. CPK assignment has caught up with ingested count (not total, which
-        #    includes cross-run dupes that already have CPKs from prior runs).
-        #    cpk_failed_count covers listings that were attempted and gave up
-        #    (Ollama error, low-confidence extraction) -- without adding those
-        #    in, a single failed extraction made cpk_assigned_count
-        #    permanently unreachable and the card spun forever.
-        # Classification and market-price enrichment are Phase 2 outcomes,
-        # not prerequisites for declaring Phase 1 finished. Some legitimate
-        # terminal outcomes (insufficient comparable evidence, identity
-        # pending, or an intentionally ineligible listing) never acquire a
-        # settled price. Requiring every listing to appear in one of those
-        # two tables left otherwise-finished cards spinning at 99.x%.
-        is_complete = (
-            s.active_submissions == 0
-            and s.ingested_count > 0
-            and (s.cpk_assigned_count + s.cpk_failed_count) >= s.ingested_count
+        # A queue drain only means ingestion work stopped. Keep the card open
+        # while any listing still has a blank segment in a downstream gauge:
+        # CPK failures are retried when the listing is seen again, market
+        # prices can settle on a later sighting, and score outcomes are
+        # produced by Phase 2. Missing work must not be treated as complete.
+        is_complete = is_scan_complete(
+            active_submissions=s.active_submissions,
+            queued_submissions=live_queue_by_search.get(s.search_id, 0),
+            ingested_count=s.ingested_count,
+            cpk_assigned_count=s.cpk_assigned_count,
+            cpk_failed_count=s.cpk_failed_count,
+            market_priced_count=priced_count,
+            eligible_score_count=eligible_score_count,
+            ineligible_score_count=ineligible_score_count,
+        ) and (
+            s.ingested_count >= actual_total_listings
+            and s.cpk_assigned_count >= s.ingested_count
+            and priced_count >= s.cpk_assigned_count
+            and eligible_score_count + ineligible_score_count >= priced_count
         )
 
         active_scans.append(
@@ -572,6 +673,10 @@ async def snapshot(db) -> dict:
                 # It never reflected listings Phase 2 scores as a result of
                 # THIS run, so it permanently undercounted.
                 "classifiedCount": classified_count,
+                "eligibleScoreCount": eligible_score_count,
+                "ineligibleScoreCount": ineligible_score_count,
+                "gemCount": scan_gem_count,
+                "superGemCount": scan_super_gem_count,
                 "marketPricedCount": priced_count,
                 "processedPercent": processed_pct,
                 "excludedAuctionCount": s.excluded_auction_count,
@@ -583,6 +688,7 @@ async def snapshot(db) -> dict:
         )
 
     return {
+        "runId": _active_run_id,
         "activeScans": active_scans,
         "recentHistory": list(_history),
         "binPricesCount": bin_prices_count,

@@ -20,6 +20,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 log = structlog.get_logger(__name__)
 
 
+def is_orphaned_local_manual_build(build) -> bool:
+    """True only when no local eBay ID or legacy URL references a listing."""
+    return (
+        build.status == "listed"
+        and not build.ebay_listing_id
+        and not build.ebay_listing_url
+    )
+
+
 class eBaySalesTracker:
     """
     Tracks sold items from eBay and updates flip records.
@@ -47,6 +56,7 @@ class eBaySalesTracker:
         from app.config import get_settings
 
         settings = get_settings()
+        from app.services.ebay_token_manager import get_valid_ebay_access_token
         result = {
             "found": 0,
             "matched": 0,
@@ -57,6 +67,15 @@ class eBaySalesTracker:
 
         try:
             async with AsyncSessionLocal() as db:
+                try:
+                    access_token = await get_valid_ebay_access_token(settings.ebay_listing_environment, db=db)
+                except ValueError:
+                    log.info("ebay_sales_tracker.skipped", reason="seller_oauth_unavailable")
+                    return {**result, "note": "Connect the eBay seller account in Settings."}
+                if not access_token:
+                    log.info("ebay_sales_tracker.skipped", reason="seller_oauth_unavailable")
+                    return {**result, "note": "Connect the eBay seller account in Settings."}
+
                 query = await db.execute(
                     select(Flip).where(
                         Flip.stage == FlipStage.ready_for_sale,
@@ -72,6 +91,7 @@ class eBaySalesTracker:
                             flip.ebay_listing_id,
                             environment=settings.ebay_listing_environment,
                             lookback_days=self.lookback_days,
+                            db=db,
                         )
                     except EbayOrderSyncError as e:
                         log.warning(
@@ -104,19 +124,26 @@ class eBaySalesTracker:
                         })
 
                 # Manual builds use the same eBay account but have their own
-                # lifecycle model. Reconcile every locally-active/unknown
+                # lifecycle model. Reconcile every locally active, unknown,
+                # ended or missing listing belonging to an available build
                 # listing so disappeared offers become sold or ended instead
                 # of remaining falsely "listed" forever.
                 from app.models.manual_build import ManualBuild
                 from app.services.ebay_listing_reconciliation import reconcile_manual_build_listing
                 manual_rows = (await db.execute(select(ManualBuild).where(
                     ManualBuild.ebay_listing_id.isnot(None),
-                    ManualBuild.ebay_listing_status.in_(["active", "unknown"]),
+                    ManualBuild.ebay_listing_status.in_(["active", "unknown", "ended", "missing"]),
+                    ManualBuild.status.in_(["built", "listed"]),
                 ))).scalars().all()
+                manual_rows = [build for build in manual_rows if str(build.ebay_listing_id).isdecimal()]
                 orphaned_local_rows = (await db.execute(select(ManualBuild).where(
                     ManualBuild.status == "listed",
                     ManualBuild.ebay_listing_id.is_(None),
                 ))).scalars().all()
+                orphaned_local_rows = [
+                    build for build in orphaned_local_rows
+                    if is_orphaned_local_manual_build(build)
+                ]
                 for build in orphaned_local_rows:
                     build.status = "built"
                     build.ebay_listing_status = "never_listed"
@@ -126,7 +153,10 @@ class eBaySalesTracker:
                 for build in manual_rows:
                     previous = build.ebay_listing_status
                     try:
-                        current = await reconcile_manual_build_listing(build, db, force=True)
+                        current = await reconcile_manual_build_listing(
+                            build, db, force=True, access_token=access_token,
+                            environment=settings.ebay_listing_environment,
+                        )
                         if current != previous:
                             result["manual_builds_changed"] += 1
                     except Exception as exc:
@@ -136,6 +166,175 @@ class eBaySalesTracker:
                             listing_id=build.ebay_listing_id,
                             error=str(exc),
                         )
+
+                # Previously sold builds remain on eBay's active-SKU poll so
+                # a seller relist can be observed after an approved return.
+                # The relist detector is read-only and requires an exact SKU.
+                sold_manual_rows = (await db.execute(select(ManualBuild).where(
+                    ManualBuild.status == "sold",
+                    ManualBuild.ebay_sku.is_not(None),
+                    ManualBuild.ebay_listing_id.is_not(None),
+                ))).scalars().all()
+                result["sold_relist_builds_checked"] = len(sold_manual_rows)
+
+                # A later seller-issued refund is a separate order lifecycle
+                # change from a buyer cancellation request. Poll each saved
+                # sold order through getOrder (getOrders does not return the
+                # populated cancellation/refund details) and emit one durable
+                # review event per completed refund signature. Never reopen
+                # or republish the build automatically; the owner must decide.
+                from app.models.channel_listing import ChannelListing
+                from app.models.listing_publish_event import ListingPublishEvent
+                from app.services.ebay_order_sync import get_order_refund_state, is_terminal_order_cancellation
+                refund_rows = (await db.execute(select(ManualBuild).where(
+                    ManualBuild.status == "sold",
+                    ManualBuild.ebay_order_id.is_not(None),
+                ))).scalars().all()
+                result["sold_orders_refund_checked"] = len(refund_rows)
+                for build in refund_rows:
+                    try:
+                        state = await get_order_refund_state(
+                            build.ebay_order_id,
+                            environment=settings.ebay_listing_environment,
+                            db=db,
+                        )
+                        if is_terminal_order_cancellation(state):
+                            signature = f"cancelled:{state['cancel_state']}"
+                            prior_cancel = (await db.execute(select(ListingPublishEvent).where(
+                                ListingPublishEvent.event_type == "ebay_order_cancelled",
+                                ListingPublishEvent.event_metadata["build_id"].as_integer() == build.id,
+                                ListingPublishEvent.event_metadata["order_id"].as_string() == build.ebay_order_id,
+                            ).limit(1))).scalar_one_or_none()
+                            if not prior_cancel:
+                                channel_row = (await db.execute(select(ChannelListing).where(
+                                    ChannelListing.manual_build_id == build.id,
+                                    ChannelListing.channel.in_(("ebay_uk", "ebay")),
+                                ).order_by(ChannelListing.id.desc()).limit(1))).scalars().first()
+                                if channel_row is None:
+                                    channel_row = ChannelListing(
+                                        manual_build_id=build.id, channel="ebay_uk", status="sold",
+                                        external_listing_id=build.ebay_listing_id,
+                                        listing_url=build.ebay_listing_url,
+                                    )
+                                    db.add(channel_row)
+                                    await db.flush()
+                                dispatched = build.dispatch_status in {"dispatched", "delivered"}
+                                db.add(ListingPublishEvent(
+                                    channel_listing_id=channel_row.id,
+                                    event_type="ebay_order_cancelled",
+                                    message=("eBay confirmed the order was cancelled after dispatch; owner review is required."
+                                        if dispatched else "eBay confirmed the order was cancelled; the build is available for review."),
+                                    event_metadata={"build_id": build.id, "order_id": build.ebay_order_id,
+                                        "cancel_state": state["cancel_state"], "source": "ebay_order_api",
+                                        "dispatch_status": build.dispatch_status},
+                                ))
+                                if not dispatched:
+                                    build.status = "built"
+                                    build.ebay_listing_status = "ended"
+                                    build.ebay_listing_end_reason = "order_cancelled"
+                                    build.ebay_listing_status_checked_at = datetime.utcnow()
+                                    channel_row.status = "ended"
+                                    from app.services.inventory_lifecycle import record_sale_cancellation
+                                    await record_sale_cancellation(db, build, source="ebay_order_api")
+                                    if build.ebay_listing_id and str(build.ebay_listing_id).isdecimal():
+                                        from app.services.ebay_trading_api import get_item_status
+                                        try:
+                                            remote = await get_item_status(build.ebay_listing_id, access_token,
+                                                settings.ebay_listing_environment)
+                                            remote_status = str(remote.get("listing_status") or "").lower()
+                                            if remote_status in {"active", "started"}:
+                                                build.ebay_listing_status = "active"
+                                                build.status = "listed"
+                                                build.ebay_listing_end_reason = None
+                                                if channel_row:
+                                                    channel_row.status = "published"
+                                            elif remote_status in {"ended", "completed"}:
+                                                build.ebay_listing_status = "ended"
+                                                if channel_row:
+                                                    channel_row.status = "ended"
+                                            else:
+                                                build.ebay_listing_status = "unknown"
+                                            build.ebay_listing_status_checked_at = datetime.utcnow()
+                                        except Exception as exc:
+                                            log.warning("ebay_sales_tracker.cancelled_listing_check_failed",
+                                                build_id=build.id, error=str(exc))
+                                    result.setdefault("orders_cancelled", 0)
+                                    result["orders_cancelled"] += 1
+                                else:
+                                    result.setdefault("order_cancellations_needing_review", 0)
+                                    result["order_cancellations_needing_review"] += 1
+                            continue
+                        refunds = state["refunds"]
+                        signature = state["refund_signature"] or state["order_payment_status"]
+                        if not refunds and state["order_payment_status"] not in {"FULLY_REFUNDED", "PARTIALLY_REFUNDED"}:
+                            continue
+                        if not signature:
+                            continue
+                        prior = (await db.execute(select(ListingPublishEvent).where(
+                            ListingPublishEvent.event_type == "refund_detected",
+                            ListingPublishEvent.event_metadata["build_id"].as_integer() == build.id,
+                            ListingPublishEvent.event_metadata["order_id"].as_string() == build.ebay_order_id,
+                            ListingPublishEvent.event_metadata["refund_signature"].as_string() == signature,
+                        ).limit(1))).scalar_one_or_none()
+                        if prior:
+                            continue
+                        channel_row = (await db.execute(select(ChannelListing).where(
+                            ChannelListing.manual_build_id == build.id,
+                            ChannelListing.channel.in_(("ebay_uk", "ebay")),
+                        ).order_by(ChannelListing.id.desc()).limit(1))).scalars().first()
+                        if channel_row is None:
+                            channel_row = ChannelListing(
+                                manual_build_id=build.id,
+                                channel="ebay_uk",
+                                status="sold",
+                                external_listing_id=build.ebay_listing_id,
+                                listing_url=build.ebay_listing_url,
+                            )
+                            db.add(channel_row)
+                            await db.flush()
+                        refund_amounts = [
+                            refund.get("amount") or refund.get("refundAmount") or {}
+                            for refund in refunds
+                        ]
+                        db.add(ListingPublishEvent(
+                            channel_listing_id=channel_row.id,
+                            event_type="refund_detected",
+                            message="eBay reports a completed refund for this sold order. Owner review is required before changing availability or relisting.",
+                            event_metadata={
+                                "build_id": build.id,
+                                "order_id": build.ebay_order_id,
+                                "listing_id": str(build.ebay_listing_id or channel_row.external_listing_id or ""),
+                                "refund_signature": signature,
+                                "order_payment_status": state["order_payment_status"],
+                                "cancel_state": state["cancel_state"],
+                                "refunds": [
+                                    {
+                                        "amount": amount.get("value"),
+                                        "currency": amount.get("currency"),
+                                        "refund_id": refund.get("refundId") or refund.get("refundReferenceId"),
+                                        "refund_date": refund.get("refundDate"),
+                                    }
+                                    for refund, amount in zip(refunds, refund_amounts)
+                                ],
+                            },
+                        ))
+                        result.setdefault("refunds_detected", 0)
+                        result["refunds_detected"] += 1
+                    except Exception as exc:
+                        log.warning("ebay_sales_tracker.refund_check_failed", build_id=build.id, error=str(exc))
+
+                for build in sold_manual_rows:
+                    try:
+                        previous_id = build.ebay_listing_id
+                        state = await reconcile_manual_build_listing(
+                            build, db, force=True, access_token=access_token,
+                            environment=settings.ebay_listing_environment,
+                        )
+                        if state == "active" and build.ebay_listing_id != previous_id:
+                            result["manual_builds_changed"] += 1
+                    except Exception as exc:
+                        log.warning("ebay_sales_tracker.sold_relist_reconcile_failed",
+                            build_id=build.id, error=str(exc))
 
                 await db.commit()
 

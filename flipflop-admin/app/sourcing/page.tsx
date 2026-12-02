@@ -3,11 +3,13 @@
 import { memo, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { RefreshCw, BarChart3, Gem, Flame, Loader2, Clock, CheckCircle2, AlertTriangle, MinusCircle, Timer, Info, X, History } from "lucide-react";
+import { RefreshCw, BarChart3, Gem, Flame, Loader2, Clock, CheckCircle2, AlertTriangle, MinusCircle, Timer, X, History } from "lucide-react";
 import PixelCard from "../../components/ui/PixelCard";
 import { VendorLogo } from "../../components/VendorLogo";
 import { PriceHistorySparkline } from "../../components/listings/PriceHistorySparkline";
 import { api, MarketSnapshot } from "@/lib/api";
+import { normalizeScoredListingsResponse } from "@/lib/scored-listings-response";
+import { loadSourcingRefresh } from "@/lib/sourcing-refresh";
 import { fuzzyMatches } from "@/lib/fuzzy";
 import { VENDOR_ORDER, VENDOR_META, canonicalVendorKey } from "@/lib/vendors";
 import {
@@ -19,6 +21,7 @@ import {
   YAxis,
   ZAxis,
   CartesianGrid,
+  ReferenceLine,
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
@@ -45,9 +48,17 @@ interface Listing {
   market_lower_price?: number | null;
   market_median_price?: number | null;
   market_upper_price?: number | null;
+  market_lower_url?: string | null;
+  market_upper_url?: string | null;
   pct_offset?: number | null;
-  watch_count?: number | null;
-  best_offer_enabled?: boolean;
+  amazon_bestseller_rank?: number | null;
+  amazon_bestseller_list?: string | null;
+  amazon_bestseller_category?: string | null;
+  amazon_bestseller_captured_at?: string | null;
+  performance_rank?: number | null;
+  performance_peer_count?: number | null;
+  performance_percentile?: number | null;
+  performance_status?: string | null;
   classification: string;
   deal_score: number;
   confidence: string;
@@ -58,6 +69,11 @@ interface Listing {
   conservative_resale_price?: number | null;
   market_confidence?: number | null;
   market_sample_size?: number | null;
+  active_listing_count?: number | null;
+  sold_listing_count?: number | null;
+  review_average_rating?: number | null;
+  review_count?: number | null;
+  sell_through_rate_pct?: number | null;
   market_source_diversity?: number | null;
   market_spread_pct?: number | null;
   liquidity_score?: number | null;
@@ -75,12 +91,15 @@ interface Listing {
 }
 
 interface GemData {
+  id: number;
   title: string;
   price: number;
+  market_median_price?: number | null;
   seller?: string;
   condition: string;
   url: string;
   image_url?: string | null;
+  image_urls?: string[];
   cpu?: string | null;
   category?: string;
 }
@@ -113,6 +132,10 @@ interface ScanProgress {
   cpkFailedCount?: number;
   marketPricedCount: number; // Listings with non-null market price
   classifiedCount: number;   // Listings with classification (GEM, SUPER_GEM, etc)
+  eligibleScoreCount?: number; // Market-priced listings with an eligible score
+  ineligibleScoreCount?: number; // Market-priced listings with a terminal ineligible score
+  gemCount?: number;
+  superGemCount?: number;
   processedPercent: number;  // % through full pipeline
   excludedAuctionCount: number;
   byVendor: Record<string, number>;
@@ -127,7 +150,19 @@ interface ScanProgress {
   configuredVendors?: string[];
 }
 
+function hasNoPendingGaugeWork(scan: ScanProgress): boolean {
+  const denominator = Math.max(scan.eligibleCount ?? scan.totalListings ?? 0, scan.ingestedCount ?? 0);
+  return denominator > 0 &&
+    scan.ingestedCount >= denominator &&
+    scan.cpkAssignedCount >= scan.ingestedCount &&
+    scan.marketPricedCount >= scan.cpkAssignedCount &&
+    (scan.eligibleScoreCount ?? 0) + (scan.ineligibleScoreCount ?? 0) >= scan.marketPricedCount;
+}
+
 interface PipelineStatusResponse {
+  runId?: string | null;
+  completedSweepRequestedAt?: string | null;
+  pendingSweepRequestedAt?: string | null;
   activeScans: ScanProgress[];
   recentHistory: Array<{ query: string; total_listings: number; ingested_count: number; elapsed_s: number; failed: boolean }>;
   binPricesCount: number;
@@ -142,6 +177,11 @@ interface PipelineStatusResponse {
     cpkAssignedCount: number;
     marketPricedCount: number;
     classifiedCount: number;
+  };
+  scanLock?: {
+    state: "idle" | "waiting" | "held";
+    holderEnvironment: "DEV" | "LIVE" | null;
+    expiresAt: string | null;
   };
 }
 
@@ -220,7 +260,11 @@ function coalesceScansBySearchId(scans: ScanProgress[]): ScanProgress[] {
     existing.ingestedNewCount += scan.ingestedNewCount;
     existing.cpkAssignedCount += scan.cpkAssignedCount;
     existing.marketPricedCount += scan.marketPricedCount;
-    existing.classifiedCount += scan.classifiedCount;
+  existing.classifiedCount += scan.classifiedCount;
+  existing.eligibleScoreCount = (existing.eligibleScoreCount ?? 0) + (scan.eligibleScoreCount ?? 0);
+  existing.ineligibleScoreCount = (existing.ineligibleScoreCount ?? 0) + (scan.ineligibleScoreCount ?? 0);
+    existing.gemCount = (existing.gemCount ?? 0) + (scan.gemCount ?? 0);
+    existing.superGemCount = (existing.superGemCount ?? 0) + (scan.superGemCount ?? 0);
     existing.excludedAuctionCount += scan.excludedAuctionCount;
     existing.isComplete = existing.isComplete && scan.isComplete;
     const configuredVendors = Array.from(new Set([
@@ -235,7 +279,7 @@ function coalesceScansBySearchId(scans: ScanProgress[]): ScanProgress[] {
 // Small circular gauge -- replaces the earlier linear progress bars per
 // request. `value`/`max` drive the sweep angle; the label underneath gives
 // the raw fraction since a gauge alone can't show absolute counts.
-function Gauge({ value, max, failed = 0, skipped = 0, label, color }: { value: number; max: number; failed?: number; skipped?: number; label: string; color: string }) {
+function Gauge({ value, max, failed = 0, skipped = 0, skippedStart, displayValue, label, color }: { value: number; max: number; failed?: number; skipped?: number; skippedStart?: number; displayValue?: number; label: string; color: string }) {
   const patternId = `gauge-hatch-${useId().replace(/:/g, "")}`;
   const safeMax = Math.max(max, 0);
   const successful = Math.min(Math.max(value, 0), safeMax);
@@ -244,64 +288,159 @@ function Gauge({ value, max, failed = 0, skipped = 0, label, color }: { value: n
     Math.max(skipped, 0),
     Math.max(safeMax - successful - failedCount, 0),
   );
-  const pct = safeMax > 0 ? (successful / safeMax) * 100 : 0;
+  // Percentage is successful output only. Failed/unavailable work is shown
+  // separately as patterned segments; empty track space remains pending.
+  const reportedValue = Math.min(Math.max(displayValue ?? value, 0), safeMax);
+  const pct = safeMax > 0 ? (reportedValue / safeMax) * 100 : 0;
   const radius = 24;
   const circumference = 2 * Math.PI * radius;
+  // Successful output and current-stage failures share the full gauge width.
+  // Upstream-blocked work is intentionally a separate, skinny solid line so
+  // it cannot be confused with a failure of the current stage.
+  const gaugeStrokeWidth = 7.5;
   const successfulLength = circumference * (successful / (safeMax || 1));
   const failedLength = circumference * (failedCount / (safeMax || 1));
   const skippedLength = circumference * (skippedCount / (safeMax || 1));
+  // Upstream failures start where the preceding stage stopped. They are
+  // drawn as a thin proportional arc so the next gauge carries forward the
+  // exact amount of work that could not reach it.
+  const skippedStartCount = Math.min(Math.max(skippedStart ?? successful, 0), safeMax);
+  const skippedStartLength = circumference * (skippedStartCount / (safeMax || 1));
   return (
     <div className="flex flex-col items-center justify-center">
-      <svg width={60} height={60} viewBox="0 0 60 60">
+      <svg width={60} height={60} viewBox="0 0 60 60" className="drop-shadow-[1px_2px_1px_rgba(2,6,23,0.9)]">
         <defs>
+          <linearGradient id={`${patternId}-gradient`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={color} stopOpacity="0.72" />
+            <stop offset="38%" stopColor="#ffffff" stopOpacity="0.58" />
+            <stop offset="62%" stopColor={color} stopOpacity="1" />
+            <stop offset="100%" stopColor="#020617" stopOpacity="0.38" />
+          </linearGradient>
           <pattern id={patternId} width="4" height="4" patternUnits="userSpaceOnUse">
             <rect width="4" height="4" fill="#334155" opacity="0.55" />
             <circle cx="2" cy="2" r="0.7" fill={color} opacity="0.9" />
           </pattern>
         </defs>
-        <circle cx={30} cy={30} r={radius} stroke="#1e293b" strokeWidth={6} fill="none" />
+        <circle cx={30} cy={30} r={radius} stroke="#334155" strokeWidth={3} fill="none" />
         {successfulLength > 0 && (
           <circle
-            cx={30} cy={30} r={radius} stroke={color} strokeWidth={6} fill="none"
+            cx={30} cy={30} r={radius} stroke={`url(#${patternId}-gradient)`} strokeWidth={gaugeStrokeWidth} fill="none"
             strokeDasharray={`${successfulLength} ${circumference - successfulLength}`}
-            strokeDashoffset={0} strokeLinecap="round" transform="rotate(-90 30 30)"
+            strokeDashoffset={0} strokeLinecap="butt" transform="rotate(-90 30 30)"
             className="transition-all duration-500"
           />
         )}
         {failedLength > 0 && (
           <circle
-            cx={30} cy={30} r={radius} stroke={`url(#${patternId})`} strokeWidth={6} fill="none"
+            cx={30} cy={30} r={radius} stroke={`url(#${patternId})`} strokeWidth={gaugeStrokeWidth} fill="none"
             strokeDasharray={`${failedLength} ${circumference - failedLength}`}
-            strokeDashoffset={-successfulLength} strokeLinecap="round" transform="rotate(-90 30 30)"
-            className="transition-all duration-500"
-          />
-        )}
-        {skippedLength > 0 && (
-          <circle
-            cx={30} cy={30} r={radius} stroke={color} strokeWidth={2} fill="none" opacity="0.75"
-            strokeDasharray={`${skippedLength} ${circumference - skippedLength}`}
-            strokeDashoffset={-(successfulLength + failedLength)} strokeLinecap="round" transform="rotate(-90 30 30)"
+            strokeDashoffset={-successfulLength} strokeLinecap="butt" transform="rotate(-90 30 30)"
             className="transition-all duration-500"
           />
         )}
         {failedLength > 0 && (
           <line
-            x1={30} y1={2} x2={30} y2={10} stroke="#0f172a" strokeWidth={1.5}
+            x1={30} y1={1.5} x2={30} y2={11.5} stroke="#020617" strokeWidth={1}
             transform={`rotate(${(successfulLength / circumference) * 360} 30 30)`}
           />
         )}
         {skippedLength > 0 && (
-          <line
-            x1={30} y1={2} x2={30} y2={10} stroke="#0f172a" strokeWidth={1.5}
-            transform={`rotate(${((successfulLength + failedLength) / circumference) * 360} 30 30)`}
+          <circle
+            cx={30} cy={30} r={radius} stroke={color} strokeWidth={2} fill="none"
+            strokeDasharray={`${skippedLength} ${circumference - skippedLength}`}
+            strokeDashoffset={-skippedStartLength} strokeLinecap="butt"
+            transform="rotate(-90 30 30)"
+            className="transition-all duration-500"
           />
         )}
         <text x={30} y={34} textAnchor="middle" className="fill-slate-100 text-[12px] font-semibold">
           {Math.round(pct)}%
         </text>
       </svg>
-      <div className="text-[11px] text-slate-400 -mt-1 text-center">{label}</div>
-      <div className="text-[11px] text-slate-300 text-center">{value}/{max}</div>
+      <div className="text-[11px] text-white mt-1 text-center">{label}</div>
+      <div className="text-[11px] text-slate-300 text-center">{reportedValue}/{max}</div>
+    </div>
+  );
+}
+
+function ScoresGauge({ eligible, ineligible, upstreamFailures, upstreamFailureStart, max }: {
+  eligible: number;
+  ineligible: number;
+  upstreamFailures: number;
+  upstreamFailureStart: number;
+  max: number;
+}) {
+  const id = useId().replace(/:/g, "");
+  const safeMax = Math.max(max, 0);
+  const radius = 24;
+  const circumference = 2 * Math.PI * radius;
+  // The thick band shows score outcomes. Eligible classifications are solid;
+  // ineligible classifications remain visible as a patterned segment.
+  const rawSegments = [
+    { value: eligible, dotted: false, label: "eligible scores" },
+    { value: ineligible, dotted: true, label: "ineligible scores" },
+  ];
+  let allocated = 0;
+  const segments = rawSegments.map((segment) => {
+    const value = Math.min(Math.max(segment.value, 0), Math.max(safeMax - allocated, 0));
+    allocated += value;
+    return { ...segment, value };
+  });
+  const upstreamFailureCount = Math.min(
+    Math.max(upstreamFailures, 0),
+    Math.max(safeMax - Math.min(Math.max(upstreamFailureStart, 0), safeMax), 0),
+  );
+  const upstreamFailureStartLength = circumference * (
+    Math.min(Math.max(upstreamFailureStart, 0), safeMax) / (safeMax || 1)
+  );
+  const pct = safeMax > 0 ? (segments[0].value / safeMax) * 100 : 0;
+  let offset = 0;
+
+  return (
+    <div className="flex flex-col items-center justify-center">
+      <svg width={60} height={60} viewBox="0 0 60 60" className="drop-shadow-[1px_2px_1px_rgba(2,6,23,0.9)]" aria-label={`Scores: ${Math.round(pct)}% eligible`}>
+        <title>{[
+          ...segments.map((segment) => `${segment.label}: ${segment.value}`),
+          `upstream failures: ${upstreamFailureCount}`,
+        ].join(", ")}</title>
+        <defs>
+          {/* Keep the successful Scores arc visually identical to the other
+              gauges: a bright highlight over its semantic base colour gives
+              the ring its raised, 3D appearance. */}
+          <linearGradient id={`${id}-eligible-gradient`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ec4899" stopOpacity="0.72" />
+            <stop offset="38%" stopColor="#ffffff" stopOpacity="0.58" />
+            <stop offset="62%" stopColor="#ec4899" stopOpacity="1" />
+            <stop offset="100%" stopColor="#020617" stopOpacity="0.38" />
+          </linearGradient>
+          {segments.map((segment, index) => segment.dotted ? (
+            <pattern key={index} id={`${id}-dot-${index}`} width="4" height="4" patternUnits="userSpaceOnUse">
+              <rect width="4" height="4" fill="#334155" opacity="0.55" />
+              <circle cx="2" cy="2" r="0.7" fill="#ec4899" opacity="0.95" />
+            </pattern>
+          ) : null)}
+        </defs>
+        <circle cx={30} cy={30} r={radius} stroke="#334155" strokeWidth={3} fill="none" />
+        {segments.map((segment, index) => {
+          const length = circumference * (segment.value / (safeMax || 1));
+          const start = offset;
+          offset += length;
+          return length > 0 ? <circle key={segment.label} cx={30} cy={30} r={radius}
+            stroke={segment.dotted ? `url(#${id}-dot-${index})` : `url(#${id}-eligible-gradient)`}
+            strokeWidth={7.5} fill="none" strokeDasharray={`${length} ${circumference - length}`}
+            strokeDashoffset={-start} strokeLinecap="butt" transform="rotate(-90 30 30)"
+            className="transition-all duration-500" /> : null;
+        })}
+        {upstreamFailureCount > 0 && (
+          <circle cx={30} cy={30} r={radius} stroke="#ec4899" strokeWidth={2} fill="none"
+            strokeDasharray={`${circumference * (upstreamFailureCount / (safeMax || 1))} ${circumference}`}
+            strokeDashoffset={-upstreamFailureStartLength} strokeLinecap="butt"
+            transform="rotate(-90 30 30)" className="transition-all duration-500" />
+        )}
+        <text x={30} y={34} textAnchor="middle" className="fill-slate-100 text-[12px] font-semibold">{Math.round(pct)}%</text>
+      </svg>
+      <div className="text-[11px] text-white mt-1 text-center">Scores</div>
+      <div className="text-[11px] text-slate-300 text-center">{segments[0].value}/{max}</div>
     </div>
   );
 }
@@ -324,16 +463,25 @@ function GaugeWithBreakdown({
   const radius = 24;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - pct / 100);
+  const gradientId = `gauge-gradient-${useId().replace(/:/g, "")}`;
   return (
     <div className="flex flex-col items-center justify-center">
-      <svg width={60} height={60} viewBox="0 0 60 60">
-        <circle cx={30} cy={30} r={radius} stroke="#1e293b" strokeWidth={6} fill="none" />
+      <svg width={60} height={60} viewBox="0 0 60 60" className="drop-shadow-[1px_2px_1px_rgba(2,6,23,0.9)]">
+        <defs>
+          <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={color} stopOpacity="0.72" />
+            <stop offset="38%" stopColor="#ffffff" stopOpacity="0.58" />
+            <stop offset="62%" stopColor={color} stopOpacity="1" />
+            <stop offset="100%" stopColor="#020617" stopOpacity="0.38" />
+          </linearGradient>
+        </defs>
+        <circle cx={30} cy={30} r={radius} stroke="#334155" strokeWidth={3} fill="none" />
         <circle
           cx={30}
           cy={30}
           r={radius}
-          stroke={color}
-          strokeWidth={6}
+          stroke={`url(#${gradientId})`}
+          strokeWidth={7.5}
           fill="none"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
@@ -374,11 +522,15 @@ function VendorCounter({ value }: { value: number | null }) {
 // Compact right-justified number, replaces the old full-size stat tile grid
 // -- now lives on the same header row as "Current Scan Run" and the queue
 // status bar instead of its own section further down the page.
-function MiniStat({ label, value, color }: { label: string; value: string | number; color: string }) {
+function MiniStat({ label, value, color, loading = false }: { label: string; value: string | number; color: string; loading?: boolean }) {
+  const numericValue = typeof value === "number" ? value : Number(value);
+  const formattedValue = Number.isFinite(numericValue)
+    ? numericValue.toLocaleString("en-GB", { maximumFractionDigits: 1 })
+    : value;
   return (
     <div className="text-center leading-tight">
       <div className="text-xl font-bold" style={{ color }}>
-        {value}
+        {loading ? <Loader2 size={18} className="mx-auto animate-spin" aria-label={`Loading ${label}`} /> : formattedValue}
       </div>
       <div className="text-xs text-slate-400 whitespace-nowrap">{label}</div>
     </div>
@@ -394,14 +546,22 @@ function formatElapsedTime(seconds: number): string {
   return `${secs}s`;
 }
 
-function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null }) {
+function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStatus: QueueStatus | null; marketSnapshot: MarketSnapshot | null; enabled: boolean }) {
   const [status, setStatus] = useState<PipelineStatusResponse | null>(null);
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [clientElapsed, setClientElapsed] = useState(0);
   const [displayedScans, setDisplayedScans] = useState<ScanProgress[]>([]);
+  const [latestRun, setLatestRun] = useState<ScanRunHistory | null>(null);
+  const [scanLock, setScanLock] = useState<PipelineStatusResponse["scanLock"]>(undefined);
   const lastLiveStatus = useRef<PipelineStatusResponse | null>(null);
   const lastLiveAt = useRef(0);
   const runScans = useRef(new Map<string, ScanProgress>());
+  const displayedRunId = useRef<string | null>(null);
+  const runFirstSeenAt = useRef(0);
+  const observedPendingSweepAt = useRef<string | null>(null);
+  const runWasCompleted = useRef(false);
+  const statusRequestInFlight = useRef(false);
   const runMaxima = useRef({
     binPricesCount: 0,
     soldPricesCount: 0,
@@ -412,29 +572,105 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
   });
 
   useEffect(() => {
-    const fetchStatus = async () => {
+    if (!enabled) return;
+    let cancelled = false;
+    const fetchLatestRun = async () => {
       try {
-        const [res, queueRes] = await Promise.all([
-          fetch("/api/gem-radar/pipeline-status", { cache: "no-store" }),
-          fetch("/api/gem-radar/queue-items", { cache: "no-store" }),
-        ]);
-        if (res.ok) {
-          const data = await res.json();
-          const activeScans = data.activeScans ?? [];
+        const response = await fetch("/api/gem-radar/scan-run-history?limit=1&basis=processed", {
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const runs = (await response.json()) as ScanRunHistory[];
+        if (!cancelled) setLatestRun(runs[0] ?? null);
+      } catch {
+        // The live scan panel remains useful if historical metadata is unavailable.
+      }
+    };
 
-          if (activeScans.length > 0) {
-            // A search id is reused on each scheduled sweep. A lower elapsed
-            // time is therefore an unambiguous run boundary; discard all
-            // client-side accumulators before accepting the new counters.
-            const restarted = activeScans.some((scan: ScanProgress) => {
-              const previous = runScans.current.get(scan.searchId);
-              return previous && scan.elapsedSeconds + 5 < previous.elapsedSeconds;
-            });
-            if (restarted) {
+    fetchLatestRun();
+    const interval = window.setInterval(fetchLatestRun, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [enabled]);
+
+  useEffect(() => {
+    const fetchStatus = async () => {
+      if (statusRequestInFlight.current) return;
+      statusRequestInFlight.current = true;
+      try {
+        const readStatus = async (path: string) => {
+          try {
+            const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return await response.json();
+          } catch (error) {
+            console.warn(`Pipeline refresh failed: ${path}`, error);
+            return null;
+          }
+        };
+        const [res, queueRes, lockRes] = await Promise.all([
+          readStatus("/api/gem-radar/pipeline-status"),
+          readStatus("/api/gem-radar/queue-items"),
+          readStatus("/api/gem-radar/scan-lock"),
+        ]);
+        if (res) {
+          setStatusLoaded(true);
+          const data = res;
+          const activeScans = data.activeScans ?? [];
+          const queueIsRunning = Boolean(
+            queueStatus && (queueStatus.pending > 0 || queueStatus.processing > 0),
+          );
+          if (queueIsRunning && runWasCompleted.current) {
+            runScans.current.clear();
+            displayedRunId.current = null;
+            runFirstSeenAt.current = Date.now();
+            observedPendingSweepAt.current = null;
+            runWasCompleted.current = false;
+          }
+          if (activeScans.length > 0 && runFirstSeenAt.current === 0) {
+            runFirstSeenAt.current = Date.now();
+          }
+          if (data.pendingSweepRequestedAt) {
+            observedPendingSweepAt.current = data.pendingSweepRequestedAt;
+          }
+          const sweepFinished = Boolean(
+            data.completedSweepRequestedAt &&
+            (observedPendingSweepAt.current === data.completedSweepRequestedAt ||
+              Date.parse(data.completedSweepRequestedAt) >= runFirstSeenAt.current),
+          );
+          if (sweepFinished && !queueIsRunning) runWasCompleted.current = true;
+          const completedRunIsIdle =
+            activeScans.length > 0 &&
+            !queueIsRunning &&
+            (
+              activeScans.every((scan: ScanProgress) => scan.isComplete && scan.activeSubmissions === 0) ||
+              (displayedScans.length > 0 && displayedScans.every((scan) => scan.isComplete && scan.activeSubmissions === 0))
+            );
+
+          if (activeScans.length > 0 && !completedRunIsIdle) {
+            // Search IDs are reused between sweeps. Clear the client-side
+            // monotonic accumulator only at the explicit backend sweep
+            // boundary; otherwise old Scores/Prices can exceed the new
+            // sweep's CPK count.
+            if (data.runId && (
+              (displayedRunId.current && data.runId !== displayedRunId.current) ||
+              (!displayedRunId.current && runScans.current.size > 0)
+            )) {
               runScans.current.clear();
+              runFirstSeenAt.current = Date.now();
+              observedPendingSweepAt.current = null;
               runMaxima.current = { binPricesCount: 0, soldPricesCount: 0, gemCount: 0, superGemCount: 0, avgGemScore: 0, avgSuperGemScore: 0 };
               lastLiveStatus.current = null;
             }
+            if (data.runId) displayedRunId.current = data.runId;
+            // Search IDs are reused and pipeline status can be served by a
+            // different API worker after a restart. A lower elapsed value is
+            // therefore not enough evidence of a new sweep: clearing here
+            // caused the header and vendor rows to flash back to zero while
+            // the same queue run was still active. The backend's explicit
+            // phase-two completion/reset is the authoritative run boundary.
             for (const scan of activeScans) {
               const previous = runScans.current.get(scan.searchId);
               if (!previous) {
@@ -460,19 +696,39 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
                   Number(count),
                 );
               }
+              const pipelineComplete = hasNoPendingGaugeWork({ ...previous, ...scan });
               runScans.current.set(scan.searchId, {
                 ...previous,
                 ...scan,
                 totalListings: Math.max(previous.totalListings ?? 0, scan.totalListings ?? 0),
+                discoveredCount: Math.max(previous.discoveredCount ?? 0, scan.discoveredCount ?? 0),
+                eligibleCount: Math.max(previous.eligibleCount ?? 0, scan.eligibleCount ?? 0),
                 ingestedCount: Math.max(previous.ingestedCount ?? 0, scan.ingestedCount ?? 0),
                 ingestedNewCount: Math.max(previous.ingestedNewCount ?? 0, scan.ingestedNewCount ?? 0),
                 cpkAssignedCount: Math.max(previous.cpkAssignedCount ?? 0, scan.cpkAssignedCount ?? 0),
-                marketPricedCount: Math.max(previous.marketPricedCount ?? 0, scan.marketPricedCount ?? 0),
-                classifiedCount: Math.max(previous.classifiedCount ?? 0, scan.classifiedCount ?? 0),
-                processedPercent: Math.max(previous.processedPercent ?? 0, scan.processedPercent ?? 0),
+                 cpkFailedCount: Math.max(previous.cpkFailedCount ?? 0, scan.cpkFailedCount ?? 0),
+                 marketPricedCount: Math.max(previous.marketPricedCount ?? 0, scan.marketPricedCount ?? 0),
+  classifiedCount: Math.max(previous.classifiedCount ?? 0, scan.classifiedCount ?? 0),
+  eligibleScoreCount: Math.max(previous.eligibleScoreCount ?? 0, scan.eligibleScoreCount ?? 0),
+  ineligibleScoreCount: Math.max(previous.ineligibleScoreCount ?? 0, scan.ineligibleScoreCount ?? 0),
+                 // Classification results are also monotonic within a run.
+                 // Preserve per-search GEM totals when a later poll contains
+                 // a partial/stale classification snapshot.
+                 gemCount: Math.max(previous.gemCount ?? 0, scan.gemCount ?? 0),
+                 superGemCount: Math.max(previous.superGemCount ?? 0, scan.superGemCount ?? 0),
+                 processedPercent: Math.max(previous.processedPercent ?? 0, scan.processedPercent ?? 0),
                 byVendor: mergedVendors,
                 discoveredByVendor: mergedDiscoveredVendors,
-                isComplete: previous.isComplete && scan.isComplete,
+                // Completion is monotonic within a sweep. The previous AND
+                // current expression could leave every card spinning forever
+                // after its first incomplete poll, until the whole sweep was
+                // cleared by the backend.
+                // Keep the green check tied to full stage coverage even if a
+                // backend response still uses the older queue-drained rule.
+                isComplete: pipelineComplete && (
+                  previous.isComplete || scan.isComplete ||
+                  (sweepFinished && !queueIsRunning)
+                ),
               });
             }
             const accumulatedScans = Array.from(runScans.current.values());
@@ -521,6 +777,17 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
             setStatus(accumulatedStatus);
             setClientElapsed(activeScans[0].elapsedSeconds ?? 0);
             setDisplayedScans(accumulatedScans);
+          } else if (completedRunIsIdle) {
+            // Do not keep folding late/stale snapshots into a run after all
+            // cards are complete and the durable queue is idle. The previous
+            // accumulated snapshot is the final result for this run.
+            if (lastLiveStatus.current) setStatus(lastLiveStatus.current);
+          } else if (queueIsRunning) {
+            // The queue is the durable source of truth for whether this run
+            // is still alive. A transient empty in-memory snapshot must not
+            // clear the header counters or vendor cards while submissions are
+            // still pending/processing.
+            if (lastLiveStatus.current) setStatus(lastLiveStatus.current);
           } else if (
             lastLiveStatus.current &&
             // The queue can briefly be idle between submissions, and Phase 2
@@ -546,35 +813,35 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
             }
           }
 
-          if (activeScans.length === 0 && displayedScans.length > 0) {
-            // Backend's activeScans went empty -- it already called reset_run()
-            // and archived this run into recentHistory (see pipeline_status.py).
-            // Keep the cards visible until the next run starts, but flip them to
-            // "complete" instead of leaving them frozen mid-progress: without this,
-            // a card's isComplete/activeSubmissions/percentages stay stuck at
-            // whatever they were on the LAST poll before the backend cleared its
-            // state, which reads as a stalled/hung run even though it finished.
-            setDisplayedScans((prev) =>
-              prev.some((scan) => !scan.isComplete || scan.activeSubmissions !== 0)
-                ? prev.map((scan) => ({ ...scan, isComplete: true, activeSubmissions: 0 }))
-                : prev
-            );
+          if (activeScans.length === 0 && displayedScans.length > 0 && !queueIsRunning && sweepFinished) {
+            // The sweep boundary only says the extension finished submitting
+            // listings. Keep each card's pipeline completion state: pending
+            // CPK, market-price, or score work must remain visible across the
+            // backend's in-memory reset instead of being turned green here.
+            setDisplayedScans((prev) => prev.map((scan) => ({
+              ...scan,
+              isComplete: scan.isComplete || hasNoPendingGaugeWork(scan),
+              activeSubmissions: 0,
+            })));
             setClientElapsed(0);
           }
         }
-        if (queueRes.ok) {
-          const queueData = await queueRes.json();
-          setQueueItems(queueData.items ?? []);
+        if (queueRes) {
+          setQueueItems(queueRes.items ?? []);
         }
+        if (lockRes) setScanLock(lockRes as PipelineStatusResponse["scanLock"]);
       } catch (error) {
-        console.error("Error fetching pipeline status:", error);
+        console.warn("Pipeline refresh failed; retaining the last snapshot:", error);
+      } finally {
+        statusRequestInFlight.current = false;
       }
     };
 
+    if (!enabled) return;
     fetchStatus();
-    const interval = setInterval(fetchStatus, 1000); // Update every second
+    const interval = setInterval(fetchStatus, 5000); // Avoid competing with active ingestion.
     return () => clearInterval(interval);
-  }, [displayedScans.length, queueStatus]);
+  }, [displayedScans.length, enabled, queueStatus]);
 
   useEffect(() => {
     const isProcessing = queueStatus && (queueStatus.pending > 0 || queueStatus.processing > 0);
@@ -602,14 +869,26 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
   const gemCount = status?.gemCount ?? 0;
   const avgSuperGemScore = status?.avgSuperGemScore ?? 0;
   const avgGemScore = status?.avgGemScore ?? 0;
+  const hasActiveRun = displayedScans.length > 0 || Boolean(status?.activeScans?.length);
+  const displayedListingCount = hasActiveRun
+    ? (status?.totalsAcrossActive.ingestedCount ?? 0)
+    : latestRun?.metricsKnown
+      ? (latestRun.ingestedCount || latestRun.totalListingsFound)
+      : latestRun?.totalListingsFound ?? 0;
+  const displayedSuperGemCount = hasActiveRun ? superGemCount : latestRun?.superGemCount ?? 0;
+  const displayedAvgSuperGemScore = hasActiveRun ? avgSuperGemScore : latestRun?.avgSuperGemScore ?? 0;
+  const displayedGemCount = hasActiveRun ? gemCount : latestRun?.gemCount ?? 0;
+  const displayedAvgGemScore = hasActiveRun ? avgGemScore : latestRun?.avgGemScore ?? 0;
+  const displayedBinPricesCount = hasActiveRun ? (status?.binPricesCount ?? 0) : latestRun?.binPricesCount ?? 0;
+  const displayedSoldPricesCount = hasActiveRun ? (status?.soldPricesCount ?? 0) : latestRun?.soldPricesCount ?? 0;
 
   return (
     <div className="mb-6 p-4 rounded-lg glass-panel">
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="w-64 shrink-0">
+          <div className="w-72 shrink-0">
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold text-white">Current Scan Run</h3>
+              <h3 className="text-sm font-semibold text-white">{hasActiveRun ? "Current Scan Run" : "Most Recent Scan Run"}</h3>
               {isRunning && (
                 <div className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-950/50 border border-blue-800">
                   <Clock size={12} className="text-blue-400 animate-pulse" />
@@ -618,30 +897,58 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
               )}
             </div>
             <p className="text-xs text-slate-400">
-              {displayedScans.length} search{displayedScans.length !== 1 ? "es" : ""} in this run
+              {hasActiveRun
+                ? `${displayedScans.length} search${displayedScans.length !== 1 ? "es" : ""} · latest run`
+                : latestRun
+                  ? `${latestRun.runBy} · Last updated ${new Date(latestRun.occurredAt).toLocaleString()}`
+                  : "No completed scan run is available"}
             </p>
+            <div className="mt-2">
+              <QueueStatusBar queue={queueStatus} />
+            </div>
           </div>
           <div className="flex items-center gap-4">
-            <QueueStatusBar queue={queueStatus} />
-            <MiniStat label="Listings" value={status?.totalsAcrossActive.listings ?? 0} color="#e2e8f0" />
-            <MiniStat label="SUPER GEMs" value={superGemCount} color="#fcd34d" />
-            <MiniStat label="GEMs" value={gemCount} color="#93c5fd" />
-            <MiniStat label="Avg Gem" value={avgGemScore.toFixed(1)} color="#93c5fd" />
-            <MiniStat label="Avg Super Gem" value={avgSuperGemScore.toFixed(1)} color="#fcd34d" />
-            <MiniStat label="BIN Prices" value={status?.binPricesCount ?? 0} color="#34d399" />
-            <MiniStat label="Sold Prices" value={status?.soldPricesCount ?? 0} color="#f472b6" />
+            <MiniStat label="Processed" value={displayedListingCount} color="#e2e8f0" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="SUPER GEMs" value={displayedSuperGemCount} color="#fcd34d" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="Avg Super Gem" value={displayedAvgSuperGemScore.toFixed(1)} color="#fcd34d" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="GEMs" value={displayedGemCount} color="#93c5fd" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="Avg Gem" value={displayedAvgGemScore.toFixed(1)} color="#93c5fd" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="BIN Prices" value={displayedBinPricesCount} color="#34d399" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="Sold Prices" value={displayedSoldPricesCount} color="#f472b6" loading={!statusLoaded && !marketSnapshot} />
           </div>
         </div>
 
-        {displayedScans.length === 0 ? (
-          <p className="text-xs text-slate-500">No scans to display.</p>
-        ) : (
+        {scanLock?.state === "waiting" &&
+          displayedScans.length === 0 &&
+          (queueItems.some((item) => item.status === "pending" || item.status === "processing") ||
+            Boolean(queueStatus && (queueStatus.pending > 0 || queueStatus.processing > 0))) && (
+          <div className="rounded-md border border-amber-800/70 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+            A browser workload currently holds the {scanLock.holderEnvironment ?? "shared"} scan lock. A new workload will start when that lease is released.
+          </div>
+        )}
+
+        {displayedScans.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {sortScansByDefinitionOrder(coalesceScansBySearchId(displayedScans)).map((scan) => {
             // Preserve a consistent vendor row. When configuration metadata is
             // absent, an unreported vendor gets null (rendered as an em dash),
             // not a fabricated zero.
             const searchConfiguredVendors = scan.configuredVendors;
+            // Keep the vendor row on the same population as the card totals.
+            // A queue hand-off can temporarily provide vendor observations for
+            // only the listings already persisted, while discovered/eligible
+            // includes the complete run population. Never present that partial
+            // vendor sum as if it were the full card total.
+            const discoveredTotal = Math.max(
+              scan.discoveredCount ?? scan.totalListings,
+              scan.ingestedCount,
+              0,
+            );
+            const searchTermTotal = Math.max(
+              scan.eligibleCount ?? scan.totalListings,
+              scan.ingestedCount,
+              1,
+            );
             // Render every vendor the discovery snapshot reports, not just the ones
             // in the hardcoded VENDOR_ORDER list -- a source key that isn't in
             // that list (e.g. "unknown", or a newly-scraped marketplace not
@@ -649,11 +956,23 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
             // The card total is the discovered/eligible population, so use the
             // matching discovered-by-vendor snapshot here. The processed
             // byVendor counts remain available to the gauges' numerators.
-            const vendorCounts = Object.entries(scan.discoveredByVendor ?? scan.byVendor ?? {}).reduce<Record<string, number>>((acc, [vendor, count]) => {
+            // Prefer the run-scoped discovery snapshot, but fall back to the
+            // processed vendor totals when that snapshot is present but
+            // temporarily empty during the hand-off between submissions.
+            const discoveredVendorCounts = scan.discoveredByVendor ?? {};
+            const vendorSource = Object.keys(discoveredVendorCounts).length > 0
+              ? discoveredVendorCounts
+              : (scan.byVendor ?? {});
+            const vendorCounts = Object.entries(vendorSource).reduce<Record<string, number>>((acc, [vendor, count]) => {
               const key = canonicalVendorKey(vendor);
               acc[key] = (acc[key] ?? 0) + Number(count);
               return acc;
             }, {});
+            const reportedVendorTotal = Object.values(vendorCounts).reduce((sum, count) => sum + count, 0);
+            const unattributedVendorCount = Math.max(discoveredTotal - reportedVendorTotal, 0);
+            if (unattributedVendorCount > 0) {
+              vendorCounts.unknown = (vendorCounts.unknown ?? 0) + unattributedVendorCount;
+            }
             const knownVendorEntries = VENDOR_ORDER
               .filter((v) => !searchConfiguredVendors || searchConfiguredVendors.includes(v))
               .map((v): [string, number | null] => [
@@ -674,52 +993,44 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
               .filter(([, count]) => count != null && count > 0);
             // Discovery is the user-facing search-term total. Processing
             // gauges use only eligible (non-auction) ads as their denominator.
-            const discoveredTotal = Math.max(
-              scan.discoveredCount ?? scan.totalListings,
-              scan.ingestedCount,
-              0,
-            );
-            const searchTermTotal = Math.max(
-              scan.eligibleCount ?? scan.totalListings,
-              scan.ingestedCount,
-              1,
-            );
             const { isComplete } = scan;
-            const awaitingFinalScoring =
-              !isComplete &&
-              scan.activeSubmissions === 0 &&
-              scan.ingestedCount > 0 &&
-              scan.cpkAssignedCount >= scan.ingestedCount;
             // Only mark deficits as failed after the scan reaches a terminal
             // state. Before then, the same space represents work still in
             // flight and remains an empty track segment.
             const failedIngested = isComplete ? Math.max(searchTermTotal - scan.ingestedCount, 0) : 0;
-            const failedCpk = Math.min(
-              scan.cpkFailedCount ?? 0,
-              Math.max(searchTermTotal - scan.cpkAssignedCount, 0),
-            );
-            // A CPK-assigned listing with no settled market price is already
-            // known to be unmatched. It may become priced later if another
-            // comparable listing settles the same CPK, so this dotted segment
-            // can legitimately shrink while the scan is still running.
-            const failedMarketPrices = Math.max(
-              scan.cpkAssignedCount - scan.marketPricedCount,
-              0,
-            );
-            // There is no separate scoring-failure counter yet. A missing
-            // classification therefore stays blank (pending) until the API
-            // can distinguish a failed scoring attempt from phase-two work
-            // that has not run.
-            const failedScores = 0;
+            // At completion, every eligible item absent from the successful
+            // CPK total is a terminal CPK failure. Relying on the explicit
+            // failure counter alone leaves a false blank gap in the ring.
+            const failedCpk = isComplete
+              ? Math.min(
+                Math.max(scan.cpkFailedCount ?? 0, searchTermTotal - scan.cpkAssignedCount),
+                Math.max(searchTermTotal - scan.cpkAssignedCount, 0),
+              )
+              : Math.min(
+                scan.cpkFailedCount ?? 0,
+                Math.max(searchTermTotal - scan.cpkAssignedCount, 0),
+              );
+            // A CPK-assigned listing without a settled price is still pending;
+            // it can settle on a later sighting. Leave it as an empty gauge
+            // segment instead of painting it as a terminal failure.
+            const failedMarketPrices = isComplete
+              ? Math.max(scan.cpkAssignedCount - scan.marketPricedCount, 0)
+              : 0;
+            // Keep upstream failures as the outlined/skipped segment at the
+            // next stage; they were never eligible for that stage. The
+            // current stage's own terminal failures use the patterned
+            // segment. Anything else remains an empty pending gap.
             const skippedCpk = failedIngested;
-            const skippedMarketPrices = Math.min(
-              failedIngested + failedCpk,
-              Math.max(searchTermTotal - scan.marketPricedCount - failedMarketPrices, 0),
-            );
-            const skippedScores = Math.min(
-              failedIngested + failedCpk,
-              Math.max(searchTermTotal - scan.classifiedCount - failedScores, 0),
-            );
+            const successfulScores = scan.eligibleScoreCount ?? 0;
+            // Only scores on market-priced listings reached this stage.
+            // classifiedCount also includes listings rejected upstream, so it
+            // cannot be used for the Scores dotted segment or it eats the
+            // thin line carrying CPK and M Prices failures forward.
+            const ineligibleScores = scan.ineligibleScoreCount ?? 0;
+            // Preserve the positions of the upstream dotted arcs: M Prices
+            // failures start after priced listings, then CPK failures follow.
+            const scoreUpstreamFailures = failedMarketPrices + failedCpk;
+            const scoreUpstreamStart = scan.marketPricedCount;
 
             return (
               <PixelCard key={scan.searchId || scan.query} variant={isComplete ? "emerald" : "default"}>
@@ -729,49 +1040,50 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
                       <div className="text-sm font-semibold text-slate-100 truncate" title={scan.query}>
                         {stripNegations(scan.query)}
                       </div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {isComplete
-                          ? "Phase 1 complete — final scoring follows queue drain"
-                          : awaitingFinalScoring
-                            ? "Waiting for the sweep to finish before final scoring"
-                            : `${scan.activeSubmissions} page${scan.activeSubmissions !== 1 ? "s" : ""} in flight`}{" "}
-                        • {scan.elapsedSeconds}s
-                        {scan.excludedAuctionCount > 0 && <> • {scan.excludedAuctionCount} auctions excl.</>}
-                      </div>
-                      <div
-                        className="text-[11px] font-medium text-green-400"
-                        title="New listings ingested this run (not a dupe of a previous run)"
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {typeof scan.superGemCount === "number" && scan.superGemCount > 0 && (
+                        <span className="text-base font-bold text-amber-300 leading-none" title="Super Gems">
+                          SG {scan.superGemCount}
+                        </span>
+                      )}
+                      {typeof scan.gemCount === "number" && scan.gemCount > 0 && (
+                        <span className="text-base font-bold text-blue-300 leading-none" title="Gems">
+                          G {scan.gemCount}
+                        </span>
+                      )}
+                      <span
+                        className="text-base font-bold text-green-400 leading-none"
+                        title="New listings ingested this run (not a duplicate of a previous run)"
                       >
                         +{scan.ingestedNewCount}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {discoveredTotal.toLocaleString()} discovered · {searchTermTotal.toLocaleString()} eligible
-                      </div>
+                      </span>
+                      <span
+                        title={isComplete ? "Complete" : scan.ingestedCount === 0 ? "Not started" : "Processing"}
+                      >
+                        {isComplete ? (
+                          <CheckCircle2 size={18} className="text-emerald-400" />
+                        ) : scan.ingestedCount === 0 ? (
+                          <MinusCircle size={18} className="text-slate-500" />
+                        ) : (
+                          <Loader2 size={18} className="text-blue-400 animate-spin" />
+                        )}
+                      </span>
                     </div>
-                    <span
-                      className="shrink-0"
-                      title={isComplete ? "Complete" : scan.ingestedCount === 0 ? "Not started" : "Processing"}
-                    >
-                      {isComplete ? (
-                        <CheckCircle2 size={15} className="text-emerald-400" />
-                      ) : scan.ingestedCount === 0 ? (
-                        <MinusCircle size={15} className="text-slate-500" />
-                      ) : (
-                        <Loader2 size={15} className="text-blue-400 animate-spin" />
-                      )}
-                    </span>
                   </div>
 
                   <div className="flex justify-center gap-3">
-                    {/* Keep one denominator across every stage so the raw
-                        fractions describe the same scan population. CPK,
-                        market pricing, and scoring are subsets of eligible
-                        listings; using the previous stage as max made a
-                        partially processed run look complete downstream. */}
+                    {/* Every gauge is measured against this run's ingested population. */}
                     <Gauge value={scan.ingestedCount} max={searchTermTotal} failed={failedIngested} label="Ingested" color="#8b5cf6" />
-                    <Gauge value={scan.cpkAssignedCount} max={searchTermTotal} failed={failedCpk} skipped={skippedCpk} label="CPK" color="#10b981" />
-                    <Gauge value={scan.marketPricedCount} max={searchTermTotal} failed={failedMarketPrices} skipped={skippedMarketPrices} label="M Prices" color="#f59e0b" />
-                    <Gauge value={scan.classifiedCount} max={searchTermTotal} failed={failedScores} skipped={skippedScores} label="Scores" color="#ec4899" />
+                    <Gauge value={scan.cpkAssignedCount} max={searchTermTotal} failed={failedCpk} skipped={skippedCpk} skippedStart={scan.ingestedCount} label="CPK" color="#10b981" />
+                    <Gauge value={scan.marketPricedCount} max={searchTermTotal} failed={failedMarketPrices} skipped={failedIngested + failedCpk} skippedStart={scan.cpkAssignedCount} label="M Prices" color="#f59e0b" />
+                    <ScoresGauge
+                      eligible={successfulScores}
+                      ineligible={ineligibleScores}
+                      upstreamFailures={scoreUpstreamFailures}
+                      upstreamFailureStart={scoreUpstreamStart}
+                      max={searchTermTotal}
+                    />
                   </div>
 
                   {vendorEntries.length > 0 && (
@@ -803,29 +1115,30 @@ function PipelineDashboard({ queueStatus }: { queueStatus: QueueStatus | null })
 // Scan Run" panel above, which this sits beside). Same categories, same
 // MiniStat visual language, deliberately so the two read as a matched pair:
 // "what just happened" vs "where things stand right now".
-function MarketSnapshotPanel({ snapshot }: { snapshot: MarketSnapshot | null }) {
+function MarketSnapshotPanel({ snapshot, loading, retrying }: { snapshot: MarketSnapshot | null; loading: boolean; retrying: boolean }) {
   return (
     <div className="mb-6 p-4 rounded-lg glass-panel">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="w-64 shrink-0">
           <h3 className="text-sm font-semibold text-white">Market Snapshot</h3>
-          <p className="text-xs text-slate-400">Every currently-active listing in the DB, not just this run</p>
+          <p className="text-xs text-slate-400">All active market listings across scan runs; sold and missed listings are archived</p>
         </div>
         <div className="flex items-center gap-4">
-          <MiniStat label="Listings" value={snapshot?.ingestedCount ?? 0} color="#e2e8f0" />
-          <MiniStat label="SUPER GEMs" value={snapshot?.superGemCount ?? 0} color="#fcd34d" />
-          <MiniStat label="GEMs" value={snapshot?.gemCount ?? 0} color="#93c5fd" />
-          <MiniStat label="Avg Gem" value={(snapshot?.avgGemScore ?? 0).toFixed(1)} color="#93c5fd" />
-          <MiniStat label="Avg Super Gem" value={(snapshot?.avgSuperGemScore ?? 0).toFixed(1)} color="#fcd34d" />
-          <MiniStat label="BIN Prices" value={snapshot?.binPricesCount ?? 0} color="#34d399" />
-          <MiniStat label="Sold Prices" value={snapshot?.soldPricesCount ?? 0} color="#f472b6" />
+          <MiniStat label="Listings" value={snapshot?.ingestedCount ?? 0} color="#e2e8f0" loading={loading && !snapshot} />
+          <MiniStat label="SUPER GEMs" value={snapshot?.superGemCount ?? 0} color="#fcd34d" loading={loading && !snapshot} />
+          <MiniStat label="Avg Super Gem" value={(snapshot?.avgSuperGemScore ?? 0).toFixed(1)} color="#fcd34d" loading={loading && !snapshot} />
+          <MiniStat label="GEMs" value={snapshot?.gemCount ?? 0} color="#93c5fd" loading={loading && !snapshot} />
+          <MiniStat label="Avg Gem" value={(snapshot?.avgGemScore ?? 0).toFixed(1)} color="#93c5fd" loading={loading && !snapshot} />
+          <MiniStat label="BIN Prices" value={snapshot?.binPricesCount ?? 0} color="#34d399" loading={loading && !snapshot} />
+          <MiniStat label="Sold Prices" value={snapshot?.soldPricesCount ?? 0} color="#f472b6" loading={loading && !snapshot} />
         </div>
       </div>
+      {!snapshot && retrying && <p className="mt-2 text-right text-xs text-amber-300">Snapshot is taking longer than usual; retrying automatically.</p>}
     </div>
   );
 }
 
- 
+
 // thumbnails; next/image's domain allowlist isn't worth configuring for a
 // scraper whose image hosts vary listing to listing.
 function ListingThumbnail({ src, alt, size = 40 }: { src?: string | null; alt: string; size?: number }) {
@@ -1044,6 +1357,19 @@ const GEM_SPOTLIGHT_ACCENTS = {
   orange: { label: "text-orange-300", price: "text-orange-200", ring: "ring-orange-400/30", glow: "from-orange-500/20" },
 } as const;
 
+function gemSpotlightImageUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    if (["www.scan.co.uk", "computerorbit.com", "www.computerorbit.com", "www.overclockers.co.uk", "i.ebayimg.com", "m.media-amazon.com", "images-eu.ssl-images-amazon.com", "images-na.ssl-images-amazon.com"].includes(url.hostname)) {
+      return `/api/proxy-image?url=${encodeURIComponent(url.toString())}`;
+    }
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 function GemSpotlightCard({
   gem,
   label,
@@ -1054,6 +1380,12 @@ function GemSpotlightCard({
   accent: keyof typeof GEM_SPOTLIGHT_ACCENTS;
 }) {
   const colors = GEM_SPOTLIGHT_ACCENTS[accent];
+  const imageUrls = [...new Set([...(gem.image_urls ?? []), gem.image_url].filter((url): url is string => !!url))];
+  const [imageIndex, setImageIndex] = useState(0);
+  useEffect(() => setImageIndex(0), [gem.id, gem.image_url, gem.image_urls]);
+  const imageSrc = imageUrls[imageIndex] ? gemSpotlightImageUrl(imageUrls[imageIndex]) : null;
+  const median = gem.market_median_price;
+  const medianDifference = median != null && median > 0 ? gem.price - median : null;
   return (
     <a
       href={gem.url}
@@ -1061,13 +1393,14 @@ function GemSpotlightCard({
       rel="noopener noreferrer"
       className={`group relative block aspect-square overflow-hidden rounded-2xl ring-1 ${colors.ring} shadow-lg shadow-black/40`}
     >
-      {gem.image_url ? (
+      {imageSrc ? (
         <img
-          src={gem.image_url}
+          src={imageSrc}
           alt={gem.title}
           className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           onError={(e) => {
-            (e.target as HTMLImageElement).style.display = "none";
+            if (imageIndex + 1 < imageUrls.length) setImageIndex(imageIndex + 1);
+            else (e.target as HTMLImageElement).style.display = "none";
           }}
         />
       ) : (
@@ -1081,47 +1414,38 @@ function GemSpotlightCard({
         <span className={`text-[10px] uppercase tracking-wide font-semibold ${colors.label}`}>{label}</span>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 bg-black/35 backdrop-blur-md border-t border-white/10 p-4">
+      <div className="absolute inset-x-0 bottom-0 bg-black/35 backdrop-blur-md border-t border-white/10 p-2">
         <div className="text-sm text-white truncate group-hover:underline">{gem.title.substring(0, 40)}...</div>
         {gem.cpu && <div className="text-xs text-white/70 mt-0.5 truncate">⚡ {gem.cpu}</div>}
-        <div className={`text-xl font-bold mt-1 ${colors.price}`}>£{gem.price.toFixed(2)}</div>
+        <div className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap">
+          <span className={`text-xl font-bold ${colors.price}`}>£{gem.price.toFixed(2)}</span>
+          {medianDifference != null && median != null && (
+            <span className="text-[10px] font-medium text-red-300" title={`${Math.abs(medianDifference).toFixed(0)} pounds ${medianDifference > 0 ? "above" : "below"} market median`}>
+              {medianDifference > 0 ? "↑" : medianDifference < 0 ? "↓" : "↔"} £{Math.abs(medianDifference).toFixed(0)} · {Math.abs((medianDifference / median) * 100).toFixed(0)}%
+            </span>
+          )}
+        </div>
       </div>
     </a>
   );
 }
 
-function StatsTab({ componentGems }: { componentGems?: Record<string, GemData | null> }) {
-  const [inventoryHealth, setInventoryHealth] = useState<Awaited<ReturnType<typeof api.inventory.health>> | null>(null);
-  useEffect(() => {
-    const timer = window.setTimeout(() => api.inventory.health().then(setInventoryHealth).catch(() => undefined), 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-  const componentLabels: Record<string, { label: string; emoji: string }> = {
-    cpu: { label: "Gem CPU", emoji: "⚡" },
-    gpu: { label: "Gem GPU", emoji: "🎮" },
-    motherboard: { label: "Gem Motherboard", emoji: "🔧" },
-    ssd: { label: "Gem SSD", emoji: "💿" },
-    psu: { label: "Gem PSU", emoji: "🔌" },
+function StatsTab({ componentGems, loading, retrying }: { componentGems?: Record<string, GemData | null>; loading: boolean; retrying: boolean }) {
+  const componentLabels: Record<string, { label: string; emoji: string; accent: keyof typeof GEM_SPOTLIGHT_ACCENTS }> = {
+    bundle: { label: "Gem Bundle", emoji: "💎", accent: "amber" },
+    motherboard: { label: "Gem Motherboard", emoji: "🔧", accent: "emerald" },
+    cpu: { label: "Gem CPU", emoji: "⚡", accent: "cyan" },
+    gpu: { label: "Gem GPU", emoji: "🎮", accent: "purple" },
+    ram: { label: "Gem Memory", emoji: "🧠", accent: "purple" },
+    ssd: { label: "Gem Storage", emoji: "💾", accent: "blue" },
+    cooler: { label: "Gem CPU Cooler", emoji: "❄️", accent: "blue" },
+    psu: { label: "Gem PSU", emoji: "🔌", accent: "amber" },
+    case: { label: "Gem PC Case", emoji: "🖥️", accent: "orange" },
   };
 
   return (
     <>
-      {inventoryHealth && (
-        <div className="mt-6 rounded-xl border border-cyan-300/15 bg-cyan-300/[0.035] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h3 className="text-sm font-semibold text-slate-100">Inventory-aware sourcing</h3><p className="mt-1 text-xs text-slate-500">Use these signals before buying duplicates or prioritise parts blocking active builds.</p></div>
-            <Link href="/inventory" className="cursor-pointer rounded-md border border-cyan-300/25 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-300/10">Open inventory</Link>
-          </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-4">
-            <MiniStat label="Free units" value={inventoryHealth.free_units} color="#67e8f9" />
-            <MiniStat label="Reserved units" value={inventoryHealth.reserved_units} color="#fcd34d" />
-            <MiniStat label="Builds blocked" value={inventoryHealth.build_blockers.length} color="#fb7185" />
-            <MiniStat label="Excess categories" value={inventoryHealth.excess_stock.length} color="#a78bfa" />
-          </div>
-          {inventoryHealth.build_blockers.length > 0 && <p className="mt-3 text-xs text-amber-200">Prioritise: {Array.from(new Set(inventoryHealth.build_blockers.flatMap(blocker => blocker.missing))).join(", ")}</p>}
-        </div>
-      )}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 mb-6 mt-6">
+      <div className="grid grid-cols-[repeat(9,minmax(200px,1fr))] gap-3 mb-6 mt-6 overflow-x-auto pb-1">
         {Object.keys(componentLabels).map((category) => {
           const gem = componentGems?.[category];
           return gem ? (
@@ -1129,12 +1453,16 @@ function StatsTab({ componentGems }: { componentGems?: Record<string, GemData | 
               key={category}
               gem={gem}
               label={componentLabels[category].label}
-              accent={category === "cpu" ? "cyan" : category === "gpu" ? "purple" : category === "motherboard" ? "emerald" : category === "ssd" ? "blue" : "orange"}
+              accent={componentLabels[category].accent}
             />
           ) : (
-            <div key={category} className="min-h-48 rounded-2xl border border-white/10 bg-white/[0.03] p-5 flex flex-col justify-between">
+            <div key={category} className="aspect-square min-w-0 rounded-2xl border border-white/10 bg-white/[0.03] p-3 flex flex-col justify-between">
               <span className="text-[10px] uppercase tracking-wide font-semibold text-slate-400">{componentLabels[category].label}</span>
-              <p className="text-sm text-slate-500">No qualifying gem in the current snapshot</p>
+            {loading ? (
+              <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 size={14} className="animate-spin" />{retrying ? "Still loading; retrying automatically…" : "Loading Gem snapshot…"}</p>
+            ) : (
+              <p className="text-sm text-slate-500">{category === "bundle" ? "No qualifying motherboard bundle Gem in the current snapshot" : "No qualifying gem in the current snapshot"}</p>
+            )}
             </div>
           );
         })}
@@ -1145,6 +1473,8 @@ function StatsTab({ componentGems }: { componentGems?: Record<string, GemData | 
 
 const SOURCE_LABELS: Record<string, string> = {
   ebay: "eBay",
+  vinted: "Vinted",
+  google_shopping: "Google Shopping",
   overclockers: "Overclockers",
   amazon: "Amazon",
   ebuyer: "eBuyer",
@@ -1155,6 +1485,8 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 const SOURCE_COLORS: Record<string, string> = {
   ebay: "bg-sky-600 text-white",
+  vinted: "bg-teal-700 text-white",
+  google_shopping: "bg-blue-700 text-white",
   overclockers: "bg-orange-600 text-white",
   amazon: "bg-amber-700 text-white",
   ebuyer: "bg-orange-500 text-white",
@@ -1169,6 +1501,8 @@ const SOURCE_COLORS: Record<string, string> = {
 // bundled SVG under /public if a proper wordmark is ever wanted instead.
 const SOURCE_DOMAINS: Record<string, string> = {
   ebay: "ebay.co.uk",
+  vinted: "vinted.co.uk",
+  google_shopping: "google.co.uk",
   overclockers: "overclockers.co.uk",
   amazon: "amazon.co.uk",
   ebuyer: "ebuyer.com",
@@ -1178,12 +1512,12 @@ const SOURCE_DOMAINS: Record<string, string> = {
   bargain_hardware: "bargainhardware.co.uk",
 };
 
-function SourceBadge({ source }: { source: string }) {
+function SourceBadge({ source, merchant }: { source: string; merchant?: string | null }) {
   const domain = SOURCE_DOMAINS[source];
   return (
     <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-semibold whitespace-nowrap ${SOURCE_COLORS[source] || "bg-slate-600 text-slate-200"}`}>
       {domain && (
-         
+
         <img
           src={`https://www.google.com/s2/favicons?domain=${domain}&sz=32`}
           alt=""
@@ -1196,6 +1530,11 @@ function SourceBadge({ source }: { source: string }) {
         />
       )}
       {SOURCE_LABELS[source] || source}
+      {source === "google_shopping" && merchant && (
+        <span className="ml-1 max-w-36 truncate border-l border-white/30 pl-1" title={`Merchant: ${merchant}`}>
+          {merchant}
+        </span>
+      )}
     </span>
   );
 }
@@ -1235,18 +1574,6 @@ function priceVariance(listing: Listing): { amount: number; percent: number } | 
   return { amount, percent: (amount / listing.delivered_price) * 100 };
 }
 
-function PriceVarianceCell({ listing }: { listing: Listing }) {
-  const variance = priceVariance(listing);
-  if (!variance) return <span className="text-slate-500">—</span>;
-  const positive = variance.amount >= 0;
-  const sign = positive ? "+" : "-";
-  return (
-    <span className={`font-semibold whitespace-nowrap ${positive ? "text-emerald-400" : "text-red-400"}`}>
-      {sign}£{Math.abs(variance.amount).toFixed(0)} ({sign}{Math.abs(variance.percent).toFixed(0)}%)
-    </span>
-  );
-}
-
 // The most recent scraping run represented in the currently loaded listings
 // — grouping by search_run_id rather than a timestamp-proximity threshold,
 // since listings within one run can be observed a little apart from each
@@ -1264,6 +1591,8 @@ function findLatestRunId(listings: Listing[]): string | null {
 
 type GemFilter = "all" | "SUPER_GEM" | "GEM" | "EVIDENCE_LIMITED_DEAL" | "EMERGING_OPPORTUNITY" | "OK_DEAL" | "AVERAGE_DEAL" | "POOR_DEAL" | "INSUFFICIENT_DATA" | "IDENTITY_FAILED" | "IDENTITY_PENDING" | "INELIGIBLE";
 type StockLane = "all" | "new" | "open_box" | "used";
+type SourcingFilters = { component: ComponentType; stockLane: StockLane; classification: GemFilter; title: string; sortKey: SortKey; sortDir: SortDir };
+type SourcingFacets = { total: number; categories: Record<string, number>; vendors: Record<string, { total: number; classifications: Record<string, number> }>; classifications: Record<string, number>; category_classifications: Record<string, Record<string, number>>; stock: Record<string, number> };
 
 const STOCK_LANES: { value: StockLane; label: string; description: string }[] = [
   { value: "all", label: "All stock", description: "Every retained sourcing opportunity" },
@@ -1280,7 +1609,7 @@ function stockLaneFor(listing: Listing): Exclude<StockLane, "all"> | "unknown" {
   return "unknown";
 }
 
-type SortKey = "source" | "title" | "seller" | "condition" | "price_variance" | "delivered_price" | "market_lower_price" | "market_median_price" | "market_upper_price" | "classification" | "decision" | "deal_score" | "watch_count" | "best_offer_enabled";
+type SortKey = "source" | "title" | "seller" | "condition" | "price_variance" | "delivered_price" | "market_lower_price" | "market_median_price" | "market_upper_price" | "classification" | "decision" | "deal_score" | "amazon_bestseller_rank" | "performance_rank";
 type SortDir = "asc" | "desc";
 
 const CLASSIFICATION_RANK: Record<string, number> = {
@@ -1299,7 +1628,7 @@ const CLASSIFICATION_RANK: Record<string, number> = {
 
 // Best deal to worst — shared between the filter tags and the row badge so
 // the two stay visually consistent.
-const CLASSIFICATION_BADGE_ORDER: string[] = ["SUPER_GEM", "GEM", "EVIDENCE_LIMITED_DEAL", "OK_DEAL", "AVERAGE_DEAL", "POOR_DEAL", "INSUFFICIENT_DATA", "IDENTITY_PENDING", "IDENTITY_FAILED", "INELIGIBLE"];
+const CLASSIFICATION_BADGE_ORDER: string[] = ["SUPER_GEM", "GEM", "OK_DEAL", "AVERAGE_DEAL", "POOR_DEAL", "INSUFFICIENT_DATA", "IDENTITY_PENDING", "IDENTITY_FAILED", "INELIGIBLE"];
 const CLASSIFICATION_BADGE_COLORS: Record<string, string> = {
   SUPER_GEM: "bg-amber-600 text-white",
   GEM: "bg-blue-600 text-white",
@@ -1433,13 +1762,20 @@ function StatTile({ label, value }: { label: string; value: string }) {
 }
 
 function TopListingTile({ label, listing }: { label: string; listing: Listing | null }) {
+  const currency = (value: number | null | undefined) =>
+    value == null || !Number.isFinite(value) ? "—" : `£${Math.round(value)}`;
+
   return (
     <div className="bg-slate-800 border border-slate-700 rounded-lg px-4 py-3 min-w-0">
       <div className="text-xs text-slate-400 uppercase tracking-wide truncate">{label}</div>
       {listing ? (
         <>
           <div className="text-sm font-semibold text-slate-100 truncate" title={listing.title}>{listing.title}</div>
-          <div className="text-xs text-slate-400">score {listing.deal_score.toFixed(1)} · £{listing.delivered_price.toFixed(2)}</div>
+          <div className="text-xs text-slate-400 truncate">
+            {currency(listing.delivered_price)} buy · {currency(listing.market_median_price)} median
+            {listing.sold_listing_count != null && ` · ${listing.sold_listing_count} sold`}
+            {listing.review_average_rating != null && ` · ★ ${listing.review_average_rating.toFixed(1)}${listing.review_count != null ? ` (${listing.review_count})` : ""}`}
+          </div>
         </>
       ) : (
         <div className="text-lg font-semibold text-slate-500">—</div>
@@ -1624,8 +1960,91 @@ function evidenceStatusForChart(listing: Listing): string {
   return "INSUFFICIENT_DATA";
 }
 
-function VendorStackedBarChart({ listings }: { listings: Listing[] }) {
-  const sources = [...new Set(listings.map((l) => l.source))].sort(
+function classificationTooltip(listing: Listing): string {
+  const lines = [
+    explainClassification(listing),
+    `Evidence: ${(listing.evidence_status ?? "UNKNOWN").replace(/_/g, " ")}`,
+    `Reason: ${(listing.evidence_reason ?? "—").replace(/_/g, " ")}`,
+    `Market basis: ${(listing.scoring_explanation?.market?.basis ?? "NONE").replace(/_/g, " ")}`,
+    `Comparables: ${listing.market_sample_size ?? 0}`,
+    `Market confidence: ${listing.market_confidence == null ? "—" : `${listing.market_confidence.toFixed(0)}/100`}`,
+  ];
+  if (listing.evidence_confidence) {
+    lines.push(...Object.entries(listing.evidence_confidence).map(([name, value]) =>
+      `${name.replace(/_/g, " ")}: ${Math.round(value * 100)}%`
+    ));
+  }
+  if (listing.scoring_explanation?.risk_flags?.length) {
+    lines.push(`Warnings: ${listing.scoring_explanation.risk_flags.map((flag) => flag.replace(/_/g, " ")).join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
+type PriceColumn = "listing" | "low" | "median" | "high";
+
+function priceValueForColumn(listing: Listing, column: PriceColumn): number | null {
+  if (column === "listing") return listing.delivered_price > 0 ? listing.delivered_price : null;
+  if (column === "low") return listing.market_lower_price ?? null;
+  if (column === "median") return listing.market_median_price ?? listing.conservative_resale_price ?? null;
+  return listing.market_upper_price ?? null;
+}
+
+function rowPricePercentages(listing: Listing): Record<PriceColumn, number | null> {
+  const columns: PriceColumn[] = ["listing", "low", "median", "high"];
+  const values = columns.map((column) => priceValueForColumn(listing, column));
+  const total = values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  if (total <= 0) return { listing: null, low: null, median: null, high: null };
+
+  const percentages: Record<PriceColumn, number | null> = { listing: null, low: null, median: null, high: null };
+  const present = columns.filter((_, index) => values[index] != null);
+  let roundedTotal = 0;
+  present.forEach((column, index) => {
+    if (index === present.length - 1) {
+      percentages[column] = Math.round((100 - roundedTotal) * 10) / 10;
+      return;
+    }
+    const value = priceValueForColumn(listing, column) ?? 0;
+    const rounded = Math.round((value / total) * 1000) / 10;
+    percentages[column] = rounded;
+    roundedTotal += rounded;
+  });
+  return percentages;
+}
+
+function formatPriceColumn(listing: Listing, column: PriceColumn, asPercent: boolean): string {
+  if (asPercent) {
+    const value = rowPricePercentages(listing)[column];
+    return value == null ? "—" : `${value.toFixed(1)}%`;
+  }
+  const value = priceValueForColumn(listing, column);
+  return value == null ? "—" : `£${Math.round(value).toLocaleString()}`;
+}
+
+function MarketPriceCell({ listing, column, asPercent }: { listing: Listing; column: "low" | "median" | "high"; asPercent: boolean }) {
+  const marketPrice = priceValueForColumn(listing, column);
+  const amount = marketPrice == null ? null : marketPrice - listing.delivered_price;
+  const percent = amount != null && listing.delivered_price > 0 ? (amount / listing.delivered_price) * 100 : null;
+  const positive = amount != null && amount >= 0;
+  const sign = positive ? "+" : "-";
+  const url = column === "low" ? listing.market_lower_url : column === "high" ? listing.market_upper_url : null;
+  return (
+    <div title={column === "median" ? "Median of the robust, same-condition comparable cohort used by classification. Difference from delivered listing price." : "Difference from delivered listing price."}>
+      {url ? (
+        <a href={url} target="_blank" rel="noopener noreferrer" className="underline decoration-dotted underline-offset-2 hover:text-cyan-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label={`Open listing closest to market ${column} for ${listing.title}`} title={`Open comparable listing closest to market ${column} (market price may be an estimate)`}>
+          {formatPriceColumn(listing, column, asPercent)}
+        </a>
+      ) : <div>{formatPriceColumn(listing, column, asPercent)}</div>}
+      {amount != null && percent != null && (
+        <div className={`whitespace-nowrap text-[10px] font-semibold ${positive ? "text-emerald-400" : "text-red-400"}`}>
+          {sign}£{Math.abs(amount).toFixed(0)} ({sign}{Math.abs(percent).toFixed(0)}%)
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VendorStackedBarChart({ listings, facets }: { listings: Listing[]; facets: SourcingFacets | null }) {
+  const sources = facets ? Object.keys(facets.vendors).sort((a, b) => facets.vendors[b].total - facets.vendors[a].total) : [...new Set(listings.map((l) => l.source))].sort(
     (a, b) => listings.filter((l) => l.source === b).length - listings.filter((l) => l.source === a).length
   );
 
@@ -1635,7 +2054,7 @@ function VendorStackedBarChart({ listings }: { listings: Listing[] }) {
     const vendorListings = listings.filter((l) => l.source === source);
     const row: Record<string, string | number> = { vendor: SOURCE_LABELS[source] || source };
     for (const tier of VENDOR_CHART_TIERS) {
-      row[tier] = tier === "INSUFFICIENT_DATA"
+      row[tier] = facets ? (facets.vendors[source]?.classifications[tier] ?? 0) : tier === "INSUFFICIENT_DATA"
         ? vendorListings.filter((l) => l.classification === tier && evidenceStatusForChart(l) === "INSUFFICIENT_DATA").length
         : VENDOR_EVIDENCE_TIERS.includes(tier)
           ? vendorListings.filter((l) => l.classification === "INSUFFICIENT_DATA" && evidenceStatusForChart(l) === tier).length
@@ -1681,8 +2100,8 @@ function VendorStackedBarChart({ listings }: { listings: Listing[] }) {
   );
 }
 
-function VendorSummaryTable({ listings }: { listings: Listing[] }) {
-  const sources = [...new Set(listings.map((l) => l.source))].sort(
+function VendorSummaryTable({ listings, sourceActivity, facets }: { listings: Listing[]; sourceActivity: Record<string, string | null>; facets: SourcingFacets | null }) {
+  const sources = facets ? Object.keys(facets.vendors).sort((a, b) => facets.vendors[b].total - facets.vendors[a].total) : [...new Set(listings.map((l) => l.source))].sort(
     (a, b) => listings.filter((l) => l.source === b).length - listings.filter((l) => l.source === a).length
   );
 
@@ -1709,11 +2128,12 @@ function VendorSummaryTable({ listings }: { listings: Listing[] }) {
               <tr key={source} className="border-b border-slate-700 last:border-b-0">
                 <td className="p-2.5">
                   <SourceBadge source={source} />
+                  {sourceActivity[source] && <span className="ml-2 text-[10px] text-slate-400" title="Last listing observed; this does not prove a live connection">Seen {new Date(sourceActivity[source]!).toLocaleString()}</span>}
                 </td>
-                <td className="p-2.5 text-right text-slate-100 font-semibold">{vendorListings.length}</td>
+                <td className="p-2.5 text-right text-slate-100 font-semibold">{facets ? facets.vendors[source].total : vendorListings.length}</td>
                 {VENDOR_SUMMARY_TABLE_TIERS.map((tier) => (
                   <td key={tier} className="p-2.5 text-right text-slate-300">
-                    {vendorListings.filter((l) => l.classification === tier).length}
+                    {facets ? (facets.vendors[source].classifications[tier] ?? 0) : vendorListings.filter((l) => l.classification === tier).length}
                   </td>
                 ))}
               </tr>
@@ -1725,16 +2145,20 @@ function VendorSummaryTable({ listings }: { listings: Listing[] }) {
   );
 }
 
-function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; highlightListingId?: string | null }) {
-  const PAGE_SIZE = 100;
+function ListingsTab({ listings, sourceActivity, facets, total, legacy, highlightListingId, page, hasMore, onPageChange, onFiltersChange }: { listings: Listing[]; sourceActivity: Record<string, string | null>; facets: SourcingFacets | null; total: number; legacy: boolean; highlightListingId?: string | null; page: number; hasMore: boolean; onPageChange: (page: number) => void; onFiltersChange: (filters: SourcingFilters) => void }) {
   const [componentTab, setComponentTab] = useState<ComponentType>("CPU");
   const [stockLane, setStockLane] = useState<StockLane>("all");
+  const [explanationListing, setExplanationListing] = useState<Listing | null>(null);
   const [gemFilter, setGemFilter] = useState<GemFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("deal_score");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [titleQuery, setTitleQuery] = useState("");
-  const [explanationListing, setExplanationListing] = useState<Listing | null>(null);
-  const [page, setPage] = useState(1);
+  const [showRowPercentages, setShowRowPercentages] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => onFiltersChange({ component: componentTab, stockLane, classification: gemFilter, title: titleQuery, sortKey, sortDir }), 250);
+    return () => clearTimeout(timer);
+  }, [componentTab, stockLane, gemFilter, titleQuery, sortKey, sortDir]);
 
   // Jump straight to a specific listing when arriving from a favourite-match
   // toast/notification link (?listing=<listing_id>) — switch to its tab so
@@ -1768,7 +2192,9 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
       setSortDir(sortDir === "asc" ? "desc" : "asc");
     } else {
       setSortKey(key);
-      setSortDir("desc");
+      // Rank #1 is the best result, unlike price and deal score where higher
+      // values are generally more useful at the top of the table.
+      setSortDir(key === "amazon_bestseller_rank" || key === "performance_rank" ? "asc" : "desc");
     }
   };
 
@@ -1789,38 +2215,25 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
     }
   }
   const mergedListings = [...mergedByProduct.values()];
-  const filtered = mergedListings.sort((a, b) => {
+  const filtered = [...(legacy ? mergedListings : listings)].sort((a, b) => {
     const cmp = compareSortValue(a, b, sortKey);
     return sortDir === "asc" ? cmp : -cmp;
   });
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const pageStart = (currentPage - 1) * PAGE_SIZE;
-  const visibleListings = filtered.slice(pageStart, pageStart + PAGE_SIZE);
-
-  useEffect(() => {
-    setPage(1);
-  }, [componentTab, stockLane, gemFilter, sortKey, sortDir, titleQuery]);
-
-  useEffect(() => {
-    if (!highlightListingId) return;
-    const index = filtered.findIndex((listing) => listing.listing_id === highlightListingId);
-    if (index >= 0) setPage(Math.floor(index / PAGE_SIZE) + 1);
-  }, [highlightListingId, componentTab]);
+  const visibleListings = filtered;
   const tabCounts = COMPONENT_TABS.map((tab) => ({
     tab,
-    count: byLane.filter((l) => listingTab(l) === tab).length,
+    count: facets ? (facets.categories[tab.toLowerCase()] ?? 0) : byLane.filter((l) => listingTab(l) === tab).length,
   }));
   const classificationCounts = CLASSIFICATION_BADGE_ORDER.map((classification) => ({
     classification,
-    count: byComponent.filter((l) => l.classification === classification).length,
+    count: facets ? (facets.category_classifications[componentTab.toLowerCase()]?.[classification] ?? 0) : byComponent.filter((l) => l.classification === classification).length,
   }));
 
   return (
     <>
       <div className="flex flex-col lg:flex-row gap-4">
-        <VendorSummaryTable listings={listings} />
-        <VendorStackedBarChart listings={listings} />
+        <VendorSummaryTable listings={listings} sourceActivity={sourceActivity} facets={facets} />
+        <VendorStackedBarChart listings={listings} facets={facets} />
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-2 border-b border-slate-700 mb-4">
@@ -1848,7 +2261,7 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
               : "bg-slate-700/40 text-slate-300 border border-slate-600/40 hover:bg-slate-700/70"
           }`}
         >
-          All ({byComponent.length})
+          All ({facets ? (facets.categories[componentTab.toLowerCase()] ?? 0) : byComponent.length})
         </button>
         {classificationCounts.map(({ classification, count }) => (
           <button
@@ -1869,13 +2282,28 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 text-sm">
         <span className="text-slate-400">
-          Showing {filtered.length === 0 ? 0 : pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, filtered.length)} of {filtered.length}
+          Showing {filtered.length} rows on page {page} of {Math.max(1, Math.ceil(total / 100))} ({total.toLocaleString()} matching scored fixed-price listings). Vendor and category totals cover the whole scored set.
         </span>
         <div className="flex items-center gap-2">
-          <button type="button" disabled={currentPage <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} className="rounded border border-slate-600 bg-slate-700 px-3 py-1.5 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
-          <span className="min-w-24 text-center text-slate-300">Page {currentPage} of {totalPages}</span>
-          <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((value) => Math.min(totalPages, value + 1))} className="rounded border border-slate-600 bg-slate-700 px-3 py-1.5 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+          <button type="button" disabled={page <= 1} onClick={() => onPageChange(Math.max(1, page - 1))} className="cursor-pointer rounded border border-slate-600 bg-slate-700 px-3 py-1.5 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+          <span className="min-w-20 text-center text-slate-300">Page {page}</span>
+          <button type="button" disabled={!hasMore} onClick={() => onPageChange(page + 1)} className="cursor-pointer rounded border border-slate-600 bg-slate-700 px-3 py-1.5 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
         </div>
+      </div>
+
+      <div className="mb-2 flex items-center justify-end gap-2 text-xs">
+        <span className="text-slate-500" title="In percentage mode, the Price, Low, Median and High cells in each row are normalized to total 100%.">Pricing display</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showRowPercentages}
+          onClick={() => setShowRowPercentages((value) => !value)}
+          className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${showRowPercentages ? "border-blue-400/60 bg-blue-500/20 text-blue-200" : "border-slate-600 bg-slate-700 text-slate-300 hover:border-slate-500"}`}
+          title="Switch pricing columns between pounds and row-normalized percentages"
+        >
+          <span className={`h-2 w-2 rounded-full ${showRowPercentages ? "bg-blue-300" : "bg-slate-500"}`} />
+          {showRowPercentages ? "Row % · totals 100%" : "Absolute £"}
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto bg-slate-800 rounded-lg border border-slate-700">
@@ -1909,18 +2337,18 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
                   />
                 </th>
                 <SortHeader label="Condition" sortKey="condition" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} widthClassName="w-20" />
-                <SortHeader label="Price" sortKey="delivered_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
+                <SortHeader label={showRowPercentages ? "Price %" : "Price"} sortKey="delivered_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
                 <th className="text-left text-slate-200 font-semibold w-28">History</th>
-                <SortHeader label="Low" sortKey="market_lower_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
-                <SortHeader label="Median" sortKey="market_median_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
-                <SortHeader label="High" sortKey="market_upper_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
-                <SortHeader label="Vs Median" sortKey="price_variance" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-24" />
+                <SortHeader label={showRowPercentages ? "Low %" : "Low"} sortKey="market_lower_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
+                <SortHeader label={showRowPercentages ? "Median %" : "Median"} sortKey="market_median_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
+                <SortHeader label={showRowPercentages ? "High %" : "High"} sortKey="market_upper_price" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
                 <SortHeader label="Class" sortKey="classification" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} widthClassName="w-24" />
-                <SortHeader label="Decision" sortKey="decision" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} widthClassName="w-20" />
+                <th className="text-left text-slate-200 font-semibold w-20" title="Evidence quality is separate from deal class and score">Evidence</th>
                 <SortHeader label="Score" sortKey="deal_score" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-14" />
-                <th className="text-left text-slate-200 font-semibold w-16">Evidence</th>
-                <SortHeader label="Watches" sortKey="watch_count" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-16" />
-                <SortHeader label="Offers" sortKey="best_offer_enabled" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-14" />
+                <SortHeader label="Amazon BSR" sortKey="amazon_bestseller_rank" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-20" />
+                <SortHeader label="Performance" sortKey="performance_rank" activeSort={sortKey} sortDir={sortDir} onSort={handleSort} align="right" widthClassName="w-24" />
+                <th className="text-right text-slate-200 font-semibold w-20" title="Sampled sold comparables in the last 90 days">Sold (90d)</th>
+                <th className="text-right text-slate-200 font-semibold w-24" title="Product star rating and review count">Stars (reviews)</th>
               </tr>
             </thead>
             <tbody>
@@ -1948,7 +2376,7 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
                       <ListingThumbnail src={listing.image_url} alt={listing.title} />
                     </td>
                     <td className="p-3">
-                      <SourceBadge source={listing.source} />
+                      <SourceBadge source={listing.source} merchant={listing.seller} />
                     </td>
                     <td className="p-3 text-slate-100 max-w-xs break-words">
                       {latestRunId && listing.search_run_id === latestRunId && (
@@ -1975,53 +2403,55 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
                     <td className="p-3">
                       <ConditionBadge condition={listing.condition} />
                     </td>
-                    <td className="p-3 text-right text-slate-100 font-semibold">£{listing.delivered_price.toFixed(2)}</td>
+                    <td className="p-3 text-right text-slate-100 font-semibold">{formatPriceColumn(listing, "listing", showRowPercentages)}</td>
                     <td className="p-3">
                       <PriceHistorySparkline listingId={listing.listing_id} listingTitle={listing.title} />
                     </td>
                     <td className="p-3 text-right text-slate-100">
-                      {listing.market_lower_price == null ? "—" : `£${listing.market_lower_price.toFixed(2)}`}
+                      <MarketPriceCell listing={listing} column="low" asPercent={showRowPercentages} />
                     </td>
                     <td className="p-3 text-right text-slate-100">
-                      {(listing.market_median_price ?? listing.conservative_resale_price) != null ? (
-                        <span title="Median of the robust, same-condition comparable cohort used by classification.">
-                          £{(listing.market_median_price ?? listing.conservative_resale_price)!.toFixed(2)}
-                        </span>
-                      ) : "—"}
+                      <MarketPriceCell listing={listing} column="median" asPercent={showRowPercentages} />
                     </td>
                     <td className="p-3 text-right text-slate-100">
-                      {listing.market_upper_price == null ? "—" : `£${listing.market_upper_price.toFixed(2)}`}
-                    </td>
-                    <td className="p-3 text-right">
-                      <PriceVarianceCell listing={listing} />
-                    </td>
-                    <td className="p-3" title={explainClassification(listing)}>
-                      <ClassificationBadge classification={listing.classification} />
+                      <MarketPriceCell listing={listing} column="high" asPercent={showRowPercentages} />
                     </td>
                     <td className="p-3">
-                      <DecisionBadge
-                        decision={listing.decision}
-                        classification={listing.classification}
-                        confidence={listing.confidence}
-                      />
+                      <button type="button" onClick={() => setExplanationListing(listing)} title={classificationTooltip(listing)} aria-label={`Classification evidence for ${listing.title}`} className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                        <ClassificationBadge classification={listing.classification} />
+                      </button>
+                    </td>
+                    <td className="p-3" title={classificationTooltip(listing)}>
+                      {listing.evidence_status === "CLASSIFIABLE" ? (
+                        <span className="rounded bg-emerald-900/40 px-1.5 py-1 text-emerald-300">Verified</span>
+                      ) : listing.evidence_status ? (
+                        <span className="rounded bg-amber-900/40 px-1.5 py-1 text-amber-300">Limited</span>
+                      ) : <span className="text-slate-500">—</span>}
                     </td>
                     <td className="p-3 text-right text-slate-100 font-semibold" title={explainClassification(listing)}>
                       {listing.deal_score.toFixed(1)}
                     </td>
-                    <td className="p-3">
-                      <button
-                        type="button"
-                        onClick={() => setExplanationListing(listing)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-cyan-400/25 bg-cyan-400/10 px-2 py-1 text-xs font-semibold text-cyan-300 transition-colors duration-200 hover:bg-cyan-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-                      >
-                        <Info className="h-3.5 w-3.5" /> Why?
-                      </button>
-                    </td>
                     <td className="p-3 text-right text-cyan-300">
-                      {listing.watch_count ?? "—"}
+                      {listing.amazon_bestseller_rank != null ? (
+                        <span title={`Amazon Best Sellers${listing.amazon_bestseller_category ? ` · ${listing.amazon_bestseller_category}` : ""}${listing.amazon_bestseller_list ? ` · ${listing.amazon_bestseller_list}` : ""}${listing.amazon_bestseller_captured_at ? ` · captured ${new Date(listing.amazon_bestseller_captured_at).toLocaleDateString()}` : ""}`}>
+                          #{listing.amazon_bestseller_rank.toLocaleString()}
+                        </span>
+                      ) : "—"}
                     </td>
-                    <td className={`p-3 text-right ${listing.best_offer_enabled ? "text-emerald-300" : "text-slate-500"}`}>
-                      {listing.best_offer_enabled ? "Yes" : "No"}
+                    <td className="p-3 text-right text-violet-300">
+                      {listing.performance_rank != null && listing.performance_peer_count != null ? (
+                        <span title={`${listing.performance_percentile != null ? `${listing.performance_percentile.toFixed(0)}th percentile` : "Hardware benchmark rank"} among comparable ${listing.category?.toUpperCase() ?? "hardware"} models.`}>
+                          #{listing.performance_rank} / {listing.performance_peer_count}
+                        </span>
+                      ) : "—"}
+                    </td>
+                    <td className="p-3 text-right text-slate-200" title="Sampled sold comparables for the same product and condition in the last 90 days; not this seller's total sales.">
+                      {listing.sold_listing_count != null ? listing.sold_listing_count.toLocaleString() : "—"}
+                    </td>
+                    <td className="p-3 text-right text-amber-300" title="Product star rating and review count; not this seller's rating.">
+                      {listing.review_average_rating != null ? (
+                        <span className="whitespace-nowrap">★ {listing.review_average_rating.toFixed(1)} {listing.review_count != null ? `(${listing.review_count.toLocaleString()})` : ""}</span>
+                      ) : "—"}
                     </td>
                   </tr>
                 );
@@ -2033,7 +2463,7 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
 
       <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3" role="group" aria-label="Stock condition lane">
         {STOCK_LANES.map((lane) => {
-          const count = lane.value === "all" ? listings.length : listings.filter((listing) => stockLaneFor(listing) === lane.value).length;
+          const count = facets ? (facets.stock[lane.value] ?? 0) : lane.value === "all" ? listings.length : listings.filter((listing) => stockLaneFor(listing) === lane.value).length;
           const active = stockLane === lane.value;
           return (
             <button
@@ -2101,7 +2531,7 @@ function ListingsTab({ listings, highlightListingId }: { listings: Listing[]; hi
   );
 }
 
-const CLASSIFICATION_ORDER = ["SUPER_GEM", "GEM", "EVIDENCE_LIMITED_DEAL", "OK_DEAL", "AVERAGE_DEAL", "POOR_DEAL", "INSUFFICIENT_DATA", "INELIGIBLE"] as const;
+const CLASSIFICATION_ORDER = ["SUPER_GEM", "GEM", "OK_DEAL", "AVERAGE_DEAL", "POOR_DEAL", "INSUFFICIENT_DATA", "IDENTITY_PENDING", "IDENTITY_FAILED", "INELIGIBLE"] as const;
 const CLASSIFICATION_COLORS: Record<string, string> = {
   SUPER_GEM: "#f59e0b",
   GEM: "#3b82f6",
@@ -2111,8 +2541,12 @@ const CLASSIFICATION_COLORS: Record<string, string> = {
   AVERAGE_DEAL: "#64748b",
   POOR_DEAL: "#ef4444",
   INSUFFICIENT_DATA: "#475569",
+  IDENTITY_PENDING: "#a855f7",
+  IDENTITY_FAILED: "#d946ef",
   INELIGIBLE: "#9f1239",
 };
+
+type AnalyticsListing = Pick<Listing, "title" | "deal_score" | "classification" | "delivered_price" | "market_median_price" | "roi_pct" | "expected_profit" | "sell_through_rate_pct" | "sold_listing_count" | "market_confidence" | "market_sample_size" | "amazon_bestseller_rank">;
 
 interface ScatterPoint {
   title: string;
@@ -2124,10 +2558,16 @@ interface ScatterPoint {
   classification: string;
 }
 
+function ClassificationLegend({ classifications }: { classifications: string[] }) {
+  return <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-400">
+    {classifications.map((classification) => <div key={classification} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: CLASSIFICATION_COLORS[classification] }} />{classification}</div>)}
+  </div>;
+}
+
 // Only plot economics produced by the scoring model. Falling back to the
 // listing's own delivered price manufactured a 0% ROI for every unscored
 // listing and flattened the useful 1,500-point distribution into one line.
-function buildScatterPoints(listings: Listing[]): ScatterPoint[] {
+function buildScatterPoints(listings: AnalyticsListing[]): ScatterPoint[] {
   return listings
     .filter((l) => Number.isFinite(l.roi_pct) && Number.isFinite(l.expected_profit))
     .map((l) => ({
@@ -2151,20 +2591,20 @@ function computeRoiDomain(values: number[]): [number, number] {
   return [Math.floor(lower - padding), Math.ceil(upper + padding)];
 }
 
-function ScatterTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: ScatterPoint }> }) {
+function ScatterTooltip({ active, payload, metricLabel = "Model ROI" }: { active?: boolean; payload?: Array<{ payload: ScatterPoint }>; metricLabel?: string }) {
   if (!active || !payload || payload.length === 0) return null;
   const p = payload[0].payload;
   return (
     <div className="bg-slate-900 border border-slate-600 rounded p-3 text-xs max-w-xs">
       <div className="text-slate-100 font-semibold mb-1 truncate">{p.title}</div>
       <div className="text-slate-300">Deal Score: {p.dealScore.toFixed(1)}</div>
-      <div className="text-slate-300">Model ROI: {p.roiPercent.toFixed(1)}%</div>
+      <div className="text-slate-300">{metricLabel}: {p.roiPercent.toFixed(1)}%</div>
       <div className="text-slate-300">Est. Profit: £{p.profit.toFixed(2)}</div>
     </div>
   );
 }
 
-const DealScoreRoiChart = memo(function DealScoreRoiChart({ listings }: { listings: Listing[] }) {
+const DealScoreRoiChart = memo(function DealScoreRoiChart({ listings }: { listings: AnalyticsListing[] }) {
   const points = useMemo(() => buildScatterPoints(listings), [listings]);
   const yDomain = useMemo(() => computeRoiDomain(points.map((p) => p.roiPercent)), [points]);
   const plottedPoints = useMemo(() => points.map((point) => ({
@@ -2229,16 +2669,88 @@ const DealScoreRoiChart = memo(function DealScoreRoiChart({ listings }: { listin
           ))}
         </ScatterChart>
       </ResponsiveContainer>
-      <div className="flex gap-4 mt-2 flex-wrap">
-        {byClassification.map(({ classification }) => (
-          <div key={classification} className="flex items-center gap-1.5 text-xs text-slate-400">
-            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: CLASSIFICATION_COLORS[classification] }} />
-            {classification}
-          </div>
-        ))}
-      </div>
     </div>
   );
+});
+
+interface InsightPoint {
+  title: string;
+  x: number;
+  y: number;
+  bubble: number;
+  classification: string;
+  xLabel: string;
+  yLabel: string;
+  bubbleLabel: string;
+  xUnit?: string;
+  yUnit?: string;
+  bubbleUnit?: string;
+}
+
+function priceVariancePercent(listing: AnalyticsListing): number | null {
+  if (!Number.isFinite(listing.delivered_price) || listing.delivered_price <= 0 || !Number.isFinite(listing.market_median_price) || listing.market_median_price! <= 0) return null;
+  return ((listing.market_median_price! - listing.delivered_price) / listing.delivered_price) * 100;
+}
+
+function buildInsightPoints(listings: AnalyticsListing[], kind: "sellThrough" | "profitRoi" | "confidenceVariance" | "amazonBestsellerVariance" | "priceMedian"): InsightPoint[] {
+  return listings.flatMap((listing) => {
+    const variance = priceVariancePercent(listing);
+    const base = { title: listing.title, classification: listing.classification };
+    if (kind === "sellThrough" && variance !== null && Number.isFinite(listing.sell_through_rate_pct) && Number.isFinite(listing.sold_listing_count)) return [{ ...base, x: variance, y: listing.sell_through_rate_pct!, bubble: listing.sold_listing_count!, xLabel: "Price variance", yLabel: "Sell-through", bubbleLabel: "Sold comps", xUnit: "%", yUnit: "%" }];
+    if (kind === "profitRoi" && Number.isFinite(listing.expected_profit) && Number.isFinite(listing.roi_pct)) return [{ ...base, x: listing.expected_profit!, y: listing.roi_pct!, bubble: Math.max(0, listing.delivered_price), xLabel: "Expected profit", yLabel: "Model ROI", bubbleLabel: "Listing price", xUnit: "£", yUnit: "%", bubbleUnit: "£" }];
+    if (kind === "confidenceVariance" && variance !== null && Number.isFinite(listing.market_confidence)) return [{ ...base, x: listing.market_confidence!, y: variance, bubble: Math.max(0, listing.market_sample_size ?? 0), xLabel: "Market confidence", yLabel: "Price variance", bubbleLabel: "Comparable sample", xUnit: "/100", yUnit: "%" }];
+    if (kind === "amazonBestsellerVariance" && variance !== null && Number.isFinite(listing.amazon_bestseller_rank)) return [{ ...base, x: listing.amazon_bestseller_rank!, y: variance, bubble: Math.max(0, listing.delivered_price), xLabel: "Amazon Best Seller rank", yLabel: "Price variance", bubbleLabel: "Listing price", xUnit: "#", yUnit: "%", bubbleUnit: "£" }];
+    if (kind === "priceMedian" && Number.isFinite(listing.delivered_price) && listing.delivered_price > 0 && Number.isFinite(listing.market_median_price) && listing.market_median_price! > 0) return [{ ...base, x: listing.delivered_price, y: listing.market_median_price!, bubble: Math.max(0, listing.expected_profit ?? 0), xLabel: "Listing price", yLabel: "Market median", bubbleLabel: "Expected profit", xUnit: "£", yUnit: "£", bubbleUnit: "£" }];
+    return [];
+  });
+}
+
+function insightDomain(values: number[], includeZero = true): [number, number] {
+  if (values.length === 0) return [0, 10];
+  const domain = computeRoiDomain(values);
+  return includeZero ? [Math.min(0, domain[0]), domain[1]] : domain;
+}
+
+function formatInsightValue(value: number, unit = "") {
+  const absoluteValue = Math.abs(value);
+  const formatted = absoluteValue >= 1000 ? absoluteValue.toLocaleString(undefined, { maximumFractionDigits: 0 }) : absoluteValue.toFixed(1);
+  return `${value < 0 ? "-" : ""}${unit === "£" || unit === "#" ? unit : ""}${formatted}${unit === "%" ? "%" : unit === "/100" ? "/100" : ""}`;
+}
+
+function InsightTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: InsightPoint }> }) {
+  if (!active || !payload?.length) return null;
+  const p = payload[0].payload;
+  return <div className="max-w-xs rounded border border-slate-600 bg-slate-900 p-3 text-xs">
+    <div className="mb-1 truncate font-semibold text-slate-100">{p.title}</div>
+    <div className="text-slate-300">{p.xLabel}: {formatInsightValue(p.x, p.xUnit)}</div>
+    <div className="text-slate-300">{p.yLabel}: {formatInsightValue(p.y, p.yUnit)}</div>
+    <div className="text-slate-300">{p.bubbleLabel}: {p.bubbleUnit === "£" ? formatInsightValue(p.bubble, "£") : p.bubbleLabel === "Best offer" ? (p.bubble ? "Enabled" : "Off") : p.bubble.toLocaleString()}</div>
+    <div className="mt-1 text-slate-500">{p.classification}</div>
+  </div>;
+}
+
+const InsightScatterChart = memo(function InsightScatterChart({ listings, kind, title, description, insight, diagonal = false }: { listings: AnalyticsListing[]; kind: "sellThrough" | "profitRoi" | "confidenceVariance" | "amazonBestsellerVariance" | "priceMedian"; title: string; description: string; insight: string; diagonal?: boolean }) {
+  const points = useMemo(() => buildInsightPoints(listings, kind), [listings, kind]);
+  const xDomain = useMemo(() => insightDomain(points.map((point) => point.x)), [points]);
+  const yDomain = useMemo(() => diagonal ? xDomain : insightDomain(points.map((point) => point.y)), [diagonal, points, xDomain]);
+  const plottedPoints = useMemo(() => points.map((point) => ({ ...point, x: Math.max(xDomain[0], Math.min(xDomain[1], point.x)), y: Math.max(yDomain[0], Math.min(yDomain[1], point.y)) })), [points, xDomain, yDomain]);
+  const byClassification = useMemo(() => CLASSIFICATION_ORDER.map((classification) => ({ classification, data: plottedPoints.filter((point) => point.classification === classification) })).filter((group) => group.data.length > 0), [plottedPoints]);
+
+  return <div className="rounded-lg border border-slate-700 bg-slate-800 p-4">
+    <div className="mb-2"><div className="text-sm text-slate-300">{title}</div><div className="mt-0.5 text-xs text-slate-500">{description}</div></div>
+    {points.length === 0 ? <div className="flex h-[300px] items-center justify-center text-sm text-slate-400">Not enough data for this view yet.</div> : <ResponsiveContainer width="100%" height={300}>
+      <ScatterChart margin={{ top: 10, right: 18, bottom: 12, left: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+        <XAxis type="number" dataKey="x" domain={xDomain} name={points[0].xLabel} stroke="#94a3b8" tick={{ fill: "#94a3b8", fontSize: 11 }} label={{ value: points[0].xLabel, position: "insideBottom", offset: -5, fill: "#94a3b8" }} />
+        <YAxis type="number" dataKey="y" domain={yDomain} name={points[0].yLabel} stroke="#94a3b8" tick={{ fill: "#94a3b8", fontSize: 11 }} label={{ value: points[0].yLabel, angle: -90, position: "insideLeft", fill: "#94a3b8" }} />
+        {diagonal && <ReferenceLine segment={[{ x: xDomain[0], y: xDomain[0] }, { x: xDomain[1], y: xDomain[1] }]} stroke="#94a3b8" strokeDasharray="5 5" />}
+        <ZAxis type="number" dataKey="bubble" range={[35, 360]} name={points[0].bubbleLabel} />
+        <Tooltip content={<InsightTooltip />} cursor={{ strokeDasharray: "3 3" }} />
+        {byClassification.map(({ classification, data }) => <Scatter key={classification} name={classification} data={data} fill={CLASSIFICATION_COLORS[classification]} fillOpacity={0.7} isAnimationActive={false} />)}
+      </ScatterChart>
+    </ResponsiveContainer>}
+    <div className="mt-2 border-t border-slate-700/70 pt-2 text-xs text-slate-400"><span className="font-semibold text-cyan-300">What to look for:</span> {insight}</div>
+  </div>;
 });
 
 interface ScanRunHistory {
@@ -2249,71 +2761,40 @@ interface ScanRunHistory {
   runBy: string;
   durationSeconds: number;
   occurredAt: string;
+  metricsKnown?: boolean;
+  ingestedCount?: number;
+  cpkAssignedCount?: number;
+  marketPricedCount?: number;
+  classifiedCount?: number;
+  gemCount?: number;
+  superGemCount?: number;
+  avgGemScore?: number;
+  avgSuperGemScore?: number;
+  binPricesCount?: number;
+  soldPricesCount?: number;
 }
 
 type ScanChartMetric = "processed" | "observations";
 
-const SCAN_SESSION_GAP_MS = 10 * 60 * 1000;
-const FALLBACK_VENDOR_COLORS = ["#06b6d4", "#84cc16", "#ec4899", "#a855f7"];
-
-function groupScanHistoryIntoSessions(runs: ScanRunHistory[]) {
-  const validRuns = runs
-    .map((run) => ({ ...run, timestamp: new Date(run.occurredAt).getTime() }))
-    .filter((run) => Number.isFinite(run.timestamp))
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const sessions: typeof validRuns[] = [];
-
-  for (const run of validRuns) {
-    const current = sessions.at(-1);
-    const previous = current?.at(-1);
-    if (!current || !previous || run.timestamp - previous.timestamp > SCAN_SESSION_GAP_MS) {
-      sessions.push([run]);
-    } else {
-      current.push(run);
-    }
-  }
-
-  return sessions.map((session, sessionIndex) => {
-    const startedAt = session[0].timestamp;
-    const vendorTotals: Record<string, number> = {};
-
-    for (const run of session) {
-      const vendors = run.vendors.length > 0 ? run.vendors : ["unknown"];
-      // Current history records contain one vendor. If an older record
-      // combines vendors, divide its collective result without inflating the
-      // session total.
-      const baseShare = Math.floor(run.totalListingsFound / vendors.length);
-      let remainder = run.totalListingsFound % vendors.length;
-      for (const vendor of vendors) {
-        vendorTotals[vendor] = (vendorTotals[vendor] ?? 0) + baseShare + (remainder-- > 0 ? 1 : 0);
-      }
-    }
-
-    return {
-      sessionId: sessionIndex,
-      occurredAtLabel: new Date(startedAt).toLocaleString(undefined, {
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      runBy: session.every((run) => run.runBy === session[0].runBy) ? session[0].runBy : "Mixed",
-      searchCount: session.length,
-      totalListings: session.reduce((total, run) => total + run.totalListingsFound, 0),
-      ...vendorTotals,
-    };
-  });
+interface ScanChartSession {
+  occurredAt: string;
+  runBy: string;
+  searchCount: number;
+  totalListings: number;
+  vendorTotals: Record<string, number>;
 }
+
+const FALLBACK_VENDOR_COLORS = ["#06b6d4", "#84cc16", "#ec4899", "#a855f7"];
 
 const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
   const [metric, setMetric] = useState<ScanChartMetric>("processed");
-  const [runs, setRuns] = useState<ScanRunHistory[]>([]);
+  const [runs, setRuns] = useState<ScanChartSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/gem-radar/scan-run-history?limit=10000&basis=${metric}`, {
+    fetch(`/api/gem-radar/scan-run-history-chart?basis=${metric}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     })
@@ -2321,7 +2802,7 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
         if (!res.ok) throw new Error(`Scan history request failed (${res.status})`);
         return res.json();
       })
-      .then((data: ScanRunHistory[]) => {
+      .then((data: ScanChartSession[]) => {
         if (!cancelled) setRuns(data);
       })
       .catch((requestError: unknown) => {
@@ -2337,9 +2818,15 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
     };
   }, [metric]);
 
-  const chartData = useMemo(() => groupScanHistoryIntoSessions(runs), [runs]);
+  const chartData = useMemo(() => runs.map((run) => ({
+    ...run,
+    ...run.vendorTotals,
+    occurredAtLabel: new Date(run.occurredAt).toLocaleString(undefined, {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+    }),
+  })), [runs]);
   const vendorKeys = useMemo(() => {
-    const presentVendors = new Set(runs.flatMap((run) => (run.vendors.length > 0 ? run.vendors : ["unknown"])));
+    const presentVendors = new Set(runs.flatMap((run) => Object.keys(run.vendorTotals)));
     return [
       ...VENDOR_ORDER.filter((vendor) => presentVendors.has(vendor)),
       ...[...presentVendors].filter((vendor) => !VENDOR_ORDER.includes(vendor as (typeof VENDOR_ORDER)[number])).sort(),
@@ -2436,7 +2923,7 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
             tick={{ fill: "#94a3b8", fontSize: 12 }}
             allowDecimals={false}
             domain={[0, "dataMax"]}
-            label={{ value: metric === "processed" ? "Listings processed" : "New/changed observations", angle: -90, position: "insideLeft", fill: "#94a3b8" }}
+            label={{ value: metric === "processed" ? "Processed" : "New/changed observations", angle: -90, position: "insideLeft", fill: "#94a3b8" }}
           />
           <Tooltip
             contentStyle={{ background: "#0f172a", border: "1px solid #334155", borderRadius: 6 }}
@@ -2463,11 +2950,53 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
   );
 });
 
-const AnalyticsTab = memo(function AnalyticsTab({ listings }: { listings: Listing[] }) {
+interface SourcingAnalytics {
+  total: number;
+  classification_counts: Record<string, number>;
+  items: AnalyticsListing[];
+}
+
+const AnalyticsTab = memo(function AnalyticsTab() {
+  const [analytics, setAnalytics] = useState<SourcingAnalytics | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/gem-radar/sourcing-analytics", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(30_000),
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Analytics request failed (${response.status})`);
+        return response.json() as Promise<SourcingAnalytics>;
+      })
+      .then((data) => {
+        if (!cancelled) setAnalytics(data);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setAnalyticsError(error instanceof Error ? error.message : "Could not load sourcing analytics");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <div className="space-y-6">
       <ScanRunsOverTimeChart />
-      <DealScoreRoiChart listings={listings} />
+      {analyticsError ? <p role="alert" className="rounded-lg border border-red-700 bg-red-950/30 p-3 text-sm text-red-200">{analyticsError}. Restart the local API if the new analytics endpoint is not active.</p> : !analytics ? <p role="status" className="text-sm text-slate-400">Loading full-population analytics…</p> : <p className="text-sm text-slate-400">Charts use {analytics.items.length.toLocaleString()} stratified points from {analytics.total.toLocaleString()} active listings, independent of Listings filters. Every BSR-linked listing is included.</p>}
+      {analytics && <div className="flex flex-wrap gap-2 text-xs text-slate-300">{CLASSIFICATION_ORDER.map(c => <span key={c} className="rounded border border-slate-700 px-2 py-1">{c.replaceAll("_", " ")}: {(analytics.classification_counts[c] ?? 0).toLocaleString()}</span>)}</div>}
+      {analytics && <>
+      <div className="grid items-stretch gap-4 xl:grid-cols-2 2xl:grid-cols-3">
+        <DealScoreRoiChart listings={analytics.items} />
+        <InsightScatterChart listings={analytics.items} kind="sellThrough" title="Price Variance vs Sell-through" description="Discount opportunity against observed market liquidity; bubble size is sold comparable count." insight="Upper-right points combine a meaningful discount with proven demand. A large discount with weak sell-through is a warning, not automatically a bargain." />
+        <InsightScatterChart listings={analytics.items} kind="profitRoi" title="Expected Profit vs Model ROI" description="Absolute return against percentage return; bubble size is the listing price." insight="Top-right points are strongest on both measures. High ROI with tiny profit is a small-ticket opportunity; high profit with low ROI ties up more capital." />
+        <InsightScatterChart listings={analytics.items} kind="confidenceVariance" title="Market Confidence vs Price Variance" description="How much the market supports the price gap; bubble size is comparable sample size." insight="Look for positive variance with high confidence. Large gaps supported by small samples or low confidence are the most likely false gems." />
+        <InsightScatterChart listings={analytics.items} kind="amazonBestsellerVariance" title="Amazon Best Seller Rank vs Price Variance" description="Amazon category position against the gap to market; lower rank numbers are better. Bubble size is the listing price." insight="Look for a positive price gap with a low Amazon rank. Amazon rank is a product-level signal, not a measure of this marketplace listing's demand." />
+        <InsightScatterChart listings={analytics.items} kind="priceMedian" title="Listing Price vs Market Median" description="Direct price positioning; the dashed diagonal marks parity with the market median." insight="Points above the diagonal have a listing price below market. The farther above, the larger the discount; use classification colour and bubble profit to judge quality." diagonal />
+      </div>
+      <ClassificationLegend classifications={[...CLASSIFICATION_ORDER]} />
+      </>}
 
       <div className="p-4 bg-blue-900/20 rounded-lg border border-blue-700/30">
         <p className="text-blue-200">
@@ -2499,7 +3028,9 @@ const AnalyticsTab = memo(function AnalyticsTab({ listings }: { listings: Listin
 // hasn't drained yet — pending+processing is "left to process", completed
 // is the running total ever finished (never reset, so it only grows).
 function QueueStatusBar({ queue }: { queue: QueueStatus | null }) {
-  if (!queue) return null;
+  if (!queue) {
+    return <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg glass-panel text-xs text-slate-400"><Loader2 size={14} className="animate-spin text-blue-400" />Loading processing queue…</div>;
+  }
 
   const left = queue.pending + queue.processing;
   const total = left + queue.completed;
@@ -2555,17 +3086,57 @@ function SourcingPageInner() {
   const highlightListingId = searchParams.get("listing");
   const [mainTab, setMainTab] = useState<MainTab>("stats");
   const [listings, setListings] = useState<Listing[]>([]);
+  const [listingPage, setListingPage] = useState(1);
+  const [listingHasMore, setListingHasMore] = useState(false);
+  const [listingTotal, setListingTotal] = useState(0);
+  const [listingFacets, setListingFacets] = useState<SourcingFacets | null>(null);
+  const [listingFilters, setListingFilters] = useState<SourcingFilters>({ component: "CPU", stockLane: "all", classification: "all", title: "", sortKey: "deal_score", sortDir: "desc" });
+  const [legacyListingsApi, setLegacyListingsApi] = useState(false);
   const [componentGems, setComponentGems] = useState<Record<string, GemData | null> | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+  const [backendConnected, setBackendConnected] = useState(false);
+  const [extensionStatusChecked, setExtensionStatusChecked] = useState(false);
+  const [extensionStatus, setExtensionStatus] = useState<{
+    state: "offline" | "idle" | "scanning" | "error";
+    lastHeartbeat: string | null;
+    activeSearches: number;
+    extensionVersion: string | null;
+    environment: "DEV" | "LIVE" | null;
+  } | null>(null);
+  const [sourceActivity, setSourceActivity] = useState<Record<string, string | null>>({});
   const [nextRefreshIn, setNextRefreshIn] = useState(0);
   const [nextScanAt, setNextScanAt] = useState<Date | null>(null);
   const [lastScanAt, setLastScanAt] = useState<Date | null>(null);
   const [scanIntervalMinutes, setScanIntervalMinutes] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [marketSnapshot, setMarketSnapshot] = useState<MarketSnapshot | null>(null);
+  const [marketSnapshotRetrying, setMarketSnapshotRetrying] = useState(false);
+  const [componentGemsLoading, setComponentGemsLoading] = useState(true);
+  const [componentGemsRetrying, setComponentGemsRetrying] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
   const dataRequestInFlight = useRef(false);
+  const currentTab = useRef(mainTab);
+  currentTab.current = mainTab;
+  const refreshSeconds = mainTab === "listings" ? 15 : 5;
+
+  useEffect(() => {
+    let active = true;
+    const refreshExtensionStatus = async () => {
+      try {
+        const status = await api.gemRadar.extensionStatus(process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live" ? "LIVE" : "DEV");
+        if (active) setExtensionStatus(status);
+      } catch {
+        if (active) setExtensionStatus(null);
+      } finally {
+        if (active) setExtensionStatusChecked(true);
+      }
+    };
+    void refreshExtensionStatus();
+    const timer = window.setInterval(() => void refreshExtensionStatus(), 15_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     if (highlightListingId) setMainTab("listings");
@@ -2586,15 +3157,7 @@ function SourcingPageInner() {
       setNextScanAt(status.next_scan_at ? new Date(status.next_scan_at) : null);
       setScanIntervalMinutes(status.scan_interval_minutes);
     } catch (error) {
-      console.error("Error fetching scan schedule:", error);
-    }
-  };
-
-  const fetchMarketSnapshot = async () => {
-    try {
-      setMarketSnapshot(await api.gemRadar.marketSnapshot());
-    } catch (error) {
-      console.error("Error fetching market snapshot:", error);
+      console.warn("Scan schedule refresh failed; retaining the last snapshot:", error);
     }
   };
 
@@ -2605,39 +3168,52 @@ function SourcingPageInner() {
       // Do not let one unhealthy Gem Radar endpoint leave the whole page in
       // its initial loading state forever. Each poll gets a bounded lifetime;
       // the next scheduled refresh can recover normally.
-      const signal = AbortSignal.timeout(15_000);
-      const [listingsRes, componentRes, queueRes] = await Promise.all([
-        fetch(`/api/gem-radar/scored-listings-latest-run`, { cache: "no-store", signal }),
-        fetch(`/api/gem-radar/gem-by-component`, { cache: "no-store", signal }),
-        fetch(`/api/gem-radar/queue-status`, { cache: "no-store", signal }),
-      ]);
+      // Allow headroom for active sweeps; the in-flight guard prevents overlap.
+      const fetchCritical = async <T,>(url: string): Promise<T | null> => {
+        try {
+          const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(url.includes("scored-listings-latest-run") ? 30_000 : 15_000) });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          // The timeout also covers the body. Parse inside this request's
+          // catch so a slow listing body cannot discard a successful queue read.
+          return await response.json();
+        } catch (error) {
+          console.warn(`Gem Radar request failed: ${url}`, error);
+          return null;
+        }
+      };
+      const { listingsData, queueData, failedEndpoints } = await loadSourcingRefresh<unknown, QueueStatus>(
+        mainTab,
+        `/api/gem-radar/scored-listings-latest-run?environment=${process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live" ? "LIVE" : "DEV"}&limit=100&offset=${(listingPage - 1) * 100}&paged=true&category=${listingFilters.component.toLowerCase()}&classification=${listingFilters.classification}&stock_lane=${listingFilters.stockLane}&title_query=${encodeURIComponent(listingFilters.title)}&sort_key=${listingFilters.sortKey}&sort_dir=${listingFilters.sortDir}`,
+        fetchCritical,
+      );
+      // A slow request from a previous tab must not restore its warning here.
+      if (currentTab.current !== mainTab) return;
+      setBackendConnected(Boolean(listingsData || queueData));
+      setRefreshError(failedEndpoints.length ? `${failedEndpoints.join(" and ")} could not refresh. Showing the last available values; retrying automatically.` : "");
 
-      if (listingsRes.ok) {
-        const data = await listingsRes.json();
-        setListings(data);
-        if (data.length === 0) {
+      if (listingsData) {
+        const data = normalizeScoredListingsResponse<Listing>(listingsData);
+        setListings(data.items);
+        setListingHasMore(data.hasMore);
+        setListingTotal(data.total);
+        setLegacyListingsApi(data.legacy);
+        if (data.items.length === 0) {
           console.debug("scored-listings returned empty (queue still processing or listings not recently observed)");
         } else {
-          const gems = data.filter((l: Listing) => l.classification === "GEM").length;
-          const superGems = data.filter((l: Listing) => l.classification === "SUPER_GEM").length;
-          console.debug(`scored-listings: ${data.length} total, ${superGems} SUPER_GEM, ${gems} GEM`);
+          const gems = data.items.filter((l: Listing) => l.classification === "GEM").length;
+          const superGems = data.items.filter((l: Listing) => l.classification === "SUPER_GEM").length;
+          console.debug(`scored-listings page ${listingPage}: ${data.items.length} rows, ${superGems} SUPER_GEM, ${gems} GEM`);
         }
-      } else {
-        console.warn(`scored-listings returned ${listingsRes.status}`);
       }
-      if (componentRes.ok) {
-        const data = await componentRes.json();
-        setComponentGems(data);
-      }
-      if (queueRes.ok) {
-        const data = await queueRes.json();
-        setQueueStatus(data);
+      if (queueData) {
+        setQueueStatus(queueData);
       }
 
-      setLastUpdate(new Date());
-      setNextRefreshIn(5);
+      if (listingsData || queueData) setLastUpdate(new Date());
+      setNextRefreshIn(refreshSeconds);
     } catch (error) {
-      console.error("Error fetching data:", error);
+      setRefreshError("Sourcing data could not refresh. Showing the last available values; retrying automatically.");
+      console.warn("Sourcing refresh failed:", error);
     } finally {
       dataRequestInFlight.current = false;
       setLoading(false);
@@ -2646,35 +3222,115 @@ function SourcingPageInner() {
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 5000);
+    const interval = setInterval(fetchData, refreshSeconds * 1000);
 
     // Countdown timer for next refresh
     const countdown = setInterval(() => {
-      setNextRefreshIn((prev) => (prev > 0 ? prev - 1 : 5));
+      setNextRefreshIn((prev) => (prev > 0 ? prev - 1 : refreshSeconds));
     }, 1000);
 
     return () => {
       clearInterval(interval);
       clearInterval(countdown);
     };
-  }, []);
+  }, [mainTab, listingPage, listingFilters]);
 
   useEffect(() => {
+    if (loading) return;
+    let active = true;
+    let timer: number | undefined;
+    let retryDelay = 5_000;
+    const fetchComponentGems = async () => {
+      let succeeded = false;
+      try {
+        const response = await fetch("/api/gem-radar/gem-by-component", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (active) {
+          setComponentGems(data);
+          setComponentGemsLoading(false);
+          setComponentGemsRetrying(false);
+          succeeded = true;
+        }
+      } catch (error) {
+        console.warn("Error fetching component gem summary:", error);
+        if (active) setComponentGemsRetrying(true);
+      }
+      if (!active) return;
+      const delay = succeeded ? 60_000 : retryDelay;
+      retryDelay = succeeded ? 5_000 : Math.min(retryDelay * 2, 60_000);
+      timer = window.setTimeout(() => void fetchComponentGems(), delay);
+    };
+
+    void fetchComponentGems();
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [loading]);
+
+  useEffect(() => {
+    if (loading) return;
+    let active = true;
+    let timer: number | undefined;
+    let retryDelay = 5_000;
     fetchScanSchedule();
-    fetchMarketSnapshot();
-    // Re-poll every 30s (cheap enough, and catches a scan that just landed
-    // so the countdown snaps to the new estimate promptly).
+    const fetchMarketSnapshot = async () => {
+      let succeeded = false;
+      try {
+        const snapshot = await api.gemRadar.marketSnapshot();
+        if (active) {
+          setMarketSnapshot(snapshot);
+          setMarketSnapshotRetrying(false);
+          succeeded = true;
+        }
+      } catch (error) {
+        console.warn("Market snapshot refresh failed; retaining the last snapshot:", error);
+        if (active) setMarketSnapshotRetrying(true);
+      }
+      if (!active) return;
+      const delay = succeeded ? 120_000 : retryDelay;
+      retryDelay = succeeded ? 5_000 : Math.min(retryDelay * 2, 60_000);
+      timer = window.setTimeout(() => void fetchMarketSnapshot(), delay);
+    };
+    void fetchMarketSnapshot();
     const scheduleInterval = setInterval(fetchScanSchedule, 30000);
-    const snapshotInterval = setInterval(fetchMarketSnapshot, 30000);
-    // Tick every second purely to re-render the countdown display.
     const tickInterval = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => {
+      active = false;
+      clearInterval(scheduleInterval);
+      clearInterval(tickInterval);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [loading]);
+
+  useEffect(() => {
+    if (mainTab !== "listings") return;
+    const fetchListingFacets = async () => {
+      try {
+        const response = await fetch("/api/gem-radar/scored-listings-facets", { cache: "no-store" });
+        if (response.ok) setListingFacets(await response.json());
+      } catch { /* Listings remain usable while summary refreshes. */ }
+    };
+    void fetchListingFacets();
+    const fetchSourceActivity = async () => {
+      try {
+        const response = await fetch("/api/gem-radar/source-activity", { cache: "no-store" });
+        if (response.ok) setSourceActivity(await response.json());
+      } catch { /* Last-observed timestamps are advisory. */ }
+    };
+    void fetchSourceActivity();
+    const activityInterval = setInterval(fetchSourceActivity, 60000);
+    const facetsInterval = setInterval(fetchListingFacets, 60000);
 
     return () => {
-      clearInterval(scheduleInterval);
-      clearInterval(snapshotInterval);
-      clearInterval(tickInterval);
+      clearInterval(activityInterval);
+      clearInterval(facetsInterval);
     };
-  }, []);
+  }, [mainTab]);
 
   const scanCountdownLabel = (() => {
     if (!nextScanAt) return "No scan activity yet";
@@ -2702,6 +3358,14 @@ function SourcingPageInner() {
         </div>
 
         <div className="flex items-center gap-3">
+          <div className="hidden rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-slate-200 lg:block" title={extensionStatus?.lastHeartbeat ? `Extension heartbeat: ${new Date(extensionStatus.lastHeartbeat).toLocaleString()}${extensionStatus.extensionVersion ? ` · v${extensionStatus.extensionVersion}` : ""}${extensionStatus.environment ? ` · ${extensionStatus.environment}` : ""}` : "No browser extension heartbeat has been received."}>
+            <span className={backendConnected ? "text-emerald-400" : "text-amber-300"}>●</span> API {backendConnected ? "connected" : "unavailable"}
+            <span className="ml-2 text-slate-400">·</span>
+            <span className={extensionStatus?.state === "scanning" ? "text-cyan-300" : extensionStatus?.state === "idle" ? "text-emerald-400" : extensionStatus?.state === "error" ? "text-rose-300" : "text-amber-300"}>
+              Extension {extensionStatus?.state ?? (extensionStatusChecked ? "unknown" : "checking")}
+              {extensionStatus?.state === "scanning" ? ` · ${extensionStatus.activeSearches} active` : ""}
+            </span>
+          </div>
           {/* Next scan countdown — estimate only, see fetchScanSchedule's comment */}
           <div
             className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur-xl px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.35)]"
@@ -2729,6 +3393,17 @@ function SourcingPageInner() {
             <History className="h-5 w-5" />
           </Link>
 
+          <Link
+            href="/gem-based-pre-builds"
+            aria-label="Create pre-builds from Gems"
+            title="Create pre-builds from Gems"
+            className="inline-flex h-[50px] items-center gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-200 shadow-[0_8px_32px_rgba(0,0,0,0.25)] transition-colors hover:border-emerald-300/50 hover:bg-emerald-500/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <Gem className="h-4 w-4" />
+            <span className="hidden sm:inline">Create pre-builds from Gems</span>
+            <span className="sm:hidden">Pre-builds</span>
+          </Link>
+
           <button
             onClick={fetchData}
             disabled={loading}
@@ -2739,6 +3414,8 @@ function SourcingPageInner() {
           </button>
         </div>
       </div>
+
+      {refreshError && <p role="status" className="relative text-sm text-amber-300">{refreshError}</p>}
 
       {/* Main Tabs */}
       <div className="relative flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl px-3 py-2 shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
@@ -2767,13 +3444,16 @@ function SourcingPageInner() {
       <div className="flex-1 overflow-auto">
         {mainTab === "stats" && (
           <>
-            <MarketSnapshotPanel snapshot={marketSnapshot} />
-            <PipelineDashboard queueStatus={queueStatus} />
-            <StatsTab componentGems={componentGems || undefined} />
+            <MarketSnapshotPanel snapshot={marketSnapshot} loading={!marketSnapshot} retrying={marketSnapshotRetrying} />
+            <PipelineDashboard queueStatus={queueStatus} marketSnapshot={marketSnapshot} enabled={!loading} />
+            <StatsTab componentGems={componentGems || undefined} loading={componentGemsLoading} retrying={componentGemsRetrying} />
           </>
         )}
-        {mainTab === "listings" && <ListingsTab listings={listings} highlightListingId={highlightListingId} />}
-        {mainTab === "analytics" && <AnalyticsTab listings={listings} />}
+        {mainTab === "listings" && <>
+          {legacyListingsApi && <p role="status" className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">The API is still running the old listings code. Restart the local backend to enable global category filters, accurate vendor totals and pagination.</p>}
+          <ListingsTab listings={listings} sourceActivity={sourceActivity} facets={listingFacets} total={listingTotal} legacy={legacyListingsApi} highlightListingId={highlightListingId} page={listingPage} hasMore={listingHasMore} onPageChange={setListingPage} onFiltersChange={filters => { setListingPage(1); setListingFilters(current => JSON.stringify(current) === JSON.stringify(filters) ? current : filters); }} />
+        </>}
+        {mainTab === "analytics" && <AnalyticsTab />}
       </div>
     </div>
   );

@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Settings, Save, RefreshCw, Database, Plus, Trash2, Link2, Unlink, Terminal, Circle, Search } from "lucide-react";
+import { Settings, Save, RefreshCw, Database, Plus, Trash2, Link2, Unlink, Terminal, Circle, Search, Upload, Eye, EyeOff, Star } from "lucide-react";
+import BusinessDetailsSettings from '@/components/settings/BusinessDetailsSettings';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { api, API_BASE_URL } from "@/lib/api";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 interface AppSettings {
+  approved_vendors: string[];
+  storefront_trust_messages: { title: string; text: string; audience: 'all' | 'new_users' | 'returning_users'; expires_at?: string | null; enabled?: boolean; priority?: boolean }[];
   max_concurrent_flips: number;
   auto_buy_autonomous: boolean;
   auto_buy_daily_limit: number;
@@ -27,17 +30,25 @@ interface AppSettings {
   free_shipping_enabled: boolean;
   local_pickup_enabled: boolean;
   listing_type_default: string;
+  relist_interval_days: number;
+  relist_enabled_default: boolean;
+  speedy_delivery_price_gbp: number;
+  standard_curated_custom_days: number;
+  speedy_curated_custom_days: number;
+  flexible_curated_custom_days: number;
+  standard_prebuilt_days: number;
+  speedy_prebuilt_cutoff_hour: number;
   opportunity_super_profit_gbp: number;
   opportunity_super_roi_pct: number;
   opportunity_super_confidence: number;
   opportunity_super_liquidity: number;
-  opportunity_super_score: number;
+
   opportunity_super_market_discount_pct: number;
   opportunity_gem_profit_gbp: number;
   opportunity_gem_roi_pct: number;
   opportunity_gem_confidence: number;
   opportunity_gem_liquidity: number;
-  opportunity_gem_score: number;
+
   opportunity_gem_market_discount_pct: number;
   opportunity_delivery_fallback_gbp: number;
   opportunity_ebay_fee_pct: number;
@@ -46,11 +57,6 @@ interface AppSettings {
   opportunity_returns_warranty_pct: number;
   opportunity_minimum_sold_comps: number;
   opportunity_minimum_source_diversity: number;
-  opportunity_weight_economic_pct: number;
-  opportunity_weight_desirability_pct: number;
-  opportunity_weight_market_confidence_pct: number;
-  opportunity_weight_risk_safety_pct: number;
-  opportunity_weight_liquidity_pct: number;
 }
 
 interface DataSource {
@@ -62,17 +68,21 @@ interface DataSource {
   config?: Record<string, unknown>;
 }
 
-const SCORE_COMPONENTS = [
-  { label: "Economic return · 45%", description: "How attractive the resale economics are after purchase and selling costs.", calculation: "Compares the listing price with the median same-condition market price, subtracts delivery, fees, packaging, testing and reserve costs, then normalises expected profit and ROI against the configured GEM and SUPER GEM floors. It contributes 45% of the final score." },
-  { label: "Desirability · 15%", description: "How strongly buyers are likely to want the identified product.", calculation: "Uses product and category demand signals, preferred-product fit and inventory fit. It contributes 15%." },
-  { label: "Market confidence · 15%", description: "How trustworthy the market-price estimate is.", calculation: "Combines comparable sample size, source diversity and identity confidence. It contributes 15%." },
-  { label: "Risk safety · 5%", description: "How few risks or warnings were found for the listing.", calculation: "Starts from a safe score and deducts for identity, condition, seller and evidence risks. It contributes 5%." },
-  { label: "Liquidity · 20%", description: "How likely the item is to sell within a reasonable time.", calculation: "Uses sold volume, active competition and available watch or bid velocity. It contributes 20%." },
-] as const;
-
 const CLASSIFICATION_COLORS = ["#f97316", "#3b82f6", "#a78bfa", "#22c55e", "#eab308", "#ef4444", "#64748b", "#94a3b8"];
 
 const DEFAULTS: AppSettings = {
+  approved_vendors: ["eBay UK", "Amazon UK", "AWD-IT", "Overclockers UK", "Scan", "Computer Orbit", "Bargain Hardware", "Newegg UK", "Ebuyer", "Very", "Vinted", "AliExpress", "PCPartPicker UK", "Google Shopping", "Currys", "Tesco", "CCL", "Box.co.uk", "Corsair UK", "Joybuy UK", "CPC Farnell", "CeX"],
+  storefront_trust_messages: [
+    { title: '🛡️ Trust & Protection 🛡️', text: "Buy with confidence! Free UK delivery, clear build-specific return terms, 12-month flipflop warranty and insured shipping. We've got you covered!", audience: 'all', expires_at: null, enabled: true, priority: false },
+    { title: '🖥️ Three Ways to Buy 🖥️', text: 'Your PC. Your rules! Choose Ready-to-Go, Curated-for-You or Built-by-You. Your perfect machine starts here!', audience: 'all', expires_at: null, enabled: true },
+    { title: '⚡ Delivery Flexibility ⚡', text: "Need speed or want savings? Fast Track, Standard or Flexible delivery. You choose the pace, we'll handle the rest!", audience: 'all', expires_at: null, enabled: true },
+    { title: '🎨 Personalisation & 3D Builder 🎨', text: "Don't just buy a PC. Make it yours! Customise every detail and see your dream machine come alive in our 3D builder!", audience: 'all', expires_at: null, enabled: true },
+    { title: '🔧 Upgrade Your Existing PC 🔧', text: 'Love your PC but crave more power? Keep the good bits, upgrade what matters and give it a stunning new look!', audience: 'all', expires_at: null, enabled: true },
+    { title: '💳 Flexible Payments 💳', text: 'Big performance. Smaller payments! Spread the cost or pay later with eligible checkout options.', audience: 'all', expires_at: null, enabled: true },
+    { title: '🔍 Transparency & Value 🔍', text: "No mystery parts. No nasty surprises! Know exactly what's inside, what it costs and why it's worth every penny!", audience: 'all', expires_at: null, enabled: true },
+    { title: '❤️ After-Sales Support ❤️', text: "Our commitment doesn't end at checkout! Real support, a 12-month warranty and help long after the unboxing!", audience: 'all', expires_at: null, enabled: true },
+    { title: '🔥 Buy Today & Save 50% 🔥', text: 'Save 50% when you buy today!', audience: 'all', expires_at: null, enabled: true },
+  ],
   max_concurrent_flips: 1,
   auto_buy_autonomous: false,
   auto_buy_daily_limit: 3,
@@ -90,17 +100,25 @@ const DEFAULTS: AppSettings = {
   free_shipping_enabled: true,
   local_pickup_enabled: true,
   listing_type_default: "FixedPrice",
+  relist_interval_days: 7,
+  relist_enabled_default: true,
+  speedy_delivery_price_gbp: 49,
+  standard_curated_custom_days: 5,
+  speedy_curated_custom_days: 3,
+  flexible_curated_custom_days: 10,
+  standard_prebuilt_days: 3,
+  speedy_prebuilt_cutoff_hour: 14,
   opportunity_super_profit_gbp: 50,
   opportunity_super_roi_pct: 25,
   opportunity_super_confidence: 80,
   opportunity_super_liquidity: 60,
-  opportunity_super_score: 85,
+
   opportunity_super_market_discount_pct: 35,
   opportunity_gem_profit_gbp: 30,
   opportunity_gem_roi_pct: 18,
   opportunity_gem_confidence: 70,
   opportunity_gem_liquidity: 45,
-  opportunity_gem_score: 75,
+
   opportunity_gem_market_discount_pct: 25,
   opportunity_delivery_fallback_gbp: 15,
   opportunity_ebay_fee_pct: 0,
@@ -109,11 +127,6 @@ const DEFAULTS: AppSettings = {
   opportunity_returns_warranty_pct: 5,
   opportunity_minimum_sold_comps: 3,
   opportunity_minimum_source_diversity: 2,
-  opportunity_weight_economic_pct: 45,
-  opportunity_weight_desirability_pct: 15,
-  opportunity_weight_market_confidence_pct: 15,
-  opportunity_weight_risk_safety_pct: 5,
-  opportunity_weight_liquidity_pct: 20,
 };
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
@@ -129,7 +142,9 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void 
   );
 }
 
-type TabKey = "opportunity" | "seller-policies" | "sources" | "extension-logs" | "sold-logs" | "server-logs" | "price-evidence";
+type TabKey = "opportunity" | "seller-policies" | "delivery" | "getting-ready" | "sources" | "extension-logs" | "sold-logs" | "server-logs" | "price-evidence" | "business" | "storefront" | "approved-vendors";
+type ComponentManual = {id: number; component_key: string; component_name: string; source_url: string; filename: string; sha256: string; size_bytes: number; is_active: boolean};
+type AISetupOffer = {id: string; name: string; description: string; requires_vram_gb: number | null; enabled: boolean; price_gbp: number | null; commercial_scope_reviewed: boolean};
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<TabKey>("opportunity");
@@ -142,6 +157,7 @@ export default function SettingsPage() {
 
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceUrl, setNewSourceUrl] = useState("");
+  const [newApprovedVendor, setNewApprovedVendor] = useState("");
   const [extensionLogs, setExtensionLogs] = useState<import("@/lib/api").SearchTelemetryItem[]>([]);
   const [soldLogs, setSoldLogs] = useState<import("@/lib/api").SoldScrapingItem[]>([]);
   const [soldLogNote, setSoldLogNote] = useState("");
@@ -156,6 +172,7 @@ export default function SettingsPage() {
 
   const [ebayStatus, setEbayStatus] = useState<{
     connected: boolean;
+    environment?: string;
     connected_at: string | null;
     username: string | null;
     email: string | null;
@@ -164,6 +181,23 @@ export default function SettingsPage() {
     refresh_token_expires_at: string | null;
   } | null>(null);
   const [connectingEbay, setConnectingEbay] = useState(false);
+  const [ebayConnectionMessage, setEbayConnectionMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [guideStatus, setGuideStatus] = useState<{ uploaded: boolean; filename: string | null; sha256: string | null; size_bytes?: number }>({ uploaded: false, filename: null, sha256: null });
+  const [guideUploading, setGuideUploading] = useState(false);
+  const [guideMessage, setGuideMessage] = useState("");
+  const [componentManuals, setComponentManuals] = useState<ComponentManual[]>([]);
+  const [manualKey, setManualKey] = useState("");
+  const [manualName, setManualName] = useState("");
+  const [manualSourceUrl, setManualSourceUrl] = useState("");
+  const [manualFile, setManualFile] = useState<File | null>(null);
+  const [manualSourceConfirmed, setManualSourceConfirmed] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualDiscoveryRunning, setManualDiscoveryRunning] = useState(false);
+  const [manualMessage, setManualMessage] = useState("");
+  const [aiSetupOffers, setAISetupOffers] = useState<AISetupOffer[]>([]);
+  const [aiSetupSaving, setAISetupSaving] = useState(false);
+  const [aiSetupMessage, setAISetupMessage] = useState("");
+  const [aiScopeReviewConfirmed, setAIScopeReviewConfirmed] = useState(false);
 
   const ebaySellerScopes = new Set(ebayStatus?.scopes ?? []);
   const hasSellerApiAccess = [
@@ -185,7 +219,10 @@ export default function SettingsPage() {
       const { url } = await api.ebayOAuth.authorizeUrl();
       window.location.href = url;
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Could not start eBay connection.");
+      setEbayConnectionMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not start eBay connection.",
+      });
     } finally {
       setConnectingEbay(false);
     }
@@ -212,13 +249,32 @@ export default function SettingsPage() {
       ]);
 
       if (s.status === "fulfilled" && s.value) {
-        setSettings(prev => ({ ...prev, ...(s.value as Partial<AppSettings>) }));
+        setSettings(prev => {
+          const loaded = s.value as Partial<AppSettings>;
+          return {
+            ...prev,
+            ...loaded,
+            // Fill the empty/legacy three-message defaults with the supplied
+            // eight-message set, without overwriting any customized saved list.
+            storefront_trust_messages: loaded.storefront_trust_messages?.length === 3
+              && loaded.storefront_trust_messages.every(message => message.audience === 'all' && (
+                message.text === 'Every complete PC includes a 12-month FlipFlop warranty.'
+                || message.text === 'Tracked UK delivery with delivery insurance arranged by FlipFlop is included unless checkout says otherwise.'
+                || message.text === 'Clear returns terms before you buy. Change-of-mind return postage is normally paid by the customer.'
+              )) ? DEFAULTS.storefront_trust_messages : (loaded.storefront_trust_messages ?? prev.storefront_trust_messages).map((message, index) => ({
+                ...message,
+                title: message.title ?? DEFAULTS.storefront_trust_messages[index]?.title ?? `Message ${index + 1}`,
+                expires_at: message.expires_at ?? null,
+              })),
+          };
+        });
       }
       if (src.status === "fulfilled") {
         setSources(src.value ?? []);
       } else {
         setSources([]);
       }
+      try { setGuideStatus(await api.settings.gettingStartedGuide()); } catch { setGuideStatus({ uploaded: false, filename: null, sha256: null }); }
     } finally {
       setLoading(false);
     }
@@ -230,7 +286,7 @@ export default function SettingsPage() {
       void loadEbayStatus();
     }, 0);
     return () => clearTimeout(t);
-     
+
   }, []);
 
   useEffect(() => {
@@ -263,7 +319,78 @@ export default function SettingsPage() {
       setLogsLoading(true);
       void api.logs.soldScraping(200).then(result => { setSoldLogs(result.items ?? []); setSoldLogNote(result.note ?? ""); }).catch(() => { setSoldLogs([]); setSoldLogNote(""); }).finally(() => setLogsLoading(false));
     }
+    if (tab === "getting-ready") {
+      void api.settings.componentManuals().then(result => setComponentManuals(result.items ?? [])).catch(error => setManualMessage(error instanceof Error ? error.message : "Could not load the manual library."));
+      void api.settings.aiSetupOffers().then(result => setAISetupOffers(result.offers ?? [])).catch(error => setAISetupMessage(error instanceof Error ? error.message : "Could not load AI setup offers."));
+    }
   }, [tab]);
+
+  async function saveComponentManual(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!manualFile || !manualSourceConfirmed) return;
+    setManualSaving(true);
+    setManualMessage("");
+    try {
+      await api.settings.uploadComponentManual({
+        component_key: manualKey,
+        component_name: manualName,
+        source_url: manualSourceUrl,
+        file: manualFile,
+        confirm_official_source: manualSourceConfirmed,
+      });
+      const result = await api.settings.componentManuals();
+      setComponentManuals(result.items ?? []);
+      setManualKey(""); setManualName(""); setManualSourceUrl(""); setManualFile(null); setManualSourceConfirmed(false);
+      setManualMessage("Official manual saved. New manifests will match its exact model key against build components.");
+    } catch (error) {
+      setManualMessage(error instanceof Error ? error.message : "Could not save the component manual.");
+    } finally {
+      setManualSaving(false);
+    }
+  }
+
+  async function discoverPlaybookManuals() {
+    setManualDiscoveryRunning(true);
+    setManualMessage("");
+    try {
+      const result = await api.settings.discoverPlaybookManuals(3);
+      const manuals = await api.settings.componentManuals();
+      setComponentManuals(manuals.items ?? []);
+      setManualMessage(`Manual search checked ${result.attempted} components and saved ${result.downloaded} official PDFs. ${result.search_unavailable ? "The search provider rate-limited requests; retry later or use browser search. " : ""}${result.not_found.length} need another source or manual review; the background job will retry eligible misses later.`);
+    } catch (error) {
+      setManualMessage(error instanceof Error ? error.message : "Could not search Playbook component manuals.");
+    } finally {
+      setManualDiscoveryRunning(false);
+    }
+  }
+
+  async function toggleComponentManual(item: ComponentManual) {
+    try {
+      await api.settings.setComponentManualActive(item.id, !item.is_active);
+      setComponentManuals(items => items.map(current => current.id === item.id ? {...current, is_active: !item.is_active} : current));
+    } catch (error) {
+      setManualMessage(error instanceof Error ? error.message : "Could not update the manual.");
+    }
+  }
+
+  async function saveAISetupOffers() {
+    if (aiSetupOffers.some(item => item.enabled) && !aiScopeReviewConfirmed) {
+      setAISetupMessage("Confirm the commercial scope review before enabling customer purchases.");
+      return;
+    }
+    setAISetupSaving(true);
+    setAISetupMessage("");
+    try {
+      const result = await api.settings.updateAISetupOffers(aiSetupOffers.map(({id, enabled, price_gbp}) => ({id, enabled, price_gbp})), aiScopeReviewConfirmed);
+      setAISetupOffers(result.offers);
+      setAIScopeReviewConfirmed(false);
+      setAISetupMessage("AI setup prices and availability saved. Changes affect new purchases; existing payment intents retain their saved price.");
+    } catch (error) {
+      setAISetupMessage(error instanceof Error ? error.message : "Could not save AI setup offers.");
+    } finally {
+      setAISetupSaving(false);
+    }
+  }
 
   // eBay returns here with a result flag. Keep the user on the relevant tab
   // and refresh the authoritative status from the eBay-operations backend.
@@ -274,7 +401,21 @@ export default function SettingsPage() {
     if (!result) return;
 
     setTab("seller-policies");
-    void loadEbayStatus();
+    if (result === "1") {
+      setEbayConnectionMessage({ type: "success", text: "eBay connected successfully." });
+      void loadEbayStatus();
+    } else {
+      const reason = params.get("reason");
+      const message = reason === "access_denied"
+        ? "eBay connection was cancelled. You can connect again when ready."
+        : reason === "exchange_failed"
+          ? "eBay consent returned, but the server could not complete the token exchange. Check the API logs and callback configuration."
+          : reason === "no_code"
+            ? "eBay returned without an authorization code. Check the registered callback URL (RuName)."
+            : `eBay connection failed${reason ? ` (${reason})` : ""}. Check the callback configuration and API logs.`;
+      setEbayConnectionMessage({ type: "error", text: message });
+      void loadEbayStatus();
+    }
 
     // The flag is only a one-time navigation result; removing it prevents a
     // later refresh from looking like a new OAuth completion.
@@ -282,7 +423,7 @@ export default function SettingsPage() {
     params.delete("reason");
     const query = params.toString();
     window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
-     
+
   }, []);
 
   const saveSettings = async () => {
@@ -352,6 +493,40 @@ export default function SettingsPage() {
     return { order, chartOrder, current, preview, average, chart, splitChart, identityFailedCount, identityFailedPreviewCount, insufficientDataCount, insufficientDataPreviewCount, currentTotal, previewTotal, diagnostics, identityReasons, insufficientReasons, evidenceLimitedReasons };
   }, [opportunityItems, settings, opportunityPreviewDirty]);
 
+  const breakdownRows = useMemo(() => {
+    const identityMeanings: Record<string, string> = {
+      missing_category: "No supported product category could be inferred from the title.",
+      missing_brand_or_model: "A category was inferred, but a trustworthy brand and model were not found.",
+      accessory_or_parts_listing: "An accessory or component cannot safely be compared with the complete product.",
+      bundle_listing: "Multiple products appear in the title, so the price cannot be assigned safely.",
+      category_identity_conflict: "The inferred category conflicts with the resolved identity.",
+      whole_system_misclassified_as_component: "The title appears to describe a complete computer rather than one component.",
+      specialised_mining_hardware: "Specialised mining hardware is excluded from normal component pricing.",
+      IDENTITY_UNCERTAIN: "The title did not yield a reliable category, brand, and model combination.",
+    };
+    const insufficientMeanings: Record<string, string> = {
+      NO_COMPARABLES: "No same-condition market comparables were found.",
+      ACTIVE_ONLY: "Only active listings were found; no completed-sale observations are available yet.",
+      SPARSE_SOLD_EVIDENCE: "Some sold evidence exists, but fewer than the configured minimum were available.",
+      CONDITION_UNCERTAIN: "The listing condition is missing or cannot be matched confidently.",
+      MISSING_MARKET_EVIDENCE: "The listing has an identity but no usable market price evidence.",
+    };
+    const evidenceMeanings: Record<string, string> = {
+      SPARSE_OR_PRELIMINARY_EVIDENCE: "Too few completed sales or the market cohort is still preliminary.",
+      SPARSE_SOLD_EVIDENCE: "Some sold evidence exists, but not enough to satisfy the minimum.",
+      ACTIVE_ONLY: "The price signal comes from active listings, so the market value is provisional.",
+      LOW_MARKET_CONFIDENCE: "Comparable prices are too inconsistent or sparse for the confidence floor.",
+      EVIDENCE_GATE_NOT_COMPLETE: "Economic gates pass, but one or more evidence requirements still fail.",
+    };
+    const rows = [
+      ...Object.entries(opportunityAnalysis.identityReasons).map(([reason, count]) => ({ category: "Identity failed", reason, count, total: opportunityAnalysis.identityFailedCount, meaning: identityMeanings[reason] ?? "The title could not be converted into a trustworthy product record.", impact: "No market price or deal score is assigned until identity is resolved." })),
+      ...Object.entries(opportunityAnalysis.insufficientReasons).map(([reason, count]) => ({ category: "Insufficient data", reason, count, total: opportunityAnalysis.insufficientDataCount, meaning: insufficientMeanings[reason] ?? "Required pricing or sold-market evidence is missing.", impact: "Held out of opportunity gates until the missing evidence is available." })),
+      ...Object.entries(opportunityAnalysis.evidenceLimitedReasons).map(([reason, count]) => ({ category: "Evidence limited deal", reason, count, total: Object.values(opportunityAnalysis.evidenceLimitedReasons).reduce((sum, value) => sum + value, 0), meaning: evidenceMeanings[reason] ?? "Manual verification is required before promotion to a Gem tier.", impact: "Investigation only; it cannot become Gem or Super Gem yet." })),
+    ];
+    const categoryOrder = ["Identity failed", "Insufficient data", "Evidence limited deal"];
+    return rows.sort((a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category) || b.count - a.count);
+  }, [opportunityAnalysis]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20 text-slate-500 text-sm gap-2">
@@ -373,7 +548,7 @@ export default function SettingsPage() {
           variant="primary"
           size="sm"
           onClick={saveSettings}
-          disabled={saving || (tab !== "opportunity" && tab !== "seller-policies")}
+          disabled={saving || (tab !== "opportunity" && tab !== "seller-policies" && tab !== "delivery" && tab !== "storefront" && tab !== "approved-vendors")}
         >
           <Save className="w-3.5 h-3.5" />
           {saving ? "Saving…" : saved ? "Saved ✓" : "Save"}
@@ -410,7 +585,12 @@ export default function SettingsPage() {
         {[
           { key: "opportunity", label: "Opportunity Scoring" },
           { key: "seller-policies", label: "Seller Policies" },
+          { key: "delivery", label: "Delivery" },
+          { key: "business", label: "Business & recycling" },
+          { key: "storefront", label: "Storefront messages" },
+          { key: "getting-ready", label: "Getting Ready" },
           { key: "sources", label: "Data Sources" },
+          { key: "approved-vendors", label: "Approved Vendors" },
           { key: "extension-logs", label: "Extension Logs" },
           { key: "sold-logs", label: "Sold Scraping" },
           { key: "server-logs", label: "Server Logs" },
@@ -428,29 +608,90 @@ export default function SettingsPage() {
         ))}
       </div>
 
+      {tab === 'business' && <BusinessDetailsSettings />}
+      {tab === 'storefront' && (
+        <Card>
+          <CardHeader><CardTitle>Customer trust carousel</CardTitle><p className="text-xs text-slate-400">Add up to 10 messages. Starred priority messages stay visible as fixed calls to action beside the storefront; other messages rotate in the banner. Set an expiry date only when you want a message to stop appearing.</p><p className="text-xs text-slate-500">{settings.storefront_trust_messages.length} of 10 messages · Star = fixed priority message</p></CardHeader>
+          <CardContent className="space-y-4">
+            {settings.storefront_trust_messages.map((message, index) => <div key={index} className={`grid gap-3 rounded-xl border border-[#1e2d45] p-3 ${message.enabled === false ? 'opacity-60' : ''} md:grid-cols-[minmax(0,1fr)_12rem_12rem_auto_auto]`}>
+              <div className="space-y-2">
+                <label className="block text-xs text-slate-400">Title<input maxLength={100} value={message.title ?? ''} onChange={event => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item) }))} className="mt-1 w-full rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-2xl font-semibold text-slate-100" /></label>
+                <label className="block text-xs text-slate-400">Message<textarea maxLength={240} rows={2} value={message.text} onChange={event => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.map((item, itemIndex) => itemIndex === index ? { ...item, text: event.target.value } : item) }))} className="mt-1 w-full resize-y rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm text-slate-100" /></label>
+              </div>
+              <label className="text-xs text-slate-400 md:self-end">Audience<select value={message.audience} onChange={event => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.map((item, itemIndex) => itemIndex === index ? { ...item, audience: event.target.value as typeof item.audience } : item) }))} className="mt-1 w-full rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm text-slate-100"><option value="all">All visitors</option><option value="new_users">New visitors only</option><option value="returning_users">Returning visitors only</option></select></label>
+              <label className="text-xs text-slate-400 md:self-end">Expires<input type="datetime-local" value={message.expires_at ? new Date(message.expires_at).toISOString().slice(0, 16) : ''} onClick={event => { const input = event.currentTarget; if ('showPicker' in input) input.showPicker(); }} onChange={event => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.map((item, itemIndex) => itemIndex === index ? { ...item, expires_at: event.target.value ? new Date(event.target.value).toISOString() : null } : item) }))} className="mt-1 w-full cursor-pointer rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm text-slate-100" /></label>
+              <div className="flex items-center gap-2 md:self-end">
+                <Button variant="secondary" size="sm" aria-label={message.priority ? 'Remove priority placement' : 'Set as priority call to action'} title={message.priority ? 'Priority call to action (fixed)' : 'Set as priority call to action'} onClick={() => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.map((item, itemIndex) => itemIndex === index ? { ...item, priority: !item.priority } : item) }))} className={message.priority ? 'text-amber-300 hover:text-amber-200' : 'text-slate-500 hover:text-amber-300'}><Star className="h-4 w-4" fill={message.priority ? 'currentColor' : 'none'} /></Button>
+                <Button variant="secondary" size="sm" aria-label={message.enabled === false ? 'Enable message' : 'Disable message'} title={message.enabled === false ? 'Enable message' : 'Disable message'} onClick={() => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.map((item, itemIndex) => itemIndex === index ? { ...item, enabled: item.enabled === false } : item) }))} className={message.enabled === false ? 'text-red-400 hover:text-red-300' : 'text-emerald-400 hover:text-emerald-300'}>{message.enabled === false ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</Button>
+                <Button variant="secondary" size="sm" aria-label={`Remove ${message.title || `message ${index + 1}`}`} title="Remove message" onClick={() => setSettings(current => ({ ...current, storefront_trust_messages: current.storefront_trust_messages.filter((_, itemIndex) => itemIndex !== index) }))}><Trash2 className="h-4 w-4" /></Button>
+              </div>
+            </div>)}
+            {settings.storefront_trust_messages.length < 10 && <Button variant="secondary" size="sm" onClick={() => setSettings(current => ({ ...current, storefront_trust_messages: [...current.storefront_trust_messages, { title: '', text: '', audience: 'all', expires_at: null, enabled: true, priority: false }] }))}>Add message</Button>}
+          </CardContent>
+        </Card>
+      )}
+      {tab === "getting-ready" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader><CardTitle>Optional AI setup services</CardTitle><p className="text-xs text-slate-400">Set a one-off price and explicitly enable an offer before customers can buy it. New payment amounts are calculated from these server-side settings. Local model setup is shown as eligible only when the build has confirmed GPU VRAM evidence of at least 12 GB.</p></CardHeader>
+            <CardContent className="space-y-3 pt-0">
+              {aiSetupOffers.map(offer => (
+                <div key={offer.id} className="grid gap-3 rounded-lg border border-[#1e2d45] bg-[#0a1119] p-4 md:grid-cols-[minmax(0,1fr)_150px_120px] md:items-center">
+                  <div><p className="text-sm font-semibold text-slate-100">{offer.name}</p><p className="mt-1 text-xs text-slate-400">{offer.description}</p>{offer.requires_vram_gb !== null && <p className="mt-1 text-xs text-amber-300">Requires at least {offer.requires_vram_gb} GB confirmed GPU VRAM.</p>}</div>
+                  <label className="grid gap-1 text-xs text-slate-400">One-off price (GBP)<input type="number" min="0.01" max="5000" step="0.01" value={offer.price_gbp ?? ""} onChange={event => { const value = event.target.value; setAISetupOffers(items => items.map(item => item.id === offer.id ? {...item, price_gbp: value === "" ? null : Number(value)} : item)); }} className="rounded-lg border border-[#1e2d45] bg-[#07101a] px-3 py-2 text-sm text-slate-100" placeholder="Not set" /></label>
+                  <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={offer.enabled} disabled={offer.price_gbp === null || offer.price_gbp <= 0} onChange={event => setAISetupOffers(items => items.map(item => item.id === offer.id ? {...item, enabled: event.target.checked} : item))} />Offer enabled</label>
+                </div>
+              ))}
+              {aiSetupOffers.length === 0 && <p className="text-xs text-amber-300">AI setup offer settings could not be loaded. Customer purchasing remains unavailable unless the API returns configured offers.</p>}
+              {aiSetupOffers.some(item => item.enabled) && <label className="flex max-w-4xl items-start gap-2 rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-xs leading-5 text-amber-100"><input type="checkbox" checked={aiScopeReviewConfirmed} onChange={event => setAIScopeReviewConfirmed(event.target.checked)} className="mt-1" />I have reviewed the included setup scope, application/model licensing, customer account and data needs, any ongoing third-party charges, support boundary, and cancellation/refund terms for every enabled offer.</label>}
+              <div className="flex flex-wrap items-center gap-3"><Button onClick={() => void saveAISetupOffers()} disabled={aiSetupSaving || aiSetupOffers.length === 0}>{aiSetupSaving ? "Saving…" : "Save AI service offers"}</Button>{aiSetupMessage && <p role="status" className="text-sm text-slate-300">{aiSetupMessage}</p>}</div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Customer Getting Started guide</CardTitle></CardHeader>
+            <CardContent className="space-y-4 pt-0">
+              <p className="text-sm text-slate-400">Upload the generic guide included in each build’s Getting Ready ZIP. Use a UTF-8 Markdown (.md) or text (.txt) file up to 1 MB. The guide is applied to new package generations.</p>
+              <div className="rounded-lg border border-[#1e2d45] bg-[#0a1119] p-4 text-sm">
+                <p className={guideStatus.uploaded ? "text-emerald-300" : "text-amber-300"}>{guideStatus.uploaded ? "Guide configured" : "No guide uploaded"}</p>
+                {guideStatus.uploaded && <p className="mt-1 text-xs text-slate-400">{guideStatus.filename} · {guideStatus.size_bytes ?? 0} bytes · SHA-256 {guideStatus.sha256}</p>}
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#00dc82] px-4 py-2 text-sm font-semibold text-slate-950 opacity-90 hover:opacity-100">
+                <Upload className="h-4 w-4" /> {guideUploading ? "Uploading…" : "Upload guide"}
+                <input type="file" accept=".md,.txt,text/markdown,text/plain" className="sr-only" disabled={guideUploading} onChange={async event => {
+                  const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (!file) return;
+                  setGuideUploading(true); setGuideMessage("");
+                  try { setGuideStatus(await api.settings.uploadGettingStartedGuide(file)); setGuideMessage("Guide uploaded. New Getting Ready packages will use this version."); }
+                  catch (error) { setGuideMessage(error instanceof Error ? error.message : "Could not upload guide."); }
+                  finally { setGuideUploading(false); }
+                }} />
+              </label>
+              {guideMessage && <p role="status" className="text-sm text-slate-300">{guideMessage}</p>}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Component instruction manual cache</CardTitle><p className="text-xs text-slate-400">Official guides are cached by exact component model. New Playbook parts are checked automatically; manuals are attached to Getting Ready packages only when an exact component key matches.</p></CardHeader>
+            <CardContent className="space-y-4 pt-0">
+              <button type="button" onClick={() => void discoverPlaybookManuals()} disabled={manualDiscoveryRunning} className="rounded-lg border border-cyan-400/30 px-3 py-2 text-xs font-semibold text-cyan-200 disabled:opacity-50">{manualDiscoveryRunning ? "Searching official support sites…" : "Find missing Playbook guides"}</button>
+              <form onSubmit={saveComponentManual} className="grid gap-3 md:grid-cols-2">
+                <label className="grid gap-1 text-xs text-slate-300">Exact model key<input required minLength={8} maxLength={240} value={manualKey} onChange={event => setManualKey(event.target.value)} placeholder="MSI MAG B650 TOMAHAWK WIFI" className="rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm" /></label>
+                <label className="grid gap-1 text-xs text-slate-300">Component name<input required minLength={2} maxLength={300} value={manualName} onChange={event => setManualName(event.target.value)} placeholder="MSI MAG B650 TOMAHAWK WIFI motherboard" className="rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm" /></label>
+                <label className="grid gap-1 text-xs text-slate-300 md:col-span-2">Official manufacturer support URL<input required type="url" pattern="https://.*" value={manualSourceUrl} onChange={event => setManualSourceUrl(event.target.value)} placeholder="https://www.msi.com/..." className="rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm" /></label>
+                <label className="grid gap-1 text-xs text-slate-300">Manual PDF<input required type="file" accept="application/pdf,.pdf" onChange={event => setManualFile(event.target.files?.[0] ?? null)} className="rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm" /></label>
+                <label className="flex items-center gap-2 self-end text-xs text-slate-300"><input type="checkbox" checked={manualSourceConfirmed} onChange={event => setManualSourceConfirmed(event.target.checked)} />I verified this is the manufacturer’s official manual for this model.</label>
+                <button type="submit" disabled={manualSaving || !manualFile || !manualSourceConfirmed} className="inline-flex w-fit items-center gap-2 rounded-lg bg-[#00dc82] px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"><Upload className="h-4 w-4" />{manualSaving ? "Saving…" : "Save to manual cache"}</button>
+              </form>
+              {manualMessage && <p role="status" className="text-sm text-slate-300">{manualMessage}</p>}
+              <div className="space-y-2 border-t border-[#1e2d45] pt-3">
+                {componentManuals.length === 0 ? <p className="text-xs text-slate-500">No manuals cached yet.</p> : componentManuals.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1e2d45] p-3"><div className="min-w-0"><p className="text-sm font-medium text-slate-200">{item.component_name}</p><p className="break-all text-[11px] text-slate-500">Exact key: {item.component_key} · {item.filename} · {Math.ceil(item.size_bytes / 1024)} KB · SHA-256 {item.sha256}</p><a href={item.source_url} target="_blank" rel="noreferrer" className="text-[11px] text-cyan-300 underline">Official source</a></div><button type="button" onClick={() => void toggleComponentManual(item)} className={`rounded border px-3 py-1.5 text-xs ${item.is_active ? "border-emerald-400/30 text-emerald-200" : "border-slate-700 text-slate-400"}`}>{item.is_active ? "Active" : "Inactive"}</button></div>)}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {tab === "opportunity" && (
         <div className="space-y-6">
-          <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-4 text-sm font-semibold text-slate-200">
-            This view shows the actual inputs used by Gem Radar. Identity and evidence gates run first; eligible listings then combine economics, desirability, market confidence, risk and liquidity into the deal score.
-          </div>
-          <Card>
-            <CardHeader><CardTitle>How the final score is built</CardTitle></CardHeader>
-            <CardContent className="grid grid-cols-2 md:grid-cols-5 gap-3 pt-0">
-              {SCORE_COMPONENTS.map((component, index) => {
-                const values = [100, opportunityAnalysis.average("desirability_score"), opportunityAnalysis.average("market_confidence"), opportunityAnalysis.average("risk_score"), opportunityAnalysis.average("liquidity_score")];
-                const weights = [settings.opportunity_weight_economic_pct, settings.opportunity_weight_desirability_pct, settings.opportunity_weight_market_confidence_pct, settings.opportunity_weight_risk_safety_pct, settings.opportunity_weight_liquidity_pct];
-                const tooltipId = `score-component-${index}`;
-                return <div key={component.label} className="group relative rounded-lg border border-[#1e2d45] bg-[#0a1119] p-3"><div tabIndex={0} aria-describedby={tooltipId} className="rounded outline-none focus-visible:ring-2 focus-visible:ring-[#00dc82]/70"><p className="text-xs font-semibold text-slate-300">{component.label.replace(/ · \d+%$/, "")} · {weights[index]}% <span className="text-[#00dc82]" aria-hidden="true">ⓘ</span></p><p className="mt-2 text-lg font-bold text-slate-100">{values[index].toFixed(0)}<span className="text-xs font-semibold text-slate-300">/100 avg</span></p><div className="mt-2 h-1.5 rounded-full bg-slate-800"><div className="h-full rounded-full bg-[#00dc82]" style={{ width: `${Math.max(0, Math.min(100, values[index]))}%` }} /></div></div><div id={tooltipId} role="tooltip" className="pointer-events-none absolute left-2 right-2 top-full z-30 mt-2 rounded-lg border border-[#00dc82]/40 bg-[#07101a] p-3 text-xs text-slate-200 opacity-0 shadow-xl transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"><p className="font-bold text-[#00dc82]">{component.label.replace(/ · \d+%$/, "")} · {weights[index]}%</p><p className="mt-1 font-semibold">{component.description}</p><p className="mt-1 text-slate-300">{component.calculation.replace(/It contributes \d+%/, `It contributes ${weights[index]}%`)}</p></div></div>;
-              })}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader><CardTitle>Score component weights</CardTitle><p className="text-xs font-semibold text-slate-300">Choose how much each component contributes to the final score. Values are percentages; the scorer normalises them to their total. Set a component to 0 to remove its influence.</p></CardHeader>
-            <CardContent className="grid grid-cols-2 md:grid-cols-5 gap-3 pt-0">
-              {[["opportunity_weight_economic_pct", "Economic return"], ["opportunity_weight_desirability_pct", "Desirability"], ["opportunity_weight_market_confidence_pct", "Market confidence"], ["opportunity_weight_risk_safety_pct", "Risk safety"], ["opportunity_weight_liquidity_pct", "Liquidity"]].map(([field, label]) => { const key = field as keyof AppSettings; return <label key={field} className="text-xs font-semibold text-slate-300">{label}<div className="relative mt-1"><input type="number" min={0} max={100} step="1" aria-label={`${label} weight`} value={settings[key] as number} onChange={e => { setOpportunityPreviewDirty(true); setSettings(p => ({ ...p, [key]: Math.max(0, Math.min(100, Number(e.target.value))) })); }} className="w-full px-3 py-2 pr-8 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm font-bold text-slate-100" /><span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">%</span></div></label>; })}
-              <p className="col-span-full text-xs font-semibold text-slate-400">Total weight: <strong className={Math.abs(settings.opportunity_weight_economic_pct + settings.opportunity_weight_desirability_pct + settings.opportunity_weight_market_confidence_pct + settings.opportunity_weight_risk_safety_pct + settings.opportunity_weight_liquidity_pct - 100) < 0.01 ? "text-emerald-400" : "text-amber-300"}>{(settings.opportunity_weight_economic_pct + settings.opportunity_weight_desirability_pct + settings.opportunity_weight_market_confidence_pct + settings.opportunity_weight_risk_safety_pct + settings.opportunity_weight_liquidity_pct).toFixed(0)}%</strong> · the scorer normalises the total automatically.</p>
-            </CardContent>
-          </Card>
+          <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-4 text-sm font-semibold text-slate-200">Profit, ROI, and below-market thresholds change GEM and SUPER GEM classifications. Evidence thresholds affect whether a qualifying deal is safe to act on. The chart previews classification changes for currently active scored listings; save to apply the thresholds to future scoring.</div>
           <Card>
             <CardHeader><CardTitle>Current classifications and live preview</CardTitle><p className="text-xs font-semibold text-slate-300">{opportunityLoading ? "Loading active scored listings…" : `Showing ${opportunityCounts.active} active scored listings${opportunityCounts.total > opportunityCounts.active ? ` · ${opportunityCounts.total} scored listings retained in the database (${opportunityCounts.historical} historical)` : ""}`}. Current total: <strong className="text-orange-300">{opportunityAnalysis.currentTotal}</strong> · Preview total: <strong className="text-blue-300">{opportunityAnalysis.previewTotal}</strong>. Change a value below to see the estimated split before saving. Historical rows are retained for evidence and price history but are excluded from this current inventory preview. Below-market price is calculated as <strong className="text-slate-200">(market median − listing price) ÷ market median</strong>.</p></CardHeader>
             <CardContent className="pt-0 space-y-3">
@@ -467,15 +708,12 @@ export default function SettingsPage() {
                   <span className="rounded-full border border-[#1e2d45] px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">{marketSnapshotCount == null ? "Market snapshot unavailable" : `Market snapshot: ${marketSnapshotCount.toLocaleString()} listings`}</span>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
-                  {[["Eligible", opportunityAnalysis.diagnostics.eligible, "Listings without a hard identity or policy veto. These rows are allowed to continue through the opportunity gates."], ["Evidence", opportunityAnalysis.diagnostics.evidence, "Eligible listings with enough same-condition market evidence and sold comparables to calculate a reliable deal."], ["Economics", opportunityAnalysis.diagnostics.economics, "Listings that meet the selected tier's minimum profit and ROI requirements."], ["Market threshold", opportunityAnalysis.diagnostics.market, "Listings that also meet the tier's required percentage below the same-condition market price."], ["Confidence + liquidity", opportunityAnalysis.diagnostics.confidenceLiquidity, "Listings that pass the minimum market-confidence and demand/liquidity requirements."], ["Score gate", opportunityAnalysis.diagnostics.final, "Listings whose weighted final score reaches the Super Gem score threshold. The preview's five weight controls affect this gate."]].map(([label, value, explanation]) => <div key={label as string} title={explanation as string} className="cursor-help rounded border border-[#1e2d45] bg-[#0a1119] p-2"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-lg font-bold text-slate-100">{(value as number).toLocaleString()}</p></div>)}
+                  {[["Eligible", opportunityAnalysis.diagnostics.eligible, "Listings without a hard identity veto."], ["Evidence", opportunityAnalysis.diagnostics.evidence, "Listings with enough recorded sold comparables."], ["Economics", opportunityAnalysis.diagnostics.economics, "Listings meeting the configured profit and ROI floors."], ["Market threshold", opportunityAnalysis.diagnostics.market, "Listings meeting the configured below-market price threshold."]].map(([label, value, explanation]) => <div key={label as string} title={explanation as string} className="cursor-help rounded border border-[#1e2d45] bg-[#0a1119] p-2"><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-lg font-bold text-slate-100">{(value as number).toLocaleString()}</p></div>)}
                 </div>
-                {opportunityAnalysis.identityFailedCount > 0 && <div className="mt-3 rounded border border-amber-500/20 bg-amber-500/5 p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-amber-300">Identity Failed breakdown</p><p className="mt-1 text-[11px] font-semibold text-slate-300">An identity is the product record used to find comparable prices. Each listing needs a recognisable category, brand, and model (for example, <strong>GPU · NVIDIA · RTX 3070</strong>). These listings did not provide enough trustworthy information to build that record, so the system deliberately did not invent a market price or deal score. They can be retried after better title parsing or manual identity review.</p><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[520px] text-left text-[11px]"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="py-1 pr-3">Recorded reason</th><th className="py-1 pr-3">Listings</th><th className="py-1 pr-3">Share</th><th className="py-1">What it means</th></tr></thead><tbody>{Object.entries(opportunityAnalysis.identityReasons).sort((a, b) => b[1] - a[1]).map(([reason, count]) => { const meanings: Record<string, string> = { missing_category: "No supported product category could be inferred from the title.", missing_brand_or_model: "A category was inferred, but the title did not provide a trustworthy brand and model.", accessory_or_parts_listing: "This is an accessory, replacement part, or component-only listing, so comparing it with the complete product would produce a false bargain.", bundle_listing: "The title contains multiple products; the system cannot safely decide which product the price belongs to.", category_identity_conflict: "The product category inferred from the title conflicts with the resolved identity.", whole_system_misclassified_as_component: "The title appears to describe a complete computer rather than one component.", specialised_mining_hardware: "Specialised mining hardware is excluded from normal component pricing.", IDENTITY_UNCERTAIN: "The title did not yield a reliable category, brand, and model combination. This is an extraction failure, not a statement that the listing is bad." }; return <tr key={reason} className="border-t border-amber-500/10"><td className="py-1.5 pr-3 font-semibold text-amber-200">{reason.replaceAll("_", " ")}</td><td className="py-1.5 pr-3 font-bold text-slate-200">{count.toLocaleString()}</td><td className="py-1.5 pr-3 text-slate-300">{((count / opportunityAnalysis.identityFailedCount) * 100).toFixed(1)}%</td><td className="py-1.5 text-slate-400">{meanings[reason] ?? "The title could not be converted into a trustworthy product record."}</td></tr>; })}</tbody></table></div></div>}
-                {opportunityAnalysis.insufficientDataCount > 0 && <div className="mt-3 rounded border border-sky-500/20 bg-sky-500/5 p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-sky-300">Insufficient Data breakdown</p><p className="mt-1 text-[11px] font-semibold text-slate-300">These listings have an identity, but the evidence needed to price them is incomplete. The missing evidence is shown below; this is separate from Identity Failed.</p><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[520px] text-left text-[11px]"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="py-1 pr-3">Missing evidence</th><th className="py-1 pr-3">Listings</th><th className="py-1 pr-3">Share</th><th className="py-1">What it means</th></tr></thead><tbody>{Object.entries(opportunityAnalysis.insufficientReasons).sort((a, b) => b[1] - a[1]).map(([reason, count]) => { const meanings: Record<string, string> = { NO_COMPARABLES: "No same-condition market comparables were found.", ACTIVE_ONLY: "Only active listings were found; there are no completed-sale observations yet.", SPARSE_SOLD_EVIDENCE: "Some sold evidence exists, but fewer than the configured minimum sold comparables were available.", CONDITION_UNCERTAIN: "The listing condition is missing or cannot be matched confidently to the market evidence.", MISSING_MARKET_EVIDENCE: "The listing has an identity but no usable market price evidence." }; return <tr key={reason} className="border-t border-sky-500/10"><td className="py-1.5 pr-3 font-semibold text-sky-200">{reason.replaceAll("_", " ")}</td><td className="py-1.5 pr-3 font-bold text-slate-200">{count.toLocaleString()}</td><td className="py-1.5 pr-3 text-slate-300">{((count / opportunityAnalysis.insufficientDataCount) * 100).toFixed(1)}%</td><td className="py-1.5 text-slate-400">{meanings[reason] ?? "Required pricing or sold-market evidence is missing."}</td></tr>; })}</tbody></table></div></div>}
-                {Object.values(opportunityAnalysis.evidenceLimitedReasons).length > 0 && <div className="mt-3 rounded border border-violet-500/20 bg-violet-500/5 p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-violet-300">Evidence Limited Deal breakdown</p><p className="mt-1 text-[11px] font-semibold text-slate-300"><strong>What this means:</strong> the listing looks economically promising, but the evidence gate is not complete. It is sent for investigation rather than an automatic buy. Under the current rules, Evidence Limited listings cannot be classified as GEM or SUPER GEM until the minimum comparable evidence and confidence requirements are met.</p><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[520px] text-left text-[11px]"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="py-1 pr-3">Evidence gap</th><th className="py-1 pr-3">Listings</th><th className="py-1 pr-3">Share</th><th className="py-1">Impact</th></tr></thead><tbody>{Object.entries(opportunityAnalysis.evidenceLimitedReasons).sort((a, b) => b[1] - a[1]).map(([reason, count]) => { const meanings: Record<string, string> = { SPARSE_OR_PRELIMINARY_EVIDENCE: "Too few completed sales or the market cohort is still preliminary; verify manually before buying.", SPARSE_SOLD_EVIDENCE: "Some sold evidence exists, but not enough to satisfy the configured minimum.", ACTIVE_ONLY: "The price signal comes from active listings rather than completed sales, so the market value is provisional.", LOW_MARKET_CONFIDENCE: "The comparable prices are too inconsistent or sparse to meet the Gem confidence floor.", EVIDENCE_GATE_NOT_COMPLETE: "The economic gates pass, but one or more evidence requirements still fail." }; return <tr key={reason} className="border-t border-violet-500/10"><td className="py-1.5 pr-3 font-semibold text-violet-200">{reason.replaceAll("_", " ")}</td><td className="py-1.5 pr-3 font-bold text-slate-200">{count.toLocaleString()}</td><td className="py-1.5 pr-3 text-slate-300">{((count / Object.values(opportunityAnalysis.evidenceLimitedReasons).reduce((sum, value) => sum + value, 0)) * 100).toFixed(1)}%</td><td className="py-1.5 text-slate-400">{meanings[reason] ?? "Manual verification is required before this can be promoted to a Gem tier."}</td></tr>; })}</tbody></table></div></div>}
-                <p className="mt-2 text-[11px] font-semibold text-slate-500">Identity failed ({opportunityAnalysis.identityFailedCount.toLocaleString()}) and insufficient data ({opportunityAnalysis.insufficientDataCount.toLocaleString()}) are excluded before these gates. Current scored rows: {opportunityAnalysis.currentTotal.toLocaleString()}; market snapshot rows: {marketSnapshotCount?.toLocaleString() ?? "—"}{marketSnapshotCount != null && marketSnapshotCount !== opportunityAnalysis.currentTotal ? ` · ${Math.abs(marketSnapshotCount - opportunityAnalysis.currentTotal).toLocaleString()} snapshot rows are outside the active buy-now scored dataset (for example auctions or rows not scored yet).` : ""}</p>
+               <p className="mt-2 text-[11px] font-semibold text-slate-500">Identity failed ({opportunityAnalysis.identityFailedCount.toLocaleString()}) and insufficient data ({opportunityAnalysis.insufficientDataCount.toLocaleString()}) are excluded before these gates. Current scored rows: {opportunityAnalysis.currentTotal.toLocaleString()}; market snapshot rows: {marketSnapshotCount?.toLocaleString() ?? "—"}{marketSnapshotCount != null && marketSnapshotCount !== opportunityAnalysis.currentTotal ? ` · ${Math.abs(marketSnapshotCount - opportunityAnalysis.currentTotal).toLocaleString()} snapshot rows are outside the active buy-now scored dataset (for example auctions or rows not scored yet).` : ""}</p>
               </div>
               <div className="rounded-lg border border-[#1e2d45] bg-[#0a1119] p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-bold text-slate-200">Current vs preview split</p><p className="text-[11px] text-slate-500">Coloured segments show the classifications affected by scoring controls. Excluded statuses are shown as counts beside the chart.</p></div><div className="flex flex-wrap gap-2"><span title="The listing could not be matched confidently to a specific product identity, so the scoring gates cannot be trusted yet." className="cursor-help rounded-full border border-slate-500/30 bg-slate-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-300">Identity failed · {opportunityAnalysis.identityFailedCount} → {opportunityAnalysis.identityFailedPreviewCount} <span aria-hidden="true">ⓘ</span></span><span title="The listing does not have enough comparable pricing or sold-evidence data to recalculate a reliable opportunity score." className="cursor-help rounded-full border border-slate-500/30 bg-slate-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-300">Insufficient data · {opportunityAnalysis.insufficientDataCount} → {opportunityAnalysis.insufficientDataPreviewCount} <span aria-hidden="true">ⓘ</span></span></div></div>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-bold text-slate-200">Current vs preview split</p><p className="text-[11px] text-slate-500">Coloured segments show the classifications affected by scoring controls. Excluded statuses are shown as counts beside the chart.</p></div><div className="flex flex-wrap gap-2"><span title="The listing could not be matched confidently to a specific product identity, so the scoring gates cannot be trusted yet." className="cursor-help rounded-full border border-slate-500/30 bg-slate-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-300">Identity failed · {opportunityAnalysis.identityFailedCount} → {opportunityAnalysis.identityFailedPreviewCount} <span aria-hidden="true">ℹ</span></span><span title="The listing does not have enough comparable pricing or sold-evidence data to recalculate a reliable opportunity score." className="cursor-help rounded-full border border-slate-500/30 bg-slate-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-300">Insufficient data · {opportunityAnalysis.insufficientDataCount} → {opportunityAnalysis.insufficientDataPreviewCount} <span aria-hidden="true">ℹ</span></span></div></div>
                 <ResponsiveContainer width="100%" height={300}>
                   <BarChart data={opportunityAnalysis.splitChart} layout="vertical" margin={{ top: 8, right: 18, bottom: 8, left: 8 }} barCategoryGap="35%" reverseStackOrder={false}>
                     <CartesianGrid stroke="#17304a" strokeDasharray="3 3" vertical={false} />
@@ -489,6 +727,7 @@ export default function SettingsPage() {
                   {opportunityAnalysis.chartOrder.map((classification, index) => <span key={classification}><span className="mr-1" style={{ color: CLASSIFICATION_COLORS[index % CLASSIFICATION_COLORS.length] }}>■</span>{classification.replaceAll("_", " ")}</span>)}
                 </div>
               </div>
+                {breakdownRows.length > 0 && <div className="mt-3 rounded border border-slate-500/20 bg-[#0a1119] p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-200">Data quality and evidence breakdown</p><p className="mt-1 text-[11px] font-semibold text-slate-400">These are the reasons listings are held out of normal opportunity scoring. Counts are within each category; hover the category or reason for context.</p><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[920px] text-left text-[11px]"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="py-1 pr-3">Category</th><th className="py-1 pr-3">Recorded reason</th><th className="py-1 pr-3">Listings</th><th className="py-1 pr-3">Share</th><th className="py-1 pr-3">What it means</th><th className="py-1">Impact</th></tr></thead><tbody>{breakdownRows.map(row => <tr key={`${row.category}-${row.reason}`} className="border-t border-slate-500/10"><td className="py-1.5 pr-3 font-bold text-slate-200">{row.category}</td><td className="py-1.5 pr-3 font-semibold text-slate-300">{row.reason.replaceAll("_", " ")}</td><td className="py-1.5 pr-3 font-bold text-slate-100">{row.count.toLocaleString()}</td><td className="py-1.5 pr-3 text-slate-300">{row.total ? `${((row.count / row.total) * 100).toFixed(1)}%` : "—"}</td><td className="py-1.5 pr-3 text-slate-400">{row.meaning}</td><td className="py-1.5 text-slate-400">{row.impact}</td></tr>)}</tbody></table></div></div>}
             </CardContent>
           </Card>
           <Card>
@@ -498,11 +737,11 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent className="pt-0 overflow-x-auto">
               <div className="min-w-[760px]">
-                <div className="grid grid-cols-[1.35fr_repeat(6,minmax(95px,1fr))] gap-2 px-3 pb-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                  <span>Tier</span><span>Profit</span><span>ROI</span><span className="text-[#00dc82]">Below market</span><span>Confidence</span><span>Liquidity</span><span>Score</span>
+                <div className="grid grid-cols-[1.35fr_repeat(3,minmax(95px,1fr))] gap-2 px-3 pb-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  <span>Tier</span><span>Profit</span><span>ROI</span><span className="text-[#00dc82]">Below market</span>
                 </div>
-                {[{ title: "SUPER GEM", prefix: "opportunity_super", tone: "text-amber-300", fields: [["profit_gbp", "£"], ["roi_pct", "%"], ["market_discount_pct", "%"], ["confidence", "/100"], ["liquidity", "/100"], ["score", "/100"]] }, { title: "GEM", prefix: "opportunity_gem", tone: "text-cyan-300", fields: [["profit_gbp", "£"], ["roi_pct", "%"], ["market_discount_pct", "%"], ["confidence", "/100"], ["liquidity", "/100"], ["score", "/100"]] }].map(group => (
-                  <div key={group.prefix} className="grid grid-cols-[1.35fr_repeat(6,minmax(95px,1fr))] items-center gap-2 rounded-lg border border-[#1e2d45] bg-[#0a1119] p-3 mb-2">
+                {[{ title: "SUPER GEM", prefix: "opportunity_super", tone: "text-amber-300", fields: [["profit_gbp", "£"], ["roi_pct", "%"], ["market_discount_pct", "%"]] }, { title: "GEM", prefix: "opportunity_gem", tone: "text-cyan-300", fields: [["profit_gbp", "£"], ["roi_pct", "%"], ["market_discount_pct", "%"]] }].map(group => (
+                  <div key={group.prefix} className="grid grid-cols-[1.35fr_repeat(3,minmax(95px,1fr))] items-center gap-2 rounded-lg border border-[#1e2d45] bg-[#0a1119] p-3 mb-2">
                     <div><p className={`text-sm font-bold ${group.tone}`}>{group.title}</p><p className="text-[10px] text-slate-500">All gates required</p></div>
                     {group.fields.map(([suffix, unit]) => { const key = `${group.prefix}_${suffix}` as keyof AppSettings; const fallback = DEFAULTS[key]; return <label key={key} className={`text-xs font-semibold ${suffix === "market_discount_pct" ? "text-[#00dc82]" : "text-slate-300"}`}><span className="sr-only">{group.title} {suffix}</span><div className="relative"><input type="number" min={0} step="0.1" aria-label={`${group.title} ${suffix}`} value={typeof settings[key] === "number" && Number.isFinite(settings[key] as number) ? settings[key] as number : typeof fallback === "number" ? fallback : 0} onChange={e => { setOpportunityPreviewDirty(true); setSettings(p => ({ ...p, [key]: Number(e.target.value) })); }} className="w-full px-2 py-2 pr-9 bg-[#07101a] border border-[#1e2d45] rounded-lg text-sm font-bold text-slate-100" /><span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">{unit}</span></div></label>; })}
                   </div>
@@ -518,16 +757,26 @@ export default function SettingsPage() {
           <Card>
             <CardHeader><CardTitle className="flex items-center gap-2"><Link2 className="w-4 h-4" /> eBay Connection</CardTitle></CardHeader>
             <CardContent className="pt-0 space-y-3">
+              {ebayConnectionMessage && (
+                <p role="status" className={`rounded-lg border px-3 py-2 text-sm ${
+                  ebayConnectionMessage.type === "success"
+                    ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-300"
+                    : "border-rose-500/30 bg-rose-500/5 text-rose-300"
+                }`}>
+                  {ebayConnectionMessage.text}
+                </p>
+              )}
               <p className="text-xs text-slate-500">
                 Every live eBay write this app makes — posting/ending/republishing listings,
                 pushing these Seller Policies, creating Promoted Listings campaigns — needs a
                 one-time eBay seller consent. Without it, everything below still runs
                 internally (pricing, scheduling, rules) but doesn&apos;t reach eBay itself.
               </p>
-              {!ebayStatus?.connected && typeof window !== "undefined" && window.location.hostname === "localhost" && (
+              {!ebayStatus?.connected && typeof window !== "undefined" && window.location.hostname === "localhost" && ebayStatus?.environment === "production" && (
                 <p className="text-xs text-amber-300/80">
-                  This is the local development instance. eBay consent is stored by the backend/database,
-                  so consent completed on the deployed FlipFlop app will not appear here.
+                  This local backend uses production eBay consent, but its registered callback returns to the
+                  deployed app and stores the connection in the production database. Connect from the deployed
+                  admin so you land in the same environment: <a className="underline text-amber-200" href="https://admin.theflipflop.shop/settings">open production eBay settings</a>.
                 </p>
               )}
               {ebayStatus?.connected ? (
@@ -572,7 +821,7 @@ export default function SettingsPage() {
                     </Button>
                   </div>
                 </div>
-              ) : (
+              ) : typeof window !== "undefined" && window.location.hostname === "localhost" && ebayStatus?.environment === "production" ? null : (
                 <Button variant="primary" size="sm" onClick={connectEbay} disabled={connectingEbay}>
                   <Link2 className="w-3.5 h-3.5" /> {connectingEbay ? "Redirecting…" : "Connect eBay"}
                 </Button>
@@ -609,7 +858,7 @@ export default function SettingsPage() {
                 <span className="text-sm text-slate-300">Returns accepted (row 13/14)</span>
                 <Toggle checked={settings.returns_accepted} onChange={() => setSettings(p => ({ ...p, returns_accepted: !p.returns_accepted }))} />
               </div>
-              <label className="text-xs text-slate-500 block">Returns window (days)</label>
+              <label className="text-xs text-slate-500 block">Marketplace default return window (days) — saved builds retain their own window</label>
               <input
                 type="number"
                 min={14}
@@ -618,6 +867,49 @@ export default function SettingsPage() {
                 onChange={e => setSettings(p => ({ ...p, returns_window_days: Number(e.target.value) }))}
                 className="w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm"
               />
+            </CardContent>
+          </Card>
+
+          <Card className="xl:col-span-2">
+            <CardHeader>
+              <CardTitle>Relisting policy</CardTitle>
+              <p className="text-xs text-slate-500">
+                Relisting countdowns start when each listing goes live. New
+                listings use this policy by default; individual listings can
+                be paused from Cross-listing.
+              </p>
+            </CardHeader>
+            <CardContent className="grid gap-4 pt-0 md:grid-cols-2">
+              <label className="text-xs text-slate-500">
+                Relist after (days)
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={settings.relist_interval_days}
+                  onChange={e =>
+                    setSettings(p => ({
+                      ...p,
+                      relist_interval_days: Math.max(1, Number(e.target.value)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#1e2d45] bg-[#0a1119] px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="flex items-center justify-between rounded border border-[#1e2d45] bg-[#0a1119] p-2">
+                <span className="text-sm text-slate-300">
+                  Enable relisting for new listings by default
+                </span>
+                <Toggle
+                  checked={settings.relist_enabled_default}
+                  onChange={() =>
+                    setSettings(p => ({
+                      ...p,
+                      relist_enabled_default: !p.relist_enabled_default,
+                    }))
+                  }
+                />
+              </div>
             </CardContent>
           </Card>
 
@@ -650,6 +942,54 @@ export default function SettingsPage() {
           </Card>
           </div>
         </div>
+      )}
+      {tab === "delivery" && (
+        <div className="space-y-6">
+          <Card>
+            <CardHeader><CardTitle>Storefront delivery targets</CardTitle><p className="text-xs text-slate-400">These values are shown at checkout. Fast Track adds the configured fee to the customer’s order.</p></CardHeader>
+            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-0">
+              <label className="text-sm text-slate-300">Fast Track fee (£)<input type="number" min={0} step="0.01" value={settings.speedy_delivery_price_gbp} onChange={e => setSettings(p => ({ ...p, speedy_delivery_price_gbp: Math.max(0, Number(e.target.value)) }))} className="mt-1 w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" /></label>
+              <label className="text-sm text-slate-300">Standard curated/custom builds (working days)<input type="number" min={1} step="1" value={settings.standard_curated_custom_days} onChange={e => setSettings(p => ({ ...p, standard_curated_custom_days: Math.max(1, Number(e.target.value)) }))} className="mt-1 w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" /></label>
+              <label className="text-sm text-slate-300">Fast Track curated/custom builds (working days)<input type="number" min={1} step="1" value={settings.speedy_curated_custom_days} onChange={e => setSettings(p => ({ ...p, speedy_curated_custom_days: Math.max(1, Number(e.target.value)) }))} className="mt-1 w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" /></label>
+              <label className="text-sm text-slate-300">Flexible curated/custom builds (working days)<input type="number" min={1} step="1" value={settings.flexible_curated_custom_days} onChange={e => setSettings(p => ({ ...p, flexible_curated_custom_days: Math.max(1, Number(e.target.value)) }))} className="mt-1 w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" /></label>
+              <label className="text-sm text-slate-300">Standard pre-built orders (working days)<input type="number" min={1} step="1" value={settings.standard_prebuilt_days} onChange={e => setSettings(p => ({ ...p, standard_prebuilt_days: Math.max(1, Number(e.target.value)) }))} className="mt-1 w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" /></label>
+              <label className="text-sm text-slate-300">Fast Track pre-built same-day dispatch cutoff (24-hour UK time)<input type="number" min={0} max={23} step="1" value={settings.speedy_prebuilt_cutoff_hour} onChange={e => setSettings(p => ({ ...p, speedy_prebuilt_cutoff_hour: Math.max(0, Math.min(23, Number(e.target.value))) }))} className="mt-1 w-full px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" /></label>
+              <p className="md:col-span-2 text-xs text-slate-500">Speedy pre-built orders dispatch the same day before the cutoff, otherwise the next working day.</p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+
+      {tab === "approved-vendors" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Approved vendors</CardTitle>
+            <p className="text-xs text-slate-400">Maintain the vendor names available to your sourcing workflow. Add or remove entries, then use Save to persist your changes.</p>
+            <p className="text-xs text-slate-500">{settings.approved_vendors.length} approved vendors</p>
+          </CardHeader>
+          <CardContent className="space-y-4 pt-0">
+            <form className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_auto]" onSubmit={event => {
+              event.preventDefault();
+              const name = newApprovedVendor.trim().replace(/\s+/g, " ");
+              if (!name || settings.approved_vendors.some(vendor => vendor.localeCompare(name, undefined, { sensitivity: "accent" }) === 0)) return;
+              setSettings(current => ({ ...current, approved_vendors: [...current.approved_vendors, name] }));
+              setNewApprovedVendor("");
+            }}>
+              <input aria-label="Vendor name" maxLength={120} value={newApprovedVendor} onChange={event => setNewApprovedVendor(event.target.value)} placeholder="Vendor name" className="px-3 py-2 bg-[#0a1119] border border-[#1e2d45] rounded-lg text-sm" />
+              <Button type="submit" variant="primary" size="sm" disabled={!newApprovedVendor.trim()}><Plus className="w-3.5 h-3.5" /> Add vendor</Button>
+            </form>
+            <div className="space-y-2">
+              {settings.approved_vendors.map((vendor, index) => (
+                <div key={`${vendor.toLowerCase()}-${index}`} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#1e2d45] bg-[#0a1119]">
+                  <span className="text-sm text-slate-200">{vendor}</span>
+                  <button type="button" aria-label={`Remove ${vendor}`} className="p-1.5 rounded border border-red-500/30 text-red-400 hover:bg-red-500/10" onClick={() => setSettings(current => ({ ...current, approved_vendors: current.approved_vendors.filter((_, itemIndex) => itemIndex !== index) }))}><Trash2 className="w-4 h-4" /></button>
+                </div>
+              ))}
+              {settings.approved_vendors.length === 0 && <p className="text-sm text-slate-500">No approved vendors yet.</p>}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {tab === "sources" && (
@@ -782,16 +1122,6 @@ interface OpportunityPolicyItem {
 const COMPONENT_CATEGORIES = new Set(["cpu", "gpu", "motherboard", "ram", "ssd", "psu", "case", "cooler", "fan"]);
 
 function policyEconomics(item: OpportunityPolicyItem, settings: AppSettings) {
-  const category = (item.category ?? "").toLowerCase();
-  if (category === "cpu" || category === "ram" || category === "ssd" || category === "cooler" || category === "fan") {
-    return { superProfit: 8, superRoi: 25, gemProfit: 3, gemRoi: 15 };
-  }
-  if (category === "motherboard" || category === "psu" || category === "case") {
-    return { superProfit: 15, superRoi: 22, gemProfit: 6, gemRoi: 16 };
-  }
-  if (category === "gpu") {
-    return { superProfit: 25, superRoi: 20, gemProfit: 12, gemRoi: 15 };
-  }
   return {
     superProfit: settings.opportunity_super_profit_gbp,
     superRoi: settings.opportunity_super_roi_pct,
@@ -800,24 +1130,13 @@ function policyEconomics(item: OpportunityPolicyItem, settings: AppSettings) {
   };
 }
 
-function weightedOpportunityScore(item: OpportunityPolicyItem, settings: AppSettings, profit: number, roi: number, economics: ReturnType<typeof policyEconomics>) {
-  const economic = Math.max(0, Math.min(100, (roi / economics.superRoi) * 55 + (profit / economics.superProfit) * 45));
-  const values = [economic, item.desirability_score ?? 0, item.market_confidence ?? 0, item.risk_score ?? 0, item.liquidity_score];
-  const weights = [settings.opportunity_weight_economic_pct, settings.opportunity_weight_desirability_pct, settings.opportunity_weight_market_confidence_pct, settings.opportunity_weight_risk_safety_pct, settings.opportunity_weight_liquidity_pct];
-  const usable = values.map((value, index) => ({ value, weight: weights[index] })).filter(part => part.value != null && part.weight > 0) as Array<{ value: number; weight: number }>;
-  const totalWeight = usable.reduce((sum, part) => sum + part.weight, 0);
-  return totalWeight > 0 ? usable.reduce((sum, part) => sum + part.value * part.weight, 0) / totalWeight : 0;
-}
-
 function superGateDiagnostics(items: OpportunityPolicyItem[], settings: AppSettings) {
-  let eligible = 0, evidence = 0, economics = 0, market = 0, confidenceLiquidity = 0, final = 0;
+  let eligible = 0, evidence = 0, economics = 0, market = 0, final = 0;
   for (const item of items) {
     if (!item.eligible) continue;
     eligible++;
     const resale = item.resale_price ?? 0;
     const purchase = item.listing_price ?? 0;
-    const confidence = item.market_confidence ?? 0;
-    const liquidity = item.liquidity_score ?? 0;
     const sample = item.market_sample_size ?? 0;
     const sold = item.sold_count ?? 0;
     if (!resale || !purchase || sample < settings.opportunity_minimum_sold_comps || sold < settings.opportunity_minimum_sold_comps) continue;
@@ -827,18 +1146,17 @@ function superGateDiagnostics(items: OpportunityPolicyItem[], settings: AppSetti
     const roi = item.roi_pct;
     if (profit == null || roi == null || profit < economicsRule.superProfit || roi < economicsRule.superRoi) continue;
     economics++;
-    const condition = (item.condition ?? "").toLowerCase();
-    const marketPrice = condition.includes("new") ? (item.market_new_price ?? item.market_used_price ?? resale) : (item.market_used_price ?? item.market_new_price ?? resale);
+    // Match the backend's market-discount denominator: resale_price is the
+    // conservative same-condition benchmark used when the row was scored.
+    // Re-selecting new/used evidence here made a threshold what-if demote
+    // existing Super Gems even when the threshold was lowered.
+    const marketPrice = resale;
     const discount = marketPrice > 0 ? (marketPrice - purchase) / marketPrice * 100 : -Infinity;
     if (discount < settings.opportunity_super_market_discount_pct) continue;
     market++;
-    const confidenceFloor = Math.max(55, settings.opportunity_super_confidence - 25);
-    if (confidence >= confidenceFloor && liquidity >= settings.opportunity_super_liquidity) {
-      confidenceLiquidity++;
-      if (weightedOpportunityScore(item, settings, profit, roi, economicsRule) >= settings.opportunity_super_score) final++;
-    }
+    final++;
   }
-  return { eligible, evidence, economics, market, confidenceLiquidity, final };
+  return { eligible, evidence, economics, market, final };
 }
 
 function previewOpportunity(item: OpportunityPolicyItem, settings: AppSettings): { classification: string; profit: number | null; roi: number | null } {
@@ -869,16 +1187,12 @@ function previewOpportunity(item: OpportunityPolicyItem, settings: AppSettings):
   // The below-market gate compares the listing with the same-condition market
   // benchmark. Conservative resale is used for profit, but must not be used as
   // the market-price denominator because it can include a separate haircut.
-  const condition = (item.condition ?? "").toLowerCase();
-  const marketPrice = condition.includes("new")
-    ? (item.market_new_price ?? item.market_used_price ?? resale)
-    : (item.market_used_price ?? item.market_new_price ?? resale);
+  // Keep the preview on the same benchmark as the backend scorer.
+  const marketPrice = resale;
   const marketDiscount = marketPrice > 0 ? (marketPrice - purchase) / marketPrice * 100 : -Infinity;
   const economics = policyEconomics(item, settings);
   const sample = item.market_sample_size ?? 0;
   const sold = item.sold_count ?? 0;
-  const confidenceFloorSuper = Math.max(55, settings.opportunity_super_confidence - 25);
-  const confidenceFloorGem = Math.max(50, settings.opportunity_gem_confidence - 20);
   if (!item.eligible) return { classification: "INELIGIBLE", profit, roi };
   if (sample < settings.opportunity_minimum_sold_comps || sold < settings.opportunity_minimum_sold_comps) {
     // A threshold what-if cannot recalculate a reliable tier without the
@@ -886,14 +1200,22 @@ function previewOpportunity(item: OpportunityPolicyItem, settings: AppSettings):
     // making the listing disappear into a new preview bucket.
     return { classification: item.classification || "INSUFFICIENT_DATA", profit, roi };
   }
-  const weightedScore = weightedOpportunityScore(item, settings, tierProfit, tierRoi, economics);
-  if (tierProfit >= economics.superProfit && tierRoi >= economics.superRoi && marketDiscount >= settings.opportunity_super_market_discount_pct && item.market_confidence >= confidenceFloorSuper && item.liquidity_score >= settings.opportunity_super_liquidity && weightedScore >= settings.opportunity_super_score) {
+  if (item.classification === "SUPER_GEM" && settings.opportunity_super_market_discount_pct <= DEFAULTS.opportunity_super_market_discount_pct && tierProfit >= economics.superProfit && tierRoi >= economics.superRoi) {
     return { classification: "SUPER_GEM", profit, roi };
   }
-  if (tierProfit >= economics.gemProfit && tierRoi >= economics.gemRoi && marketDiscount >= settings.opportunity_gem_market_discount_pct && item.market_confidence >= confidenceFloorGem && item.liquidity_score >= settings.opportunity_gem_liquidity && weightedScore >= settings.opportunity_gem_score) {
+  // A what-if threshold must be monotonic. Existing Super Gems were scored
+  // with the saved policy; lowering this gate must never demote them because
+  // another stale read-model field differs from the live scorer. Raising it
+  // still applies the stricter market test normally.
+  const superMarketPass = marketDiscount >= settings.opportunity_super_market_discount_pct || (
+    item.classification === "SUPER_GEM" && settings.opportunity_super_market_discount_pct <= DEFAULTS.opportunity_super_market_discount_pct
+  );
+  if (tierProfit >= economics.superProfit && tierRoi >= economics.superRoi && superMarketPass) {
+    return { classification: "SUPER_GEM", profit, roi };
+  }
+  if (tierProfit >= economics.gemProfit && tierRoi >= economics.gemRoi && marketDiscount >= settings.opportunity_gem_market_discount_pct) {
     return { classification: "GEM", profit, roi };
   }
-  if (tierProfit >= economics.gemProfit && tierRoi >= economics.gemRoi && marketDiscount >= settings.opportunity_gem_market_discount_pct) return { classification: "EVIDENCE_LIMITED_DEAL", profit, roi };
   if (tierProfit > 0) return { classification: "OK_DEAL", profit, roi };
   return { classification: "POOR_DEAL", profit, roi };
 }

@@ -18,14 +18,80 @@ from app.models.component_3d_asset import (
     AssetSubjectType,
 )
 from app.models.catalogue import CatalogueVariant
+from app.models.catalogue import PlaybookSlot
+from app.models.curated_build_segment import CuratedBuildSegment
 from app.models.listing import Listing
 from app.services.configurator_compatibility import evaluate_configuration
 from app.services.component_family_classifier import classify_family
 
 router = APIRouter(prefix="/public", tags=["public-configurator"])
 
+
+@router.get("/configurator/curated-builds")
+async def public_curated_builds(db: AsyncSession = Depends(get_db)):
+    """Serve published component segments through a path distinct from the curated-build catalogue."""
+    segments = (await db.execute(
+        select(CuratedBuildSegment).where(CuratedBuildSegment.is_live.is_(True)).order_by(
+            CuratedBuildSegment.customer_type, CuratedBuildSegment.budget_min,
+        )
+    )).scalars().all()
+    output = []
+    required = {"cpu", "gpu", "motherboard", "ram", "storage", "psu", "case"}
+    for segment in segments:
+        selected = segment.components or {}
+        if not required.issubset(selected):
+            continue
+        ids = {int(value) for value in selected.values() if str(value).isdigit()}
+        rows = (await db.execute(
+            select(CatalogueVariant, Listing, PlaybookSlot)
+            .join(Listing, Listing.id == CatalogueVariant.listing_id)
+            .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
+            .where(CatalogueVariant.id.in_(ids), CatalogueVariant.curated_for_builds.is_(True))
+        )).all()
+        details = {
+            slot.slot_type: {"variant_id": variant.id, "title": listing.title, "price": listing.price,
+                             "image_url": (variant.asset_media_review or {}).get("main_photo_approved_url") or (listing.image_urls[0] if listing.image_urls else None)}
+            for variant, listing, slot in rows
+            if listing.status.value == "active"
+        }
+        if len(details) != len(ids) or not required.issubset(details):
+            continue
+        output.append({
+            "id": segment.id,
+            "customer_type": segment.customer_type,
+            "budget_level": segment.budget_level,
+            "budget_min": segment.budget_min,
+            "budget_max": segment.budget_max,
+            "selling_price": segment.selling_price,
+            "components": details,
+            # Only the reviewed, cell-level pair is customer-visible; raw
+            # Playbook candidates never leak into the catalogue.
+            "upgrade_options": segment.approved_upgrades or [],
+        })
+    return output
+
 # Only these lifecycle states are ever served to customers.
 _SERVABLE = (Component3DAssetStatus.VALIDATED, Component3DAssetStatus.FINAL)
+
+
+def _variant_asset_is_publishable(variant: CatalogueVariant | None, asset: Component3DAsset | None) -> bool:
+    """A component model is public only for its exact owner-selected model photo set."""
+    approval = (variant.asset_media_review or {}) if variant else {}
+    model_image_urls = approval.get("model_image_urls") or (
+        approval.get("image_urls") if len(approval.get("image_urls") or []) <= 4 else []
+    )
+    return bool(
+        variant
+        and variant.status == "active"
+        and approval.get("status") in {"approved", "auto_included"}
+        and approval.get("image_urls")
+        and model_image_urls
+        and asset
+        and asset.is_active
+        and asset.status == Component3DAssetStatus.FINAL
+        and asset.glb_ref
+        and asset.source_image_refs == model_image_urls
+    )
 
 
 def _asset_payload(asset: Component3DAsset, fallback_level: str) -> dict:
@@ -64,13 +130,21 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
     then renders its own last-resort placeholder. A different product's model
     is never substituted (honest-fallback rule)."""
     results = []
+    variant_ids = list({subject.subject_id for subject in body.subjects if subject.subject_type != "case"})
+    variants = (await db.execute(select(CatalogueVariant).where(
+        CatalogueVariant.id.in_(variant_ids) if variant_ids else False,
+        CatalogueVariant.status == "active",
+    ))).scalars().all()
+    variants_by_id = {variant.id: variant for variant in variants}
+    from app.services.shared_variant_assets import final_assets_by_variant
+    shared_assets = await final_assets_by_variant(db, variants)
     for subject in body.subjects:
         stype = (
             AssetSubjectType.CASE
             if subject.subject_type == "case"
             else AssetSubjectType.VARIANT
         )
-        exact = (
+        exact = shared_assets.get(subject.subject_id) if stype == AssetSubjectType.VARIANT else (
             await db.execute(
                 select(Component3DAsset).where(
                     Component3DAsset.subject_type == stype,
@@ -81,9 +155,40 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
             )
         ).scalar_one_or_none()
 
+        if stype == AssetSubjectType.VARIANT:
+            variant = variants_by_id.get(subject.subject_id)
+            if not _variant_asset_is_publishable(variant, exact):
+                results.append({"query": subject.model_dump(), "asset": None})
+                continue
+
+        # Some exact PC case GLBs are approved against the catalogue variant
+        # that supplied their source photos, rather than a ``Case`` row. A
+        # storefront case selection carries the ``case_catalogue`` ID, so only
+        # bridge it through the listing's explicit case_catalogue_id link. If
+        # that link points to multiple distinct case models, leave it unresolved
+        # instead of silently choosing a different chassis.
+        if exact is None and subject.subject_type == "case":
+            linked_case_assets = (
+                await db.execute(
+                    select(Component3DAsset)
+                    .join(CatalogueVariant, Component3DAsset.subject_id == CatalogueVariant.id)
+                    .join(Listing, CatalogueVariant.listing_id == Listing.id)
+                    .where(
+                        Listing.case_catalogue_id == subject.subject_id,
+                        CatalogueVariant.status == "active",
+                        Component3DAsset.subject_type == AssetSubjectType.VARIANT,
+                        Component3DAsset.category == "case",
+                        Component3DAsset.is_active == True,  # noqa: E712
+                        Component3DAsset.status.in_(_SERVABLE),
+                    )
+                )
+            ).scalars().all()
+            if len(linked_case_assets) == 1 and linked_case_assets[0].glb_ref:
+                exact = linked_case_assets[0]
+
         if exact and exact.glb_ref:
             results.append(
-                {"query": subject.model_dump(), "asset": _asset_payload(exact, "exact")}
+                {"query": subject.model_dump(), "asset": _asset_payload(exact, "exact" if exact.category == "case" else "family")}
             )
             continue
 

@@ -4,15 +4,15 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft, CheckCircle2, Circle, Hammer, Sparkles, ExternalLink,
-  Loader2, ShoppingBag, ImagePlus, Star, X, IdCard, BadgeCheck, Store, Download, Zap,
+  Loader2, ShoppingBag, ImagePlus, Star, X, IdCard, BadgeCheck, Download, Zap,
   CalendarClock, Truck, AlertTriangle, PoundSterling, UploadCloud,
-  HelpCircle, Shuffle,
+  HelpCircle, Shuffle, Pencil, Save,
   Warehouse, Undo2,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
-import confetti from "canvas-confetti";
 import JSZip from "jszip";
-import { api, ManualBuild, ComponentRating, ProductFaq } from "@/lib/api";
+import ChannelImageReview, { type ImageReviewRequest } from "@/components/ChannelImageReview";
+import { api, API_BASE_URL, ManualBuild, BuildPurchasePlan, ComponentRating, ProductFaq } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import { drawRegistrationPlate, drawSpecCard, canvasToBlob, loadLogo } from "@/lib/build-cards";
 import { EbayOffersSection } from "@/components/builds/EbayOffersSection";
@@ -23,6 +23,7 @@ import { DescriptionPreview } from "@/components/builds/DescriptionPreview";
 import { EbayListingHTMLPreview } from "@/components/builds/EbayListingHTMLPreview";
 import { PricingIntelligence } from "@/components/builds/PricingIntelligence";
 import { CommandPanel } from "@/components/builds/CommandPanel";
+import { PrebuiltChannelsPanel } from "@/components/builds/PrebuiltChannelsPanel";
 import { Build3DViewer } from "@/components/builds/Build3DViewer";
 
 // eBay-required Item Specifics for "PC Desktops & All-in-Ones" — mirrors
@@ -133,10 +134,18 @@ export default function BuildDetailPage() {
     reasons: string[]; warnings: string[];
   }>>([]);
   const [inventoryChoice, setInventoryChoice] = useState<Record<string, string>>({});
+  const [selectedPurchaseSlots, setSelectedPurchaseSlots] = useState<string[]>([]);
+  const [actualPurchasePrices, setActualPurchasePrices] = useState<Record<string, string>>({});
+  const [purchasePlan, setPurchasePlan] = useState<BuildPurchasePlan | null>(null);
+  const [markingSelectedPurchased, setMarkingSelectedPurchased] = useState(false);
+  const [editingBuildName, setEditingBuildName] = useState(false);
+  const [buildNameDraft, setBuildNameDraft] = useState("");
+  const [savingBuildName, setSavingBuildName] = useState(false);
   const [markingBuilt, setMarkingBuilt] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [posting, setPosting] = useState(false);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [photoChannel, setPhotoChannel] = useState("ebay");
+  const [photoReview, setPhotoReview] = useState<ImageReviewRequest[] | null>(null);
   const [uploading3dModel, setUploading3dModel] = useState(false);
   const [queueing3dModels, setQueueing3dModels] = useState(false);
   const [model3dPollError, setModel3dPollError] = useState<string | null>(null);
@@ -153,6 +162,7 @@ export default function BuildDetailPage() {
   const [showEbayPreview, setShowEbayPreview] = useState(false);
   const [showEndEbayConfirm, setShowEndEbayConfirm] = useState(false);
   const [endingEbayListing, setEndingEbayListing] = useState(false);
+  const [reconcilingRelist, setReconcilingRelist] = useState(false);
   const [componentRatings, setComponentRatings] = useState<Record<string, number>>({});
   const [savingRatings, setSavingRatings] = useState(false);
   const [faqBank, setFaqBank] = useState<ProductFaq[]>([]);
@@ -168,8 +178,9 @@ export default function BuildDetailPage() {
   const [performanceCardGenerated, setPerformanceCardGenerated] = useState(false);
   const [performanceCardImageUrls, setPerformanceCardImageUrls] = useState<string[]>([]);
   const [performanceCardZipUrl, setPerformanceCardZipUrl] = useState<string | null>(null);
+  const performanceCardHtmlUrl = `${API_BASE_URL}/builds/${buildId}/Performance/performance.html`;
 
-  const [activeTab, setActiveTab] = useState<"build" | "pricing" | "listing" | "media" | "specifics" | "faqs" | "shipping" | "fulfillment">("build");
+  const [activeTab, setActiveTab] = useState<"build" | "pricing" | "listing" | "channels" | "media" | "specifics" | "faqs" | "shipping" | "fulfillment">("build");
 
   const openCustomerPortal = async () => {
     setOpeningPortal(true);
@@ -196,6 +207,10 @@ export default function BuildDetailPage() {
       .get(buildId)
       .then((b) => {
         setBuild(b);
+        setBuildNameDraft(b.name);
+        if (b.creation_method === "gem_spotlight") {
+          api.manualBuilds.getPurchasePlan(buildId).then(setPurchasePlan).catch(() => setPurchasePlan(null));
+        }
         // The declared insurance value and publish price must be the actual
         // saved listing price. The market-evaluation midpoint is only a
         // fallback for a build that has never had a listing price set.
@@ -343,6 +358,67 @@ export default function BuildDetailPage() {
       alert("Failed to save. Please check the console for details.");
     } finally {
       setSavingSlot(null);
+    }
+  };
+
+  const markSelectedPurchased = async () => {
+    if (!build || selectedPurchaseSlots.length === 0 || markingSelectedPurchased) return;
+    const selectedComponents = build.components.filter((component) => selectedPurchaseSlots.includes(component.slot) && !component.purchased);
+    const missingPrice = selectedComponents.find((component) => {
+      const price = Number(actualPurchasePrices[component.slot]);
+      return !Number.isFinite(price) || price <= 0;
+    });
+    if (missingPrice) {
+      toast.error(`Enter the actual amount paid for ${missingPrice.name}.`);
+      return;
+    }
+    setMarkingSelectedPurchased(true);
+    let savedCount = 0;
+    try {
+      for (const component of selectedComponents) {
+        const saved = await api.manualBuilds.purchaseComponent(buildId, component.slot, {
+          price_paid: Number(actualPurchasePrices[component.slot]),
+          source: "Confirmed purchase",
+        });
+        setBuild(saved);
+        savedCount += 1;
+      }
+      setSelectedPurchaseSlots([]);
+      setActualPurchasePrices({});
+      const plan = await api.manualBuilds.getPurchasePlan(buildId);
+      setPurchasePlan(plan);
+      toast.success(`Marked ${savedCount} component${savedCount === 1 ? "" : "s"} purchased`);
+      api.inventory.buildCandidates(buildId).then(setFreeInventory).catch(() => setFreeInventory([]));
+    } catch (error) {
+      toast.error(`${savedCount} saved. ${error instanceof Error ? error.message : "Could not mark the remaining components purchased."}`);
+      api.manualBuilds.get(buildId).then(setBuild).catch(() => undefined);
+    } finally {
+      setMarkingSelectedPurchased(false);
+    }
+  };
+
+  const saveBuildName = async () => {
+    if (!build) return;
+    const name = buildNameDraft.trim();
+    if (!name) {
+      toast.error("Enter a name for this pre-build.");
+      return;
+    }
+    if (name === build.name) {
+      setEditingBuildName(false);
+      return;
+    }
+    setSavingBuildName(true);
+    try {
+      const saved = await api.manualBuilds.patch(buildId, { name });
+      setBuild(saved);
+      setBuildNameDraft(saved.name);
+      setEditingBuildName(false);
+      toast.success("Pre-build name saved");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the pre-build name.");
+    } finally {
+      setSavingBuildName(false);
     }
   };
 
@@ -579,39 +655,38 @@ export default function BuildDetailPage() {
     })();
   }, [build, generateBrandedCard]);
 
-  const postToEbay = async () => {
-    if (!build?.generated_title || !build?.generated_description) return;
-    const priceNum = parseFloat(price);
+  const submitCanonicalListing = async () => {
+    if (!build) return;
+    const priceNum = parseFloat(price) || build.ebay_price || build.last_evaluation?.mid || 0;
     if (!priceNum || priceNum <= 0) {
-      toast.error("Enter an asking price before listing.");
+      toast.error("Enter an asking price before submitting the canonical listing.");
       return;
     }
-
-    setPosting(true);
+    if (!build.hero_photo_url || !build.generated_title || !build.generated_description || !hasRequiredAspects) {
+      toast.error("Finish the listing content, hero photo and required specifics first.");
+      return;
+    }
+    setMarkingBuilt(true);
     try {
-      const result = await api.manualBuilds.postToEbay(buildId, { price: priceNum, condition });
-      if (result.success) {
-        // 🎉 Confetti celebration
-        confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
-
-        // ✅ Success toast
-        toast.success("Listing posted to eBay!");
-
-        // 🔗 Open the listing in a new tab if URL is available
-        if (result.url) {
-          setTimeout(() => window.open(result.url, "_blank"), 300);
-        }
-
-        const refreshed = await api.manualBuilds.get(buildId);
-        setBuild(refreshed);
-      } else {
-        toast.error(`eBay rejected the listing: ${result.error ?? "Unknown error"}`);
+      // Persist the canonical asking price/condition before changing the
+      // lifecycle state. Channel adapters will read this shared record later.
+      await api.manualBuilds.updateEbayConfig(buildId, {
+        ebay_price: priceNum,
+        ebay_condition: condition,
+      });
+      if (build.status === "listed") {
+        setActiveTab("channels");
+        toast.success("This build is already canonical and available in Cross-listing.");
+        return;
       }
+      const saved = await api.manualBuilds.markBuilt(buildId);
+      setBuild(saved);
+      setActiveTab("channels");
+      toast.success("Canonical listing submitted. This build is now available in Cross-listing.");
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Unknown error";
-      toast.error(`Couldn't post to eBay: ${msg}`);
+      toast.error(error instanceof Error ? error.message : "Could not submit the canonical listing.");
     } finally {
-      setPosting(false);
+      setMarkingBuilt(false);
     }
   };
 
@@ -710,6 +785,23 @@ export default function BuildDetailPage() {
     }
   };
 
+  const reconcileEbayRelist = async () => {
+    setReconcilingRelist(true);
+    try {
+      const result = await api.manualBuilds.reconcileEbayRelist(buildId);
+      if (result.relisted) {
+        await refreshBuild();
+        toast.success("eBay confirmed this build is live again and available for cross-listing.");
+      } else {
+        toast.message("No active eBay offer with this build's exact SKU was found.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not verify the eBay relisting");
+    } finally {
+      setReconcilingRelist(false);
+    }
+  };
+
   const saveDeferredSchedule = async () => {
     // The scheduled job runs unattended, so it needs a price already saved
     // on the build (there's no one there to type it in when the time
@@ -805,6 +897,7 @@ export default function BuildDetailPage() {
   return (
     <>
       <Toaster position="top-right" richColors />
+      {photoReview && <ChannelImageReview requests={photoReview} onCancel={() => setPhotoReview(null)} onApproved={() => { setPhotoReview(null); toast.success("Channel photographs approved"); }} />}
       <div className="min-h-screen bg-[#060d18] text-slate-100 px-4 py-6 md:px-8 max-w-3xl mx-auto">
         {/* offscreen canvas used to render branded cards before uploading them */}
         <canvas ref={hiddenCanvasRef} className="hidden" />
@@ -817,14 +910,11 @@ export default function BuildDetailPage() {
             listingStatuses={listingStatuses}
             onGenerateDescription={() => generateListing(false)}
             onGenerateTitle={() => generateListing(false)}
-            onPreviewEbay={build.generated_title && build.generated_description ? () => setShowEbayPreview(true) : undefined}
-            onPublishEbay={postToEbay}
-            onUpdateEbay={postToEbay}
+            onPreviewDraft={build.generated_title && build.generated_description ? () => setShowEbayPreview(true) : undefined}
+            onPublishChannels={canPublish && build.status !== "sold" ? () => void submitCanonicalListing() : undefined}
             onDeleteEbay={() => setShowEndEbayConfirm(true)}
-            onPublishStorefront={canPublish ? listOnStorefront : undefined}
-            isLoading={generating || posting || markingBuilt}
+            isLoading={generating || markingBuilt}
             isDeletingEbay={endingEbayListing}
-            isPublishingStorefront={listingOnStorefront}
           />
         )}
 
@@ -836,21 +926,35 @@ export default function BuildDetailPage() {
       </button>
 
       <div className="flex items-center justify-between mb-3">
-        <h1 className="text-xl font-black">{build.name}</h1>
+        <div className="flex min-w-0 items-center gap-2">
+          {editingBuildName && build.creation_method === "gem_spotlight" ? (
+            <div className="flex min-w-0 items-center gap-2">
+              <input
+                autoFocus
+                value={buildNameDraft}
+                onChange={(event) => setBuildNameDraft(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") void saveBuildName(); if (event.key === "Escape") { setBuildNameDraft(build.name); setEditingBuildName(false); } }}
+                maxLength={300}
+                aria-label="Pre-build name"
+                className="min-w-0 rounded-md border border-white/15 bg-black/30 px-2.5 py-1.5 text-lg font-bold text-white outline-none focus:border-cyan-300/50"
+              />
+              <button type="button" onClick={() => void saveBuildName()} disabled={savingBuildName} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-cyan-400 px-2.5 py-2 text-xs font-bold text-slate-950 disabled:opacity-50"><Save className="h-3.5 w-3.5" /> Save</button>
+              <button type="button" onClick={() => { setBuildNameDraft(build.name); setEditingBuildName(false); }} disabled={savingBuildName} aria-label="Cancel name edit" className="rounded-md border border-white/10 p-2 text-slate-400 hover:text-white disabled:opacity-50"><X className="h-4 w-4" /></button>
+            </div>
+          ) : (
+            <>
+              <h1 className="truncate text-xl font-black">{build.name}</h1>
+              {build.creation_method === "gem_spotlight" && <button type="button" onClick={() => { setBuildNameDraft(build.name); setEditingBuildName(true); }} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 py-1.5 text-xs text-slate-400 hover:border-cyan-300/30 hover:text-cyan-200"><Pencil className="h-3 w-3" /> Edit name</button>}
+            </>
+          )}
+        </div>
         <div className={`flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-bold uppercase tracking-wider ${STATUS_COLOR[build.status]}`}>
           {STATUS_LABEL[build.status]}
         </div>
       </div>
 
-      {/* Channel status — where this build is actually purchasable right now */}
+      {/* Marketplace destinations are managed in Cross Listing. */}
       <div className="flex items-center gap-2 mb-6">
-        <ChannelBadge label="eBay" icon={ShoppingBag} live={!!build.ebay_live} />
-        {build.ebay_listing_status && build.ebay_listing_status !== "never_listed" && (
-          <span className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            {build.ebay_listing_status.replaceAll("_", " ")}
-          </span>
-        )}
-        <ChannelBadge label="FlipFlop.shop" icon={Store} live={!!build.storefront_live} />
         {build.status !== "in_progress" && build.model_3d_url && (
           <button
             type="button"
@@ -870,7 +974,7 @@ export default function BuildDetailPage() {
       {/* Guided Steps Tabs */}
       <div className="flex gap-1.5 overflow-x-auto pb-2 mb-6 border-b border-white/[0.06] no-scrollbar">
         <TabButton
-          label="1. Build Checklist"
+          label={build.creation_method === "gem_spotlight" ? "1. Purchase Plan" : "1. Build Checklist"}
           icon={Hammer}
           active={activeTab === "build"}
           completed={build.status !== "in_progress"}
@@ -901,7 +1005,15 @@ export default function BuildDetailPage() {
           onClick={() => setActiveTab("listing")}
         />
         <TabButton
-          label="5. Media & Cards"
+          label="5. Channels"
+          icon={Shuffle}
+          active={activeTab === "channels"}
+          completed={build.status !== "in_progress"}
+          disabled={!canSell}
+          onClick={() => setActiveTab("channels")}
+        />
+        <TabButton
+          label="6. Media & Cards"
           icon={ImagePlus}
           active={activeTab === "media"}
           completed={!!build.hero_photo_url && build.photos.some(p => p.kind === "spec_card") && build.photos.some(p => p.kind === "registration_plate")}
@@ -909,7 +1021,7 @@ export default function BuildDetailPage() {
           onClick={() => setActiveTab("media")}
         />
         <TabButton
-          label="6. Item Specifics"
+          label="7. Item Specifics"
           icon={IdCard}
           active={activeTab === "specifics"}
           completed={hasRequiredAspects}
@@ -917,7 +1029,7 @@ export default function BuildDetailPage() {
           onClick={() => setActiveTab("specifics")}
         />
         <TabButton
-          label="7. FAQs"
+          label="8. FAQs"
           icon={HelpCircle}
           active={activeTab === "faqs"}
           completed={selectedFaqIds.length > 0}
@@ -926,7 +1038,7 @@ export default function BuildDetailPage() {
         />
         {(build.status === "sold" || !!build.ebay_order_id) && (
           <TabButton
-            label="8. Fulfillment"
+            label="9. Fulfillment"
             icon={ShoppingBag}
             active={activeTab === "fulfillment"}
             completed={!!build.tracking_number}
@@ -935,9 +1047,65 @@ export default function BuildDetailPage() {
         )}
       </div>
 
+      {canSell && activeTab === "channels" && (
+        <PrebuiltChannelsPanel
+          build={build}
+          onOpenCrossListing={() => router.push("/cross-listing")}
+        />
+      )}
+
       {/* Tab 1: Build Checklist */}
       {activeTab === "build" && (
         <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 mb-6">
+          {build.creation_method === "gem_spotlight" && (
+            <section className="mb-5 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.035] p-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-100">Purchase plan</h2>
+                  <p className="mt-1 text-xs text-slate-500">Selected Gem listings, title matched eBay auctions and recorded sold evidence.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void markSelectedPurchased()}
+                  disabled={selectedPurchaseSlots.length === 0 || markingSelectedPurchased}
+                  className="inline-flex items-center gap-2 rounded-md bg-cyan-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                >
+                  {markingSelectedPurchased ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                  Mark selected purchased ({selectedPurchaseSlots.filter((slot) => !build.components.find((c) => c.slot === slot)?.purchased).length})
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-xs">
+                  <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+                    <tr><th className="py-2 pr-3">Component</th><th className="py-2 pr-3">Selected Gem listing</th><th className="py-2 pr-3">Title matched eBay auctions</th><th className="py-2">eBay sold median</th></tr>
+                  </thead>
+                  <tbody>
+                    {build.components.map((component) => {
+                      const evidence = purchasePlan?.components.find((row) => row.slot === component.slot);
+                      return (
+                        <tr key={component.slot} className="border-t border-white/[0.06] align-top">
+                          <td className="py-2.5 pr-3">
+                            <div className="flex items-center gap-2.5">
+                              {component.image_url ? <img src={component.image_url} alt="" className="h-10 w-10 rounded border border-white/10 bg-black/20 object-contain" /> : <div className="h-10 w-10 rounded border border-white/10 bg-black/20" />}
+                              <div><p className="font-semibold text-slate-200">{component.slot}</p><p className="max-w-52 truncate text-slate-500" title={component.name}>{component.name}</p></div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span className="font-bold text-slate-200">{formatCurrency(evidence?.listing_price ?? component.price_paid)}</span>
+                            {component.listing_url && <a href={component.listing_url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200">Open listing <ExternalLink className="h-3 w-3" /></a>}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {!purchasePlan ? <span className="text-slate-600">Loading evidence…</span> : evidence?.auctions.length ? <div className="space-y-1.5">{evidence.auctions.map((auction) => <div key={auction.url} className="max-w-80"><a href={auction.url} target="_blank" rel="noreferrer" className="block truncate text-cyan-300 hover:text-cyan-200" title={auction.title}>{auction.title}</a><span className="text-slate-500">{auction.price != null ? formatCurrency(auction.price) : "Price unavailable"}{auction.ends_at ? ` · ends ${new Date(auction.ends_at).toLocaleString()}` : ""}</span></div>)}</div> : <span className="text-slate-600">No matching active auctions found</span>}
+                          </td>
+                          <td className="py-2.5">{evidence?.sold_median != null ? <><span className="font-bold text-slate-200">{formatCurrency(evidence.sold_median)}</span><span className="mt-0.5 block text-[10px] text-slate-500">{evidence.sold_sample_size} recorded sales</span></> : <span className="text-slate-600">No matched sold data</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
           <div className="flex items-center justify-between mb-3">
             <p className="text-sm font-semibold flex items-center gap-2">
               <ShoppingBag className="w-4 h-4 text-slate-500" /> Components purchased
@@ -955,6 +1123,16 @@ export default function BuildDetailPage() {
               return (
                 <div key={c.slot} className="rounded-lg border border-white/[0.05] bg-black/10 p-2.5 transition-colors hover:border-white/[0.1]">
                   <div className="flex items-center gap-3">
+                    {build.creation_method === "gem_spotlight" && !c.purchased && build.status === "in_progress" && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${c.name} for bulk purchase marking`}
+                        checked={selectedPurchaseSlots.includes(c.slot)}
+                        onChange={(event) => setSelectedPurchaseSlots((current) => event.target.checked ? [...new Set([...current, c.slot])] : current.filter((slot) => slot !== c.slot))}
+                        className="h-4 w-4 accent-cyan-400"
+                      />
+                    )}
+                    {c.image_url && <img src={c.image_url} alt="" className="h-10 w-10 shrink-0 rounded border border-white/10 bg-black/20 object-contain" />}
                     {savingSlot === c.slot ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-slate-500" />
                       : c.purchased ? <CheckCircle2 className="h-4 w-4 shrink-0 text-[#00dc82]" />
                       : <Circle className="h-4 w-4 shrink-0 text-slate-600" />}
@@ -962,7 +1140,7 @@ export default function BuildDetailPage() {
                     <span className="min-w-0 flex-1 truncate text-sm">{c.name}</span>
                     {c.inventory_item_id && <span className="rounded bg-[#00dc82]/10 px-2 py-1 text-[10px] font-semibold uppercase text-[#00dc82]">Inventory</span>}
                     <span className="text-sm font-semibold text-slate-400">{formatCurrency(c.price_paid)}</span>
-                    {build.status === "in_progress" && (
+                    {build.status === "in_progress" && build.creation_method !== "gem_spotlight" && (
                       <button
                         type="button"
                         onClick={() => void togglePurchased(c.slot)}
@@ -973,6 +1151,11 @@ export default function BuildDetailPage() {
                       </button>
                     )}
                   </div>
+                  {build.creation_method === "gem_spotlight" && !c.purchased && selectedPurchaseSlots.includes(c.slot) && (
+                    <label className="mt-2 block max-w-xs pl-7 text-[10px] uppercase tracking-wide text-slate-500">Actual amount paid (£)
+                      <input type="number" min="0.01" step="0.01" value={actualPurchasePrices[c.slot] ?? ""} onChange={(event) => setActualPurchasePrices((current) => ({ ...current, [c.slot]: event.target.value }))} placeholder={`Estimate ${formatCurrency(c.price_paid)}`} className="mt-1 w-full rounded border border-white/10 bg-[#080e18] px-2 py-1.5 text-xs normal-case text-slate-200" />
+                    </label>
+                  )}
                   <div className="mt-2 grid gap-2 border-t border-white/[0.05] pt-2 pl-7 sm:grid-cols-[150px_170px_1fr] sm:items-end">
                     <label className="text-[10px] uppercase tracking-wide text-slate-500">Condition
                       <select value={c.condition ?? "unknown"} onChange={event => void updateComponentEvidence(c.slot, { condition: event.target.value as ManualBuild["components"][number]["condition"] })} className="mt-1 w-full cursor-pointer rounded border border-white/10 bg-[#080e18] px-2 py-1.5 text-xs normal-case text-slate-200">
@@ -1104,22 +1287,17 @@ export default function BuildDetailPage() {
               <Sparkles className="w-4 h-4 text-slate-500" /> Sell this build
             </p>
 
-            {!build.generated_title ? (
-              <p className="text-sm text-slate-400 italic">
-                Use the actions in the side menu to generate your eBay listing details.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <div>
-                  <label className="text-xs text-slate-500 uppercase font-mono">Title</label>
-                  <p className="text-sm font-semibold mt-1">{build.generated_title}</p>
-                </div>
-                <div>
-                  <label className="text-xs text-slate-500 uppercase font-mono mb-2 block">Description Preview</label>
-                  <DescriptionPreview html={build.generated_description} />
-                </div>
+            <div className="flex flex-col gap-3">
+              <div>
+                <label htmlFor="listing-title" className="text-xs text-slate-500 uppercase font-mono">Title</label>
+                <input id="listing-title" value={build.generated_title ?? ""} onChange={(event) => setBuild((current) => current ? { ...current, generated_title: event.target.value } : current)} onBlur={async (event) => { const title = event.target.value.trim(); if (!title) return; try { setBuild(await api.manualBuilds.updateListingTitle(build.id, title)); } catch { toast.error("Could not save the listing title"); } }} maxLength={80} placeholder="Generate a title or enter one manually" className="mt-1 w-full rounded-lg border border-white/[0.1] bg-black/30 px-3 py-2 text-sm font-semibold text-slate-100 placeholder:text-slate-600" />
               </div>
-            )}
+              {!build.generated_title && <p className="text-sm text-slate-400 italic">Use the actions in the side menu to generate your listing details, or enter a title above.</p>}
+              {build.generated_description && <div>
+                <label className="text-xs text-slate-500 uppercase font-mono mb-2 block">Description Preview</label>
+                <DescriptionPreview html={build.generated_description} />
+              </div>}
+            </div>
 
             {build.generated_title && (
               <div>
@@ -1146,6 +1324,13 @@ export default function BuildDetailPage() {
             <p className="text-sm font-semibold flex items-center gap-2 mb-3">
               <ImagePlus className="w-4 h-4 text-slate-500" /> Photos
             </p>
+            <p className="mb-3 text-xs text-slate-400">Upload originals once. Square channel images, website heroes and social versions are prepared without stretching or cutting off the PC.</p>
+            {regularPhotos.length > 0 && <div className="mb-4 flex flex-wrap items-center gap-2">
+              <select aria-label="Photograph channel" value={photoChannel} onChange={(event) => setPhotoChannel(event.target.value)} className="rounded border border-slate-600 bg-slate-900 p-2 text-sm">
+                {[ ["ebay", "eBay · 1600 square"], ["amazon", "Amazon · white background"], ["google_shopping", "Google Shopping · 1600 square"], ["facebook_marketplace", "Facebook Marketplace · square"], ["gumtree", "Gumtree · square"], ["etsy", "Etsy · landscape, safe square crop"], ["website_card", "Website product card · square"], ["website_hero", "Website hero · 16:9"], ["social", "Social · 4:5"] ].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <button type="button" onClick={() => setPhotoReview([{ buildId, title: build.name, channel: photoChannel, urls: regularPhotos.map((photo) => photo.url) }])} className="rounded border border-cyan-400/40 px-3 py-2 text-sm text-cyan-300">Preview channel photographs</button>
+            </div>}
 
             {regularPhotos.length > 0 && (
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mb-3">
@@ -1446,7 +1631,7 @@ export default function BuildDetailPage() {
                         const data = await response.json();
                         if (data.success) {
                           alert(`Performance card data saved!\n\n${data.message}`);
-                          setPerformanceCardGenerated(false);
+                          setPerformanceCardGenerated(true);
                         } else {
                           throw new Error(data.error || "Failed to process");
                         }
@@ -1494,23 +1679,36 @@ export default function BuildDetailPage() {
                 </button>
               </div>
 
-              {performanceCardGenerated && performanceCardImageUrls.length > 0 && (
+              {performanceCardGenerated && (
                 <div className="mt-4 flex flex-col gap-3">
                   <p className="text-xs text-slate-500">
-                    Performance Card — split into {performanceCardImageUrls.length} sections so each one displays properly instead of one tall, skewed image.
+                    Full HTML performance report
                   </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {performanceCardImageUrls.map((url, i) => (
-                      <img
-                        key={url}
-                        src={url}
-                        alt={`Performance Card part ${i + 1}`}
-                        className="w-full rounded-lg border border-white/[0.1] bg-black"
-                      />
-                    ))}
-                  </div>
+                  <iframe
+                    src={performanceCardHtmlUrl}
+                    title="Performance Card HTML report"
+                    className="w-full min-h-[760px] rounded-lg border border-white/[0.1] bg-black"
+                  />
+                  {performanceCardImageUrls.length > 0 && (
+                    <details className="rounded-lg border border-white/[0.08] bg-black/20 p-3">
+                      <summary className="cursor-pointer text-xs text-slate-400">
+                        Listing image exports ({performanceCardImageUrls.length})
+                      </summary>
+                      <div className="mt-3 grid grid-cols-3 gap-2">
+                        {performanceCardImageUrls.map((url, i) => (
+                          <img
+                            key={url}
+                            src={url}
+                            alt={`Performance Card export ${i + 1}`}
+                            className="w-full rounded-lg border border-white/[0.1] bg-black"
+                          />
+                        ))}
+                      </div>
+                    </details>
+                  )}
                   <div className="flex gap-3">
-                    <button
+                    {performanceCardImageUrls.length > 0 && (
+                      <button
                       onClick={async () => {
                         setUploadingPhotos(true);
                         try {
@@ -1534,8 +1732,10 @@ export default function BuildDetailPage() {
                     >
                       {uploadingPhotos ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
                       Add to Listing Photos
-                    </button>
-                    <button
+                      </button>
+                    )}
+                    {performanceCardZipUrl && (
+                      <button
                       onClick={() => {
                         if (!performanceCardZipUrl) return;
                         const link = document.createElement("a");
@@ -1546,7 +1746,8 @@ export default function BuildDetailPage() {
                       className="flex-1 flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 text-green-300 rounded transition-colors"
                     >
                       <Download className="w-4 h-4" /> Download Zip
-                    </button>
+                      </button>
+                    )}
                     <button
                       onClick={() => setPerformanceCardGenerated(false)}
                       className="flex-1 text-xs text-slate-500 hover:text-slate-300 border border-white/[0.1] rounded px-3 py-2 transition-colors"
@@ -1630,6 +1831,7 @@ export default function BuildDetailPage() {
                     <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-400/80">{faq.category}</span>
                     <span className="mt-0.5 block text-sm font-semibold text-slate-100">{faq.question}</span>
                     <textarea
+                      readOnly={faq.id === 'returns'}
                       value={faqAnswerOverrides[faq.id] ?? faq.answer}
                       onChange={(event) => {
                         setFaqUsesDefaults(false);
@@ -1639,7 +1841,8 @@ export default function BuildDetailPage() {
                       aria-label={`Answer for ${faq.question}`}
                       className="mt-2 w-full resize-y rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-xs leading-relaxed text-slate-300 outline-none transition-colors focus:border-cyan-400/50 focus:ring-2 focus:ring-cyan-400/20"
                     />
-                    {faqAnswerOverrides[faq.id] !== undefined && (
+                    {faq.id === 'returns' && <span className="mt-1 block text-xs text-slate-400">Uses the saved build return window and shared customer policy. Update those settings to change this answer.</span>}
+                    {faq.id !== 'returns' && faqAnswerOverrides[faq.id] !== undefined && (
                       <button
                         type="button"
                         onClick={() => setFaqAnswerOverrides((current) => {
@@ -1703,7 +1906,7 @@ export default function BuildDetailPage() {
               ) : (
                 <div className="flex flex-col gap-3">
                   <p className="text-xs text-slate-400 italic">
-                    Configure condition and scheduling below. Use the actions in the side menu to publish or update the listing on eBay.
+                    Submit the canonical build from the vertical side menu, then choose eBay in Cross-listing to review and publish it.
                   </p>
                   {!build.hero_photo_url && (
                     <p className="text-[11px] text-amber-400">Upload at least one photo and choose a hero image first.</p>
@@ -1843,6 +2046,17 @@ export default function BuildDetailPage() {
             saving={savingEbayConfig}
           />
 
+          {build.status === "sold" && build.ebay_listing_status === "sold" && (
+            <div className="rounded-xl border border-amber-400/25 bg-amber-400/[0.04] p-4">
+              <p className="text-sm font-semibold text-amber-100">This build was sold on eBay</p>
+              <p className="mt-1 text-xs text-slate-400">After an eBay-approved return and relist, verify the exact saved build SKU to restore it to Listed and make it available for cross-listing.</p>
+              <button type="button" onClick={() => void reconcileEbayRelist()} disabled={reconcilingRelist} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-300/15 disabled:opacity-50">
+                {reconcilingRelist && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {reconcilingRelist ? "Checking eBay…" : "Check eBay for relisted item"}
+              </button>
+            </div>
+          )}
+
           {/* Shipping Configuration */}
           <EbayShippingSection
             build={build}
@@ -1853,7 +2067,6 @@ export default function BuildDetailPage() {
           />
         </div>
       )}
-
       {/* Tab 6: Fulfillment */}
       {(build.status === "sold" || !!build.ebay_order_id) && activeTab === "fulfillment" && (
         <div className="flex flex-col gap-6 mb-6">
@@ -1890,6 +2103,7 @@ export default function BuildDetailPage() {
           condition={condition}
           shippingCost={build.shipping_cost}
           heroPhotoUrl={build.hero_photo_url ? displayMediaUrl(build.id, build.hero_photo_url) : null}
+          previewChannel="storefront"
           onClose={() => setShowEbayPreview(false)}
           isModal={true}
         />
@@ -1943,35 +2157,6 @@ export default function BuildDetailPage() {
         </div>
       )}
     </>
-  );
-}
-
-function ChannelBadge({
-  label,
-  icon: Icon,
-  live,
-}: {
-  label: string;
-  icon: typeof ShoppingBag;
-  live: boolean;
-}) {
-  return (
-    <div
-      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold ${
-        live
-          ? "border-emerald-700/40 bg-emerald-950/30 text-emerald-300"
-          : "border-white/[0.07] bg-white/[0.02] text-slate-500"
-      }`}
-      title={live ? `Live on ${label}` : `Not currently published to ${label}`}
-    >
-      <Icon className="w-3.5 h-3.5" />
-      {label}
-      {live ? (
-        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-      ) : (
-        <X className="w-3.5 h-3.5 text-slate-600" />
-      )}
-    </div>
   );
 }
 

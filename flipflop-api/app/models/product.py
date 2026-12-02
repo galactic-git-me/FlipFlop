@@ -44,6 +44,9 @@ class Product(Base):
     capture_3d_asset_id = Column(Integer, ForeignKey("capture_3d_assets.id"), nullable=True)
     hero_photo_url = Column(String, nullable=True)
     model_3d_url = Column(String, nullable=True)
+    item_specifics = Column(JSON, nullable=False, default=dict)
+    platform_category_id = Column(String(30), nullable=True)
+    platform_category_name = Column(String(150), nullable=True)
     selected_faqs = Column(JSON, nullable=False, default=list)
     fulfilment_type = Column(String(30), nullable=False, default="prebuilt")
     handling_min_days = Column(Integer, nullable=False, default=1)
@@ -53,6 +56,7 @@ class Product(Base):
     profit_calculation_id = Column(Integer, ForeignKey("profit_calculations.id"), nullable=True)
 
     reserved_until = Column(DateTime, nullable=True)  # soft basket-add reservation window, Ch.9.6
+    checkout_addresses = Column(JSON, nullable=True)  # delivery and billing snapshots for a reserved direct sale
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

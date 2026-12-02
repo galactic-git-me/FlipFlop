@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Rajdhani, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "@/components/sidebar";
 import { BackendStatus } from "@/components/backend-status";
@@ -8,18 +7,7 @@ import { TopCommandBar } from "@/components/top-command-bar";
 import { FaviconAnimator } from "@/components/favicon-animator";
 import { HermesProvider } from "@/components/hermes-context";
 import { HermesCompanion } from "@/components/hermes-companion";
-
-const rajdhani = Rajdhani({
-  variable: "--font-rajdhani",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const jetbrains = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
+import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
   title: "FlipFlop",
@@ -44,7 +32,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${rajdhani.variable} ${jetbrains.variable} h-full antialiased`}
+      className="h-full antialiased"
     >
       <body className="h-full node-body" suppressHydrationWarning>
         <FaviconAnimator />
@@ -62,6 +50,7 @@ export default function RootLayout({
         </div>
 
         <BackendStatus />
+        <Toaster position="top-right" richColors closeButton />
       </body>
     </html>
   );

@@ -1,0 +1,1011 @@
+2026-09-16 20:52:12 [info     ] browser_pool.sigchld_reaper_skipped (Windows or no SIGCHLD support)
+2026-09-16 20:52:12 [info     ] app.startup                    app_env=development event_loop_type=ProactorEventLoop
+2026-09-16 20:52:12 [info     ] config.loaded_from_db          has_openrouter_key=False model=google/gemma-4-31b-it:free
+2026-09-16 20:52:12 [info     ] listing_ingest_queue.started   max_queue=25000 workers=16
+2026-09-16 20:52:12 [info     ] claude_eval_queue.started      workers=6
+2026-09-16 20:52:12 [info     ] part_gem_eval_queue.started    workers=2
+2026-09-16 20:52:12 [info     ] scheduler.started              jobs=30
+2026-09-16 20:52:12 [info     ] sold_comps_cache.disabled
+2026-09-16 20:52:12 [info     ] app.ready                      note=full pipeline enabled - ingest/eval/build workers + scheduler + queue processor + margin verifier + sold comps cache running
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=0
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=1
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=2
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=3
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=4
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=5
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=6
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=7
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=8
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=9
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=10
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=11
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=12
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=13
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=14
+2026-09-16 20:52:12 [debug    ] listing_ingest_queue.worker_ready worker=15
+2026-09-16 20:52:12 [debug    ] claude_eval_queue.worker_ready worker=0
+2026-09-16 20:52:12 [debug    ] part_gem_eval_queue.worker_ready worker=0
+2026-09-16 20:52:12 [info     ] runtime.preflight.antibot.disabled
+2026-09-16 20:52:12 [info     ] queue_processor.started        workers=4
+2026-09-16 20:52:12 [info     ] margin_verifier.worker_started
+2026-09-16 20:52:13 [warning  ] ram_watcher.fetch_failed       reason=no_oauth_or_error subreddit=buildapcsales
+2026-09-16 20:52:13 [warning  ] ram_watcher.fetch_failed       reason=no_oauth_or_error subreddit=buildapcuk
+2026-09-16 20:52:13 [info     ] ram_watcher.done               checked=0 deals=0
+2026-09-16 20:52:14 [info     ] opp4.startup                   stats_count=9
+2026-09-16 20:52:14 [info     ] ebay.token_refreshed           environment=sandbox expires_in=7200
+2026-09-16 20:52:14 [info     ] ebay.token_refreshed           environment=sandbox expires_in=7200
+2026-09-16 20:52:14 [info     ] ebay.token_refreshed           environment=sandbox expires_in=7200
+2026-09-16 20:52:15 [warning  ] message_poll.fetch_failed      error=eBay Trading API GetMemberMessages failed: IAF token supplied is invalid.
+INFO:     127.0.0.1:59605 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+2026-09-16 20:52:17 [debug    ] claude_eval_queue.worker_ready worker=1
+2026-09-16 20:52:18 [info     ] database_cleaner.completed     deleted={'gem_radar_decision_events': 0, 'gem_radar_listing_demand_history': 68183, 'submission_queue': 0, 'gem_radar_listing_observations': 36, 'gem_radar_scored_listings': 0}
+INFO:     127.0.0.1:65161 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65160 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65159 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65159 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65160 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65161 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58167 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:58173 - "GET /api/public/reviews HTTP/1.1" 200 OK
+2026-09-16 20:52:22 [debug    ] claude_eval_queue.worker_ready worker=2
+2026-09-16 20:52:22 [debug    ] part_gem_eval_queue.worker_ready worker=1
+INFO:     127.0.0.1:65159 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58171 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58172 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+2026-09-16 20:52:27 [debug    ] claude_eval_queue.worker_ready worker=3
+INFO:     127.0.0.1:54749 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54750 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54752 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54758 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54757 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54756 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+2026-09-16 20:52:32 [debug    ] claude_eval_queue.worker_ready worker=4
+2026-09-16 20:52:33 [info     ] case_content_sourcing.complete failed=0 failures=[] ok=True processed=1 queued=30
+2026-09-16 20:52:37 [debug    ] claude_eval_queue.worker_ready worker=5
+INFO:     127.0.0.1:62565 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62566 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62567 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62573 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62572 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62571 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58455 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58454 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58454 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58455 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60539 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60535 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58454 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60542 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60548 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58454 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60547 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58455 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60535 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60541 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60540 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60546 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58453 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:58454 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60251 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60252 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60253 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60259 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60257 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60258 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398271556409/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52491 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52492 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52494 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52500 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52499 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52498 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52507 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52506 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52505 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58170 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58178 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58179 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58181 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:58170 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58187 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58185 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58186 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52133 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52134 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52135 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52141 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52140 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52139 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64193 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64184 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64187 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64194 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64191 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64199 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64195 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64192 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64198 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54028 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54030 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54031 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54033 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:54028 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54039 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54038 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54037 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64935 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64938 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64939 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64945 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64944 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64943 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59837 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59839 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59838 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50468 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50470 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50471 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50477 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50475 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50476 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+2026-09-16 20:54:12 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+2026-09-16 20:54:12 [info     ] ebay_sales_tracker.poll_complete found=0 matched=0 updated=0
+2026-09-16 20:54:13 [info     ] bestsellers.scraping           page=1 url=https://www.amazon.co.uk/Best-Sellers-Computers-Accessories-Computer-Cases/zgbs/computers/430498031/
+2026-09-16 20:54:17 [info     ] bestsellers.extracted          count=30 page=1
+2026-09-16 20:54:17 [info     ] bestsellers.scraping           page=2 url=https://www.amazon.co.uk/Best-Sellers-Computers-Accessories-Computer-Cases/zgbs/computers/430498031/?pg=2
+INFO:     127.0.0.1:53298 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53299 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53300 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53298 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:53299 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53306 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53305 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53304 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+2026-09-16 20:54:21 [info     ] bestsellers.extracted          count=30 page=2
+2026-09-16 20:54:21 [error    ] bestsellers.error              error=(sqlalchemy.dialects.postgresql.asyncpg.ProgrammingError) <class 'asyncpg.exceptions.UndefinedColumnError'>: column parts.rrp does not exist
+[SQL: SELECT parts.id, parts.name, parts.brand, parts.model, parts.category, parts.specs, parts.source_site, parts.source_url, parts.condition, parts.price, parts.price_new, parts.price_used, parts.price_refurb, parts.rrp, parts.image_url, parts.theme, parts.form_factors, parts.keywords, parts.selection_count, parts.rating, parts.review_count, parts.sales_velocity, parts.bestseller_rank, parts.has_3d_model, parts.resale_value_add, parts.is_active, parts.last_price_update, parts.created_at, parts.claude_verdict, parts.claude_reasoning, parts.claude_confidence, parts.claude_judged_at 
+FROM parts 
+WHERE parts.category = $1::partcategory AND parts.source_site = $2::VARCHAR]
+[parameters: ('case', 'Amazon')]
+(Background on this error at: https://sqlalche.me/e/20/f405)
+2026-09-16 20:54:21 [debug    ] browser_pool.released
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/307122400334/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49653 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63828 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63833 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63834 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63843 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63842 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63837 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63841 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63835 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63836 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398266455972/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/407134284151/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63846 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52635 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52636 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52637 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52645 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52643 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52642 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52590 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52592 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52593 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52595 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:52601 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52590 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52599 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52600 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52607 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52608 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52609 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56412 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56413 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56414 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56420 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56419 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56418 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53219 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53222 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53223 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53229 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53228 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53227 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65298 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65301 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65310 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65305 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65309 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65307 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65312 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65313 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65298 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65301 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:65298 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65183 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65186 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65187 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65194 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65192 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65191 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/398274563173/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298577037015/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57334 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57333 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57332 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57338 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57339 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57340 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/358904849789/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/298570815892/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57348 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57350 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57349 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318705528658/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318705528658/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318712501990/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/287517281663/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318705528658/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318705528658/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318705528658/price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:0 - "GET /api/gem-radar/listings/318705528658/cpk-price-history HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61630 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61631 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61632 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61633 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:61630 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61639 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61638 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61637 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61642 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53006 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53007 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53008 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53014 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53013 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53012 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53789 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53790 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53795 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53804 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53796 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53798 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53803 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53802 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53797 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58851 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58854 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58855 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58857 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:58851 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58863 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58862 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58861 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56673 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56674 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56676 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56682 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56681 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56680 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54757 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54755 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54756 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51851 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51852 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51853 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51859 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51858 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51857 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60542 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60546 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60547 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60548 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:60542 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60554 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60553 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60552 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61875 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61876 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61878 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61890 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61882 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61884 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61888 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61883 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61889 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52280 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52283 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52284 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52290 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52289 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52288 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+2026-09-16 20:57:12 [info     ] price_refresh.start
+2026-09-16 20:57:13 [debug    ] margin_verifier.worker_idle
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_ram_64gb_ddr4 query=64gb ddr4 desktop ram kit 3200
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_case_mini_itx query=mini itx gaming case rgb
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_gpu_rtx3060 query=rtx 3060 12gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_case_rgb_atx query=rgb gaming pc case atx mid tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_ram_32gb_ddr5 query=32gb ddr5 desktop ram kit 5600
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_mouse_gaming query=gaming mouse rgb
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_ram_32gb_ddr4 query=32gb ddr4 desktop ram kit 3200
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_mobo_am5_b650 query=am5 b650 motherboard
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_ssd_1tb_nvme query=1tb nvme m.2 ssd 2280
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_cpu_cooler_air query=cpu air cooler tower 120mm
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_mobo_am4_b550 query=am4 b550 motherboard
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_gtx1070 query=gtx 1070 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_gtx1660ti query=gtx 1660 ti graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_headset_gaming query=gaming headset usb rgb
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_gpu_rx6700xt query=rx 6700 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_gtx1060_6gb query=gtx 1060 6gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_ssd_2tb_nvme query=2tb nvme m.2 ssd 2280
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_gpu_rtx4060 query=rtx 4060 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_ram_64gb_ddr5 query=64gb ddr5 desktop ram kit 5600
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx3060ti query=rtx 3060 ti graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_monitor_1440p query=27 inch 1440p gaming monitor 144hz
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx4060 query=rtx 4060 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx580 query=rx 580 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx2070 query=rtx 2070 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_ram_32gb_ddr4 query=32gb ddr4 desktop ram kit used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_monitor_1080p query=24 inch 1080p 144hz gaming monitor used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i7_8 query=gaming pc i7 8700 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i5_12 query=gaming pc i5 12400 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx7800xt query=rx 7800 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i7_12 query=gaming pc i7 12700 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx2060 query=rtx 2060 6gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i7_10 query=gaming pc i7 10700 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx4070 query=rtx 4070 12gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx5700xt query=rx 5700 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i7_14 query=gaming pc i7 14700 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx4080 query=rtx 4080 16gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx3090 query=rtx 3090 24gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i5_8 query=gaming pc i5 8400 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_ram_64gb_ddr5 query=64gb ddr5 desktop ram kit used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r9_3900 query=gaming pc ryzen 9 3900x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_case_mesh_argb query=mesh argb gaming case used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx3060 query=rtx 3060 12gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i5_10 query=gaming pc i5 10400 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r9_7950 query=gaming pc ryzen 9 7950x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx6600 query=rx 6600 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_wifi_card_pcie query=pcie wifi 6 card desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx6800 query=rx 6800 16gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i9_9 query=gaming pc i9 9900 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_cpu_cooler_120mm query=120mm aio liquid cooler
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_case_mini_itx query=mini itx gaming case used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_psu_650w query=650w 80 plus bronze psu modular
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i5_14 query=gaming pc i5 14600 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_headset_gaming query=gaming headset used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_monitor_1440p query=27 inch 1440p 144hz gaming monitor used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r5_7600 query=gaming pc ryzen 5 7600 desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx6900xt query=rx 6900 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_mouse_gaming query=gaming mouse used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx6700xt query=rx 6700 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_gtx1080 query=gtx 1080 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_case_rgb_mesh query=mesh gaming pc case argb mid tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_case_atx_rgb query=rgb gaming pc case atx used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_gtx1660super query=gtx 1660 super graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_mobo_am5_b650 query=am5 b650 motherboard used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_ram_64gb_ddr4 query=64gb ddr4 desktop ram kit used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i7_13 query=gaming pc i7 13700 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r9_7900 query=gaming pc ryzen 9 7900x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_psu_750w query=750w 80 plus gold psu modular
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx7600 query=rx 7600 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx7900xt query=rx 7900 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_keyboard_rgb query=rgb gaming keyboard mechanical used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_mobo_am4_b550 query=am4 b550 motherboard used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_gtx1080ti query=gtx 1080 ti graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx4060ti query=rtx 4060 ti graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r7_5800 query=gaming pc ryzen 7 5800x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_aio_240mm query=240mm aio liquid cpu cooler used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_mobo_am4_x570 query=am4 x570 motherboard used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_aio_120mm query=120mm aio liquid cpu cooler used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i5_9 query=gaming pc i5 9600 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r5_5600 query=gaming pc ryzen 5 5600 desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx6750xt query=rx 6750 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r7_3700 query=gaming pc ryzen 7 3700x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r5_3600 query=gaming pc ryzen 5 3600 desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx3080 query=rtx 3080 10gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_mobo_am4_x570 query=am4 x570 motherboard
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx6600xt query=rx 6600 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx2080 query=rtx 2080 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r7_9700 query=gaming pc ryzen 7 9700x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r7_7700 query=gaming pc ryzen 7 7700x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_mobo_am5_x670 query=am5 x670 motherboard used
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r5_9600 query=gaming pc ryzen 5 9600x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_r9_5900 query=gaming pc ryzen 9 5900x desktop
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx7700xt query=rx 7700 xt graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rx7900xtx query=rx 7900 xtx graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx3070 query=rtx 3070 8gb graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=gpu_rtx4070super query=rtx 4070 super graphics card
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=sys_i5_13 query=gaming pc i5 13600 desktop tower
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=cost_keyboard_rgb query=rgb gaming keyboard mechanical
+2026-09-16 20:57:13 [warning  ] price_refresh.no_comps         key=resale_ram_32gb_ddr5 query=32gb ddr5 desktop ram kit used
+2026-09-16 20:57:14 [warning  ] price_refresh.no_comps         key=sys_i7_9 query=gaming pc i7 9700 desktop tower
+2026-09-16 20:57:14 [warning  ] price_refresh.no_comps         key=gpu_rx6800xt query=rx 6800 xt graphics card
+2026-09-16 20:57:14 [warning  ] price_refresh.no_comps         key=cost_mobo_am5_x670 query=am5 x670 motherboard
+2026-09-16 20:57:14 [warning  ] price_refresh.no_comps         key=cost_monitor_1080p query=24 inch 1080p gaming monitor 144hz
+INFO:     127.0.0.1:63791 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63794 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63795 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63797 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:63805 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63791 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63801 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63804 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50107 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50106 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50105 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50418 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50419 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50420 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50426 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50425 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50424 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50722 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50723 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50725 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50731 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50730 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50729 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61206 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61209 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61212 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61220 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61219 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61209 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:61218 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61214 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61206 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61212 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61213 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64649 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64650 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64652 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64658 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64657 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64656 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51922 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51925 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51926 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58171 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58169 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58170 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58177 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58179 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58178 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53172 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53175 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53176 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53178 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:53172 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53184 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53183 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53182 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50066 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50064 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50065 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50068 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50071 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50072 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56627 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56620 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56621 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56628 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56625 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56633 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56626 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56632 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56629 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62648 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62650 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62652 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62654 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:62648 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62660 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62658 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62659 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49548 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49551 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49552 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49558 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49557 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49556 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54734 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54735 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54732 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58172 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58173 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58174 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58186 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58185 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58184 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59410 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59412 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59413 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59416 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:59410 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59423 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59422 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59421 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49812 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49820 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49819 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49813 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49818 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49821 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49826 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49827 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49825 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50254 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50256 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50258 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50264 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50263 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50262 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50062 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50069 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50070 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50077 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:50062 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50083 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50081 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50082 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50090 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50092 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50091 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55250 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55251 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55252 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55258 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55256 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55257 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61542 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61546 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61547 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61553 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61552 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61551 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60465 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60468 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60470 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60479 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60472 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60478 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60477 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60468 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:60465 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60473 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60470 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53459 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53461 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53462 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53468 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53467 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53466 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63912 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63911 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63910 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63914 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63917 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63918 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63926 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63925 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63924 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49987 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49988 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49989 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49991 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:49987 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49997 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49996 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49995 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62525 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62528 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62529 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62535 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62534 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62533 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58170 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58175 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58176 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58192 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58180 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58191 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58190 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58181 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58182 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53458 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53463 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53465 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53470 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:53458 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53476 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53475 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53474 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58173 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58172 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58171 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58178 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58179 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58184 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54739 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54740 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54741 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65071 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65072 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65073 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65079 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65077 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65078 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51435 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51438 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51439 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51441 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:51435 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51447 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51446 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51445 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58942 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58945 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58948 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58957 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58956 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58949 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58955 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58950 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58951 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58169 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58177 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58183 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58193 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58189 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58188 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+2026-09-16 21:02:12 [info     ] ai_build_generator.start
+2026-09-16 21:02:13 [debug    ] margin_verifier.worker_idle
+2026-09-16 21:02:14 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+INFO:     127.0.0.1:62636 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62638 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62641 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62642 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:62636 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62648 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62646 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62647 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+2026-09-16 21:02:20 [debug    ] sold_comps.playwright.fetch_pass condition=used found=60 query=gaming pc AMD Ryzen 5 5500 SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+2026-09-16 21:02:21 [debug    ] browser_pool.released
+2026-09-16 21:02:22 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+INFO:     127.0.0.1:60394 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60396 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60393 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+2026-09-16 21:02:27 [debug    ] sold_comps.playwright.fetch_pass condition=used found=0 query=gaming pc AMD Ryzen 7 5800X3D SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+INFO:     127.0.0.1:51499 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51500 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51501 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51507 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51506 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51505 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+2026-09-16 21:02:31 [debug    ] sold_comps.playwright.fetch_pass condition=used found=50 query=gaming pc AMD Ryzen 7 5800X3D SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=0
+2026-09-16 21:02:32 [debug    ] browser_pool.released
+2026-09-16 21:02:33 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+INFO:     127.0.0.1:59591 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59592 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57415 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51943 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51942 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51941 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+2026-09-16 21:02:39 [debug    ] sold_comps.playwright.fetch_pass condition=used found=49 query=gaming pc Ryzen 7 9800X3D SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+2026-09-16 21:02:39 [debug    ] browser_pool.released
+2026-09-16 21:02:40 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+2026-09-16 21:02:46 [debug    ] sold_comps.playwright.fetch_pass condition=used found=50 query=gaming pc AMD Ryzen 5 5600X SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+2026-09-16 21:02:47 [debug    ] browser_pool.released
+2026-09-16 21:02:48 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+INFO:     127.0.0.1:55882 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55883 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55886 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55887 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55895 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55889 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55893 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55882 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55894 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55883 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:55882 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55882 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+2026-09-16 21:02:54 [debug    ] sold_comps.playwright.fetch_pass condition=used found=49 query=gaming pc AMD Ryzen 7 9800X3D SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+2026-09-16 21:02:54 [debug    ] browser_pool.released
+2026-09-16 21:02:55 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+INFO:     127.0.0.1:64530 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64531 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64532 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64538 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64537 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64536 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62300 - "GET /api/catalogue/variants HTTP/1.1" 200 OK
+2026-09-16 21:03:00 [debug    ] sold_comps.playwright.fetch_pass condition=used found=18 query=gaming pc AMD Ryzen 9 5950X SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+2026-09-16 21:03:01 [debug    ] browser_pool.released
+2026-09-16 21:03:02 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+2026-09-16 21:03:07 [debug    ] sold_comps.playwright.fetch_pass condition=used found=18 query=gaming pc AMD Ryzen 9 5950X SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+2026-09-16 21:03:07 [debug    ] browser_pool.released
+INFO:     127.0.0.1:54626 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54629 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54630 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54636 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54635 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54634 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+2026-09-16 21:03:08 [debug    ] browser_pool.acquired          cap=1 engine=playwright
+INFO:     127.0.0.1:54018 - "GET /api/price-alerts HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54017 - "GET /api/alerts?limit=100&include_acked=false HTTP/1.1" 200 OK
+2026-09-16 21:03:13 [debug    ] sold_comps.playwright.fetch_pass condition=used found=0 query=gaming pc AMD Ryzen 7 9800X3D SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=179
+INFO:     127.0.0.1:54016 - "GET /api/playbooks/proposals?status=pending HTTP/1.1" 200 OK
+2026-09-16 21:03:17 [debug    ] sold_comps.playwright.fetch_pass condition=used found=49 query=gaming pc AMD Ryzen 7 9800X3D SAPPHIRE PULSE AMD Radeon RX 6 8gb sacat=0
+2026-09-16 21:03:18 [debug    ] browser_pool.released
+INFO:     127.0.0.1:63195 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63199 - "GET /api/preflight/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63200 - "GET /api/gem-radar/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63201 - "GET /api/settings HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:63195 - "GET /api/settings/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63208 - "GET /api/public/reviews HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63206 - "GET /api/public/playbooks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63207 - "GET /api/public/showcase-builds HTTP/1.1" 200 OK
+2026-09-16 21:03:19 [debug    ] browser_pool.acquired          cap=1 engine=playwright

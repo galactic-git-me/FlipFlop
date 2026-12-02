@@ -40,9 +40,14 @@ def selected_faqs(
     build_id: int,
     selected_ids: list[str] | None,
     answer_overrides: dict[str, str] | None = None,
+    *, return_days: int | None = None,
 ) -> list[dict]:
     ids = default_faq_ids(build_id) if selected_ids is None else selected_ids
-    overrides = answer_overrides or {}
+    overrides = dict(answer_overrides or {})
+    if return_days is not None:
+        from types import SimpleNamespace
+        from app.services.customer_commitments import returns_summary
+        overrides['returns'] = returns_summary(SimpleNamespace(return_days=return_days))
     return [
         {**FAQ_BY_ID[item_id], "answer": overrides.get(item_id, FAQ_BY_ID[item_id]["answer"])}
         for item_id in ids if item_id in FAQ_BY_ID
