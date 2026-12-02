@@ -7,7 +7,9 @@ services:
     environment:
       POSTGRES_DB: pcflipper
       POSTGRES_USER: flipper
-      POSTGRES_PASSWORD: flipper
+    env_file:
+      - path: ../runtime/postgres.env
+        required: true
     volumes:
       - flipflop_production_postgres:/var/lib/postgresql
     networks:
@@ -72,6 +74,8 @@ services:
         required: true
       - path: ../runtime/browser-worker.env
         required: true
+      - path: ../runtime/database-urls.env
+        required: true
     environment:
       APP_ENV: production
       FLIPFLOP_RUNTIME_ENV: live
@@ -79,8 +83,6 @@ services:
       WEB_ONLY: "false"
       # Keep Gem Radar scan intake enabled while the standalone endpoint remains web-only.
       EXTERNAL_GEM_RADAR_WORKER_ENABLED: "true"
-      DATABASE_URL: postgresql+asyncpg://flipper:flipper@postgres:5432/pcflipper
-      SYNC_DATABASE_URL: postgresql://flipper:flipper@postgres:5432/pcflipper
       REDIS_URL: redis://redis:6379/0
       # The SSH reverse tunnel exposes Prometheus' Ollama on Andromeda's host
       # port 11434. Containers must use the host gateway rather than their own
@@ -158,14 +160,14 @@ services:
         required: true
       - path: ../flipflop-api/.env
         required: false
+      - path: ../runtime/database-urls.env
+        required: true
     environment:
       APP_ENV: production
       FLIPFLOP_RUNTIME_ENV: live
       WEB_ONLY: "true"
       # Accept queue submissions; the main API is the sole queue processor.
       EXTERNAL_GEM_RADAR_WORKER_ENABLED: "true"
-      DATABASE_URL: postgresql+asyncpg://flipper:flipper@postgres:5432/pcflipper
-      SYNC_DATABASE_URL: postgresql://flipper:flipper@postgres:5432/pcflipper
       REDIS_URL: redis://redis:6379/0
       OLLAMA_BASE_URL: http://ollama-tunnel:11434
       OLLAMA_MODEL: ${FLIPFLOP_OLLAMA_MODEL:-qwen3:4b}

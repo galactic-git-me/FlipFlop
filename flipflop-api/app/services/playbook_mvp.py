@@ -240,10 +240,13 @@ async def withdraw_unsafe_offers(db, parents):
             except (ValidationError,InvalidOperation,TypeError,ValueError):
                 reason="The published commercial policy cannot be validated"
             if reason:
-                before={"is_live":True,"checkout_enabled":bool((policies.get(cell_id) or {}).get("checkout_enabled"))}
+                before={"is_live":True,"availability_status":segment.availability_status,
+                        "checkout_enabled":bool((policies.get(cell_id) or {}).get("checkout_enabled"))}
                 segment.is_live=False
+                segment.availability_status="out_of_stock"
                 policies[cell_id]={**(policies.get(cell_id) or {}),"checkout_enabled":False}
-                record_cell_event(db,cell_id,"offer_paused",reason,before,{"is_live":False,"checkout_enabled":False},0)
+                record_cell_event(db,cell_id,"offer_paused",reason,before,
+                    {"is_live":False,"availability_status":"out_of_stock","checkout_enabled":False},0)
                 paused.append({"cell_id":cell_id,"reason":reason})
         parent.pricing_model={**pricing,"commercial_cells":policies}
     return paused

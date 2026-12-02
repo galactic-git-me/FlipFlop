@@ -775,6 +775,40 @@ class PrivateNetworkAccessMiddleware:
 
 app.add_middleware(PrivateNetworkAccessMiddleware)
 
+
+class SecurityHeadersMiddleware:
+    """Apply safe browser-facing headers to API, portal, and file responses."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = message.setdefault("headers", [])
+                existing = {name.lower() for name, _ in headers}
+                defaults = (
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"no-referrer"),
+                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+                    (b"content-security-policy", b"frame-ancestors 'none'"),
+                )
+                headers.extend((name, value) for name, value in defaults if name not in existing)
+                path = scope.get("path", "")
+                if path.startswith(("/api/auth", "/api/orders", "/api/payments")) and b"cache-control" not in existing:
+                    headers.append((b"cache-control", b"no-store"))
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
 app.include_router(listings.router, prefix="/api")
 app.include_router(flips.router, prefix="/api")
 app.include_router(parts.router, prefix="/api")
