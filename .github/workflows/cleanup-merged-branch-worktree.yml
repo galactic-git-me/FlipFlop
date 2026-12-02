@@ -16,7 +16,7 @@ jobs:
       - name: Remove the exact clean merged branch worktree
         shell: pwsh
         env:
-          FLIPFLOP_WORKTREE_REPO: ${{ vars.FLIPFLOP_WORKTREE_REPO }}
+          FLIPFLOP_CLEANUP_REPO: ${{ vars.FLIPFLOP_CLEANUP_REPO }}
           REPOSITORY: ${{ github.repository }}
           SCRIPT_REF: ${{ github.event.pull_request.merge_commit_sha }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -33,9 +33,9 @@ jobs:
           $scriptPath = Join-Path $env:RUNNER_TEMP 'cleanup-merged-branch-worktree.ps1'
           Invoke-WebRequest -Uri $scriptUri -Headers $headers -OutFile $scriptPath
 
-          $repositoryRoot = $env:FLIPFLOP_WORKTREE_REPO
+          $repositoryRoot = $env:FLIPFLOP_CLEANUP_REPO
           if ([string]::IsNullOrWhiteSpace($repositoryRoot)) {
-            $repositoryRoot = Join-Path $env:USERPROFILE 'CODING\FlipFlop'
+            $repositoryRoot = 'D:\CodexWorktrees\FlipFlop-dev'
           }
           & $scriptPath `
             -RepositoryRoot $repositoryRoot `
