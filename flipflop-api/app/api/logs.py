@@ -20,10 +20,12 @@ from zoneinfo import ZoneInfo
 
 import structlog
 from fastapi import APIRouter
+from fastapi import Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from app.database import AsyncSessionLocal
 from app.models.gem_radar_sold_observation import GemRadarSoldObservation
+from app.routes.admin_auth import get_current_admin
 
 # ── Shared state ───────────────────────────────────────────────────────────────
 _LOG_BUFFER: deque[dict] = deque(maxlen=2000)
@@ -109,7 +111,7 @@ def install_log_capture() -> None:
 
 
 # ── Router ─────────────────────────────────────────────────────────────────────
-router = APIRouter(prefix="/logs", tags=["logs"])
+router = APIRouter(prefix="/logs", tags=["logs"], dependencies=[Depends(get_current_admin)])
 
 
 @router.get("/history")

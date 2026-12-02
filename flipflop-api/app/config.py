@@ -263,6 +263,9 @@ class Settings(BaseSettings):
     # Admin JWTs use a dedicated key so enabling admin sessions does not reuse
     # the customer/portal signing key or its licence-encryption dependency.
     admin_jwt_secret: str = ""
+    # Local admin impersonation is disabled unless a developer explicitly
+    # opts in for a throwaway local environment.
+    dev_loopback_admin_auth: bool = False
     jwt_algorithm: str = "HS256"
     jwt_expiration_hours: int = 168  # 1 week
 
