@@ -18,13 +18,13 @@ from app.services.feature_flags import set_flag_for_testing
 
 
 @pytest.fixture(autouse=True)
-def reviewed_product_images(monkeypatch):
-    """Publisher state tests use reviewed media without remote downloads."""
-    async def prepared(urls, channel, **kwargs):
-        if not urls:
-            raise ValueError("At least one product photograph is required")
-        return ["https://images.example.test/reviewed-square.jpg"]
-    monkeypatch.setattr("app.services.channel_images.prepare_channel_urls", prepared)
+def _mock_channel_image_derivatives(monkeypatch):
+    async def prepare_channel_urls(originals, channel):
+        return [f"https://example.test/{channel}-prepared-front.jpg"] if originals else []
+
+    monkeypatch.setattr(
+        "app.services.channel_images.prepare_channel_urls", prepare_channel_urls
+    )
 
 
 @pytest.mark.asyncio
@@ -53,9 +53,9 @@ class TestPublishToChannel:
         build = ManualBuild(
             name="Complete Build",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="Gaming PC",
             generated_description="High-performance gaming build",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -77,9 +77,9 @@ class TestPublishToChannel:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -102,9 +102,9 @@ class TestPublishToChannel:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -136,9 +136,9 @@ class TestPublishToChannel:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -162,9 +162,9 @@ class TestPublishMultipleChannels:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
             storefront_product_id=123,
@@ -189,9 +189,9 @@ class TestPublishMultipleChannels:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
             # storefront_product_id missing (will fail storefront validation)
@@ -221,9 +221,9 @@ class TestWithdraw:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -268,9 +268,9 @@ class TestWithdraw:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -302,9 +302,9 @@ class TestAuditTrail:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -341,9 +341,9 @@ class TestAuditTrail:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
+            photos=[{"kind": "photo", "url": "https://example.test/build-front.jpg"}],
             ebay_price=999.99,
             ebay_condition="NEW",
         )
@@ -383,7 +383,6 @@ class TestDryRunMode:
         build = ManualBuild(
             name="Test",
             status="built",
-            photos=[{"url": "https://images.example.test/original.jpg", "kind": "photo"}],
             generated_title="PC",
             generated_description="Gaming PC",
             ebay_price=999.99,

@@ -1,3 +1,4 @@
+from app.services.customer_commitments import returns_summary
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header, UploadFile, File
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, select, and_, or_
@@ -42,6 +43,7 @@ from app.services.customer_problem_notifications import deliver_customer_problem
 from app.services.parcel2go_notifications import deliver_tracking_event_notification
 from app.services.payment_service import PaymentService
 from app.services.parcel2go_booking import _safe_provider_tracking_url
+from app.services.rotating_secret import decode_application_token
 from app.schemas.order import (
     CapacitySlotsOut,
     AdminOrderOut,
@@ -387,7 +389,7 @@ async def get_portal_preview(
 ):
     actor_type, actor = await _portal_actor(authorization, db)
     try:
-        claims = jwt.decode(preview_token, get_settings().secret_key, algorithms=[get_settings().jwt_algorithm])
+        claims = decode_application_token(preview_token, get_settings())
     except JWTError:
         raise HTTPException(status_code=401, detail="Preview expired or invalid")
     if claims.get("typ") != "portal_preview" or claims.get("scope") != "read":
@@ -1119,7 +1121,7 @@ def _manual_build_customer_hub(build: ManualBuild, getting_started_job: GettingS
         "downloads": ([{"title": "Exact build 3D model (GLB)", "url": build.model_3d_url, "kind": "3d_model"}] if build.model_3d_url else []),
         "driver_note": "No build-specific driver bundle has been published. Use the component manufacturer's support page for the exact part shown in the specification.",
         "policies": {
-            "returns": "For online purchases, notify us within 14 days of delivery and return the machine within the following 14 days. FlipFlop pays reasonable return costs for faulty, damaged, or misdescribed goods; change-of-mind return postage is paid by the customer.",
+            "returns": returns_summary(build),
             "warranty": "Your build includes a 12-month FlipFlop warranty. It does not replace or reduce your statutory consumer rights; see the full Warranty & Support policy.",
             "delivery": f"Your order-specific estimate and courier tracking are shown below. The usual post-dispatch delivery window is {build.delivery_min_days}-{build.delivery_max_days} days, subject to courier conditions.",
             "support": "Use the private support form in this portal and include the build ID and any error message.",
@@ -1129,7 +1131,7 @@ def _manual_build_customer_hub(build: ManualBuild, getting_started_job: GettingS
             "label": "Leave a review",
             "description": "Tell us how your FlipFlop build is performing.",
         },
-        "faqs": selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides),
+        "faqs": selected_faqs(build.id, build.selected_faq_ids, build.selected_faq_answer_overrides, return_days=build.return_days),
     }
 
 
@@ -1150,7 +1152,7 @@ def _order_customer_hub(
         "warranty": public_warranty_summary(warranty_reserve, started_at=warranty_started_at),
         "downloads": ([{"title": "Exact build 3D model (GLB)", "url": model_url, "kind": "3d_model"}] if model_url else []),
         "driver_note": "No build-specific driver bundle has been published. Use the component manufacturer's support page for the exact part shown in the specification.",
-        "policies": {"returns": "For online purchases, notify us within 14 days of delivery and return the machine within the following 14 days. FlipFlop pays reasonable return costs for faulty, damaged, or misdescribed goods; change-of-mind return postage is paid by the customer.", "warranty": "Your build includes a 12-month FlipFlop warranty. It does not replace or reduce your statutory consumer rights; see the full Warranty & Support policy.", "delivery": "Your saved order estimate and courier tracking are shown in the order tracking section.", "support": "Use the private support form in this portal."},
+        "policies": {"returns": returns_summary(), "warranty": "Your build includes a 12-month FlipFlop warranty. It does not replace or reduce your statutory consumer rights; see the full Warranty & Support policy.", "delivery": "Your saved order estimate and courier tracking are shown in the order tracking section.", "support": "Use the private support form in this portal."},
         "reviews": {
             "url": f"{PUBLIC_REVIEWS_URL}?order={order_id}" if order_id else PUBLIC_REVIEWS_URL,
             "label": "Leave a review",

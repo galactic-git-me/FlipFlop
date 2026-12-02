@@ -1,5 +1,5 @@
 """Generated Playbook reviews. Operators never supply component or price values."""
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,12 +11,12 @@ from app.models.playbook import PlaybookProposal
 from app.routes.admin_auth import get_current_admin
 from app.config import get_settings
 from app.schemas.commercial_quote import StrictModel
-from app.services.playbook_service import (current_proposals, reject_proposal,
+from app.services.playbook_service import (current_proposals, annotate_supplier_cost_reviews, reject_proposal,
     approve_proposal, approve_current_supplier_sources, approve_all_current_supplier_sources,
     list_motherboard_engineering_suggestions, research_playbook_motherboard_specs,
     approve_playbook_motherboard_spec, list_playbook_product_engineering_suggestions,
-    approve_playbook_product_engineering, royalcdkeys_licence_candidates,
-    approve_royalcdkeys_licence_source, start_playbook_refresh_job,
+    approve_playbook_product_engineering, gamers_outlet_licence_candidates,
+    approve_gamers_outlet_licence_source, start_playbook_refresh_job,
     playbook_refresh_job_status, run_playbook_refresh_job)
 
 router=APIRouter(prefix='/playbook-service',dependencies=[Depends(get_current_admin)])
@@ -48,9 +48,18 @@ async def decide_market(playbook_id:int, cell_id:str, body:MarketDecision, db:As
 
 
 @router.get('/book')
-async def book(db:AsyncSession=Depends(get_db)):
+async def book(history_limit:int=Query(default=3, ge=1, le=100), db:AsyncSession=Depends(get_db)):
     from app.services.playbook_book import operational_book
-    return await operational_book(db)
+    return await operational_book(db, history_limit=3)
+
+
+@router.get('/book/{cell_id}/history')
+async def book_history(cell_id:str, history_limit:int=Query(default=100, ge=1, le=100), db:AsyncSession=Depends(get_db)):
+    from app.services.playbook_book import operational_cell_history
+    history=await operational_cell_history(db, cell_id, history_limit=history_limit)
+    if history is None:
+        raise HTTPException(status_code=404, detail='Playbook cell not found')
+    return {'cell_id':cell_id,'history':history}
 
 
 @router.post('/pricing-guidance/refresh')
@@ -90,7 +99,8 @@ class EngineeringSourceApproval(StrictModel):
 
 @router.get('/proposals')
 async def proposals(db:AsyncSession=Depends(get_db)):
-    return {'items':await current_proposals(db)}
+    items=await current_proposals(db)
+    return {'items':await annotate_supplier_cost_reviews(db,items)}
 
 
 @router.get('/automation')
@@ -140,13 +150,13 @@ async def approve_product_engineering_suggestion(listing_id:int,body:Engineering
 
 @router.get('/supplier-licences')
 async def supplier_licences(db:AsyncSession=Depends(get_db)):
-    return {'items':await royalcdkeys_licence_candidates(db)}
+    return {'items':await gamers_outlet_licence_candidates(db)}
 
 
 @router.post('/supplier-licences/{listing_id}/approve')
 async def approve_supplier_licence(listing_id:int,body:LicenceSourceApproval,
         db:AsyncSession=Depends(get_db),admin:AdminUser=Depends(get_current_admin)):
-    result=await approve_royalcdkeys_licence_source(db,listing_id,body.licence_review_fingerprint,admin.id)
+    result=await approve_gamers_outlet_licence_source(db,listing_id,body.licence_review_fingerprint,admin.id)
     await db.commit()
     return result
 
@@ -214,9 +224,24 @@ async def compatibility_second_opinion(proposal_id:int,body:ReviewRevision,
         raise HTTPException(409,'The proposal changed; reload before reviewing')
     from app.services.compatibility_llm_review import review_compatibility_evidence
     try:
-        return await review_compatibility_evidence(offer)
+        review=await review_compatibility_evidence(offer)
     except Exception as error:
         raise HTTPException(503,'The advisory compatibility review is unavailable') from error
+    # The Audit tab needs a durable result for the exact BOM it checked. Recheck
+    # the revision after local inference so a result cannot be attached to a
+    # proposal that changed while the model was running.
+    from copy import deepcopy
+    current=(await db.execute(select(PlaybookProposal).where(
+        PlaybookProposal.id==proposal_id).with_for_update()
+        .execution_options(populate_existing=True))).scalar_one_or_none()
+    if (current is None or current.status!='pending'
+            or (current.proposed_data or {}).get('revision_sha256')!=body.revision_sha256):
+        raise HTTPException(409,'The proposal changed during the compatibility check; reload before continuing')
+    snapshot=deepcopy(current.proposed_data or {})
+    snapshot['compatibility_review']=review
+    current.proposed_data=snapshot
+    await db.commit()
+    return review
 
 
 @router.post('/proposals/{proposal_id}/approve')

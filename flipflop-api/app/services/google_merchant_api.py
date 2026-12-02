@@ -14,6 +14,7 @@ import ipaddress
 import json
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -49,8 +50,14 @@ class MerchantSubmission:
 
 
 def _plain_text(value: str) -> str:
-    without_tags = re.sub(r"<[^>]*>", " ", value or "")
-    return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
+    decoded = html.unescape(value or "")
+    without_tags = re.sub(r"<[^>]*>", " ", decoded)
+    # Google rejects decorative emoji. Preserve ordinary punctuation, currency
+    # and non-English letters rather than reducing product copy to ASCII.
+    text = ''.join(char for char in without_tags
+        if unicodedata.category(char) not in {'So', 'Cs'} and char not in '\ufe0f\u200d\u20e3')
+    text = re.sub(r"\s+", " ", text).strip()
+    return text.encode('utf-16-le')[:10000].decode('utf-16-le', errors='ignore')
 
 
 def _public_https_url(value: str) -> bool:
@@ -64,6 +71,17 @@ def _public_https_url(value: str) -> bool:
         return ipaddress.ip_address(hostname).is_global
     except ValueError:
         return "." in hostname
+
+
+def merchant_condition(value: str | None) -> str | None:
+    raw = (value or '').strip().lower()
+    if raw == 'new':
+        return 'NEW'
+    if raw in {'seller_refurbished', 'manufacturer_refurbished', 'refurbished', 'certified_refurbished'}:
+        return 'REFURBISHED'
+    if raw in {'new_other', 'new other', 'new_other_(see_details)', 'open_box', 'open box', 'used', 'used_excellent', 'used_very_good', 'used_good', 'used_acceptable', 'second hand'}:
+        return 'USED'
+    return None
 
 
 def product_input_for_build(
@@ -101,16 +119,12 @@ def product_input_for_build(
     if not chosen_images or len(chosen_images) > 10 or not all(_public_https_url(url) for url in chosen_images):
         raise GoogleMerchantError("At least one publicly reachable HTTPS product image is required; local/private image URLs cannot be sent to Google.")
 
-    condition_raw = (getattr(build, "ebay_condition", None) or "").strip().lower()
-    if "new" in condition_raw:
-        condition = "NEW"
-    elif "used" in condition_raw or "second" in condition_raw or not condition_raw:
-        condition = "USED"
-    else:
-        raise GoogleMerchantError("The saved item condition cannot be mapped safely to Google's NEW or USED values.")
+    condition = merchant_condition(getattr(build, 'ebay_condition', None))
+    if not condition:
+        raise GoogleMerchantError("The saved item condition cannot be mapped safely to Google's NEW, USED or REFURBISHED values.")
 
     origin = settings.google_merchant_store_url.rstrip("/")
-    product_url = f"{origin}/builds/{int(product_id)}"
+    product_url = f"{origin}/ready-to-ship/{int(product_id)}"
     offer_id = f"FF-BUILD-{int(build.id)}"
     attrs: dict[str, Any] = {
         "title": title[:150],
@@ -121,6 +135,9 @@ def product_input_for_build(
         "price": {"amountMicros": str(int(amount * 1_000_000)), "currencyCode": "GBP"},
         "condition": condition,
         "identifierExists": False,
+        "brand": "FlipFlop",
+        "googleProductCategory": "Electronics > Computers > Desktop Computers",
+        "excludedDestinations": ["Shopping_ads", "Display_ads", "Local_inventory_ads"],
     }
     if len(chosen_images) > 1:
         attrs["additionalImageLinks"] = chosen_images[1:11]

@@ -10,6 +10,13 @@ BRANCH="${FLIPFLOP_DEPLOY_BRANCH:-main}"
 TARGET_SHA="${1:-}"
 LOCK_FILE="${FLIPFLOP_DEPLOY_LOCK:-/tmp/flipflop-production-deploy.lock}"
 
+timestamp_output() {
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    printf '[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$line"
+  done
+}
+exec > >(timestamp_output) 2>&1
+
 log() {
   printf '[flipflop-deploy] %s\n' "$*"
 }
@@ -42,6 +49,10 @@ if ! git merge-base --is-ancestor "$TARGET_SHA" "origin/$BRANCH"; then
   log "Refusing SHA $TARGET_SHA because it is not on origin/$BRANCH."
   exit 1
 fi
+export FLIPFLOP_SOURCE_COMMIT="$(git rev-parse "$TARGET_SHA^{commit}")"
+export FLIPFLOP_SOURCE_BRANCH="$BRANCH"
+export FLIPFLOP_SOURCE_DIRTY=false
+log "LIVE deployment received main source commit $FLIPFLOP_SOURCE_COMMIT; starting guarded release deployment."
 
 CURRENT_SHA="$(git rev-parse HEAD)"
 MERGE_BASE="$(git merge-base "$CURRENT_SHA" "$TARGET_SHA" || true)"
@@ -154,8 +165,11 @@ log "Starting production stack"
 docker compose -f "$COMPOSE_FILE" up -d api gemradar-worker admin
 
 healthy=0
+running_sha=""
 for _ in $(seq 1 30); do
-  if curl --fail --silent --show-error http://127.0.0.1:4311/health >/dev/null \
+  health_payload="$(curl --fail --silent --show-error http://127.0.0.1:4311/health || true)"
+  running_sha="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("source_commit", ""))' <<<"$health_payload" 2>/dev/null || true)"
+  if [[ "$running_sha" == "$FLIPFLOP_SOURCE_COMMIT" ]] \
     && curl --fail --silent --show-error http://127.0.0.1:3020/ >/dev/null \
     && curl --fail --silent --show-error http://127.0.0.1:3021/health >/dev/null; then
     healthy=1
@@ -165,7 +179,7 @@ for _ in $(seq 1 30); do
 done
 
 if [[ "$healthy" -ne 1 ]]; then
-  log "Health check failed. Restoring the previous API image."
+  log "Health or release-SHA check failed (API reports ${running_sha:-unknown}, expected $FLIPFLOP_SOURCE_COMMIT). Restoring the previous API image."
   if docker image inspect flipflop-api:rollback >/dev/null 2>&1; then
     docker image tag flipflop-api:rollback deploy-api:latest
     docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate api
@@ -173,8 +187,8 @@ if [[ "$healthy" -ne 1 ]]; then
   exit 1
 fi
 
-log "Verifying browser worker authentication and live Merchant API writes"
-docker compose -f "$COMPOSE_FILE" exec -T api python -c 'import asyncio, os; from app.services.google_merchant_api import GoogleMerchantAPI; assert len(os.getenv("CROSS_LISTING_WORKER_KEY", "")) >= 48, "Chrome worker key is not configured"; status = asyncio.run(GoogleMerchantAPI().verify_connection()); assert status.get("connected") and status.get("writes_enabled"), "Merchant API is not connected with writes enabled"; print("Browser worker and Merchant API write configuration verified")'
+log "Verifying browser worker authentication and Merchant API connectivity with writes disabled"
+docker compose -f "$COMPOSE_FILE" exec -T api python -c 'import asyncio, os; from app.services.google_merchant_api import GoogleMerchantAPI; assert len(os.getenv("CROSS_LISTING_WORKER_KEY", "")) >= 48, "Chrome worker key is not configured"; status = asyncio.run(GoogleMerchantAPI().verify_connection()); assert status.get("connected"), "Merchant API is not connected"; assert not status.get("writes_enabled"), "Merchant API writes must remain disabled pending owner confirmation"; print("Browser worker and Merchant API connectivity verified; Merchant writes are disabled")'
 
 callback_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
   https://www.theflipflop.shop/api/ebay/oauth/callback)"
@@ -193,8 +207,8 @@ done
 
 google_merchant_status="$(docker compose -f "$COMPOSE_FILE" exec -T api python -c 'import asyncio, json; from app.services.google_merchant_api import GoogleMerchantAPI; print(json.dumps(asyncio.run(GoogleMerchantAPI().verify_connection())))')"
 log "Google Merchant connection: $google_merchant_status"
-python3 -c 'import json,sys; result=json.loads(sys.argv[1]); sys.exit(0 if result.get("connected") and result.get("writes_enabled") else 1)' "$google_merchant_status" || {
-  log "Google Merchant connection or live-write verification failed."
+python3 -c 'import json,sys; result=json.loads(sys.argv[1]); sys.exit(0 if result.get("connected") and not result.get("writes_enabled") else 1)' "$google_merchant_status" || {
+  log "Google Merchant connectivity or disabled-write verification failed."
   exit 1
 }
 

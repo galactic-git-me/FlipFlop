@@ -6,6 +6,8 @@ import { AnimatedGradientBackground } from "@/components/animated-gradient-bg";
 import { TopCommandBar } from "@/components/top-command-bar";
 import { FaviconAnimator } from "@/components/favicon-animator";
 import { HermesProvider } from "@/components/hermes-context";
+import { HermesCompanion } from "@/components/hermes-companion";
+import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
   title: "FlipFlop",
@@ -42,11 +44,13 @@ export default function RootLayout({
           <main className="node-content">
             <HermesProvider>
               {children}
+              <HermesCompanion />
             </HermesProvider>
           </main>
         </div>
 
         <BackendStatus />
+        <Toaster position="top-right" richColors closeButton />
       </body>
     </html>
   );

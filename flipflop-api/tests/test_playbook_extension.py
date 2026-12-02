@@ -77,3 +77,47 @@ class CaptureTests(IsolatedAsyncioTestCase):
         row=self.db.add.call_args.args[0].evidence_json['candidates'][0]
         self.assertEqual(row['kind'],'active');self.assertEqual(row['blockers'],[])
         with self.assertRaises(HTTPException):await extension.ingest(self.db,self.request(vendor='amazon'))
+
+
+class GenericSearchFeedTests(IsolatedAsyncioTestCase):
+    async def test_search_feed_adds_only_exact_parts_missing_fast_track_sources(self):
+        proposal=NS(demand_signals={'source':'catalogue_playbook_service_v1'},proposed_data={
+            'delivery_products':{'fast_track':{'ineligible_component_roles':['motherboard']}},
+            'components':[{'role':'cpu','listing_id':1},{'role':'motherboard','listing_id':2}],
+        })
+        proposal_result=NS(scalars=Mock(return_value=NS(all=Mock(return_value=[proposal]))))
+        catalogue_result=NS(mappings=Mock(return_value=NS(all=Mock(return_value=[
+            {'id':1,'title':'AMD Ryzen 5 5600 CPU','external_id':'CPU-5600','role':'cpu','cpk':None,'cpk_data':None},
+            {'id':2,'title':'MSI B550M PRO-VDH WIFI Motherboard','external_id':'MSI-B550M','role':'motherboard','cpk':None,'cpk_data':None},
+        ]))))
+        db=NS(execute=AsyncMock(side_effect=[proposal_result,catalogue_result]))
+
+        result = await extension.search_feed(db)
+
+        self.assertEqual(result["count"], 15)
+        self.assertEqual(result["componentCount"], 1)
+        item=result["componentItems"][0]
+        self.assertEqual(item['query'],'MSI B550M PRO-VDH WIFI Motherboard')
+        self.assertEqual(item['marketplaces'],extension.VENDORS)
+        self.assertIn('Role:motherboard',item['tags'])
+        self.assertFalse(any('Playbook:' in tag or 'Complete-build' in tag for tag in item['tags']))
+        self.assertEqual(item['intervalMinutes'],180)
+        self.assertTrue(all("tags" not in item and "playbookTarget" not in item for item in result["items"]))
+        db.execute.assert_awaited()
+
+    async def test_bestseller_tags_are_deduplicated_and_category_checked(self):
+        now = datetime(2026, 11, 5, 12, 0, 0)
+        rows = [
+            NS(cpk="cpu:ryzen-7800x", category="CPU", asin="b0001", title="AMD Ryzen 7 7800X Processor"),
+            NS(cpk="cpu:ryzen-7800x", category="cpu", asin="b0002", title="AMD Ryzen 7 7800X Processor"),
+            NS(cpk="cpu:ryzen-7800x", category="gpu", asin="b0003", title="USB gaming headset"),
+        ]
+        result = NS(scalars=Mock(return_value=NS(all=Mock(return_value=rows))))
+        db = NS(execute=AsyncMock(return_value=result))
+
+        tags = await extension.bestseller_tags_for_cpks(
+            db, ["cpu:ryzen-7800x", "cpu:ryzen-7800x", None], now=now
+        )
+
+        self.assertEqual(tags, {"cpu:ryzen-7800x": ["amazon-bestseller:cpu:B0001"]})
+        db.execute.assert_awaited_once()

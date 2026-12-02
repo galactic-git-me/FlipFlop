@@ -48,6 +48,10 @@ services:
       context: ../flipflop-api
       dockerfile: Dockerfile
       target: backend
+      args:
+        FLIPFLOP_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
+        FLIPFLOP_SOURCE_BRANCH: main
+        FLIPFLOP_SOURCE_DIRTY: "false"
     container_name: flipflop-production-api
     restart: unless-stopped
     depends_on:
@@ -58,16 +62,16 @@ services:
       ollama-tunnel:
         condition: service_started
     env_file:
+      # Keep developer-local defaults lowest priority; production settings and
+      # SP-API credentials must come from the production checkout's .env.local.
+      - path: ../flipflop-api/.env
+        required: false
       - path: ../.env.local
         required: true
       - path: ../runtime/admin-auth.env
         required: true
       - path: ../runtime/browser-worker.env
         required: true
-      # Developer-local API overrides are gitignored and are not present in
-      # the production checkout. Production secrets live in ../.env.local.
-      - path: ../flipflop-api/.env
-        required: false
     environment:
       APP_ENV: production
       FLIPFLOP_RUNTIME_ENV: live
@@ -93,13 +97,18 @@ services:
       # Live listings must never silently fall back to the eBay sandbox when
       # the host env file omits this optional setting.
       EBAY_LISTING_ENVIRONMENT: production
+      # The production API always uses the live EU SP-API and UK marketplace.
+      # Client credentials, refresh token, and seller ID come from ../.env.local.
+      AMAZON_SP_API_ENVIRONMENT: production
+      AMAZON_SP_API_ENDPOINT: https://sellingpartnerapi-eu.amazon.com
+      AMAZON_SP_API_MARKETPLACE_ID: A1F83G8C2ARO7P
       # OAuth is completed by the public production admin UI.
       ADMIN_FRONTEND_URL: https://admin.theflipflop.shop
       EBAY_OAUTH_CALLBACK_URL: https://www.theflipflop.shop/api/ebay/oauth/callback
       GOOGLE_MERCHANT_ACCOUNT_ID: "5845592785"
       GOOGLE_MERCHANT_DATA_SOURCE_ID: "10788861723"
       GOOGLE_MERCHANT_SERVICE_ACCOUNT_FILE: /run/secrets/google-merchant-service-account.json
-      GOOGLE_MERCHANT_WRITES_ENABLED: "true"
+      GOOGLE_MERCHANT_WRITES_ENABLED: "false"
     ports:
       - "127.0.0.1:4311:4311"
     networks:
@@ -131,6 +140,10 @@ services:
       context: ../flipflop-api
       dockerfile: Dockerfile
       target: backend
+      args:
+        FLIPFLOP_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
+        FLIPFLOP_SOURCE_BRANCH: main
+        FLIPFLOP_SOURCE_DIRTY: "false"
     container_name: flipflop-production-gemradar-worker
     restart: unless-stopped
     depends_on:
@@ -221,6 +234,9 @@ services:
       dockerfile: flipflop-admin/Dockerfile.prod
       args:
         NEXT_PUBLIC_API_URL: /api
+        NEXT_PUBLIC_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
+        NEXT_PUBLIC_SOURCE_BRANCH: main
+        NEXT_PUBLIC_SOURCE_DIRTY: "false"
     container_name: flipflop-production-admin
     restart: unless-stopped
     env_file:

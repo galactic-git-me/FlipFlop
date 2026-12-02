@@ -46,10 +46,12 @@ class TestQuoteService:
 
     def test_find_closest_budget_tier_fuzzy_match(self):
         """Test finding closest budget tier with fuzzy matching."""
-        # An exact tie resolves to the earlier, lower tier.
+        # 1000 is equidistant; the ordered tier list resolves ties downward.
         assert QuoteService.find_closest_budget_tier(1000) == 800
 
-        # 1350 is an exact tie; ties resolve to the earlier, lower tier.
+        # 1350 is equidistant from the adjacent supported tiers.
+        # Equidistant tiers resolve downward, matching the deterministic
+        # nearest-tier contract used for other boundary values.
         assert QuoteService.find_closest_budget_tier(1350) == 1200
 
     def test_find_closest_budget_tier_below_minimum(self):

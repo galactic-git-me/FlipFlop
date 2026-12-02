@@ -1,17 +1,15 @@
 """Tests for payment integration and order creation flow."""
 
-import os
-
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException
+from stripe import SignatureVerificationError, StripeError
 
 from app.services.payment_service import PaymentService
 from app.schemas.payment import (
     CreatePaymentIntentRequest,
     ConfirmPaymentRequest,
 )
-from stripe import SignatureVerificationError, StripeError
 
 
 @pytest.mark.unit
@@ -21,14 +19,7 @@ class TestPaymentService:
     @pytest.fixture
     def payment_service(self):
         """Create PaymentService instance."""
-        from types import SimpleNamespace
-        from app.services.payment_service import StripeConfig
-        service = PaymentService()
-        service.config = StripeConfig()
-        service.config.api_key = "sk_test_isolated"
-        service.config.webhook_secret = "whsec_isolated"
-        service.config.publishable_key = "pk_test_isolated"
-        return service
+        return PaymentService()
 
     @patch("app.services.payment_service.stripe")
     async def test_create_payment_intent_success(self, mock_stripe, payment_service):
@@ -65,9 +56,7 @@ class TestPaymentService:
     ):
         """Test payment intent creation with Stripe error."""
         # Mock Stripe error
-        mock_stripe.PaymentIntent.create.side_effect = StripeError(
-            "Stripe API Error"
-        )
+        mock_stripe.PaymentIntent.create.side_effect = StripeError("Stripe API Error")
 
         # Should raise ValueError
         with pytest.raises(ValueError) as exc_info:
@@ -149,7 +138,7 @@ class TestPaymentService:
         with patch("app.services.payment_service.stripe.Webhook.construct_event") as mock_construct:
             # Mock signature error
             mock_construct.side_effect = SignatureVerificationError(
-                "Invalid signature", "invalid_signature"
+                "Invalid signature", "invalid_signature", b"test_payload"
             )
 
             # Should raise ValueError
@@ -202,59 +191,3 @@ class TestPaymentService:
             await payment_service.refund_payment(intent_id="pi_test123")
 
         assert "No charge found" in str(exc_info.value)
-
-
-@pytest.mark.integration
-@pytest.mark.skip(
-    reason="Endpoint and webhook cases are empty placeholders with no assertions; implement them against the current isolated API fixtures before enabling."
-)
-class TestPaymentEndpoints:
-    """Tests for payment API endpoints."""
-
-    @pytest.fixture
-    async def client(self, app):
-        """Create test client."""
-        from fastapi.testclient import TestClient
-        return TestClient(app)
-
-    @pytest.mark.asyncio
-    async def test_create_payment_intent_endpoint(
-        self, client, db_session
-    ):
-        """Test POST /api/payments/intent endpoint."""
-        # This test assumes a customer exists in the test database
-        # In a real test, you'd create a customer first
-        pass
-
-    @pytest.mark.asyncio
-    async def test_confirm_payment_endpoint(
-        self, client, db_session
-    ):
-        """Test POST /api/payments/confirm endpoint."""
-        # This test assumes payment intent succeeded
-        # In a real test, you'd mock the Stripe response
-        pass
-
-
-@pytest.mark.integration
-@pytest.mark.skip(
-    reason="Endpoint and webhook cases are empty placeholders with no assertions; implement them against the current isolated API fixtures before enabling."
-)
-class TestPaymentWebhooks:
-    """Tests for Stripe webhook handlers."""
-
-    @pytest.mark.asyncio
-    async def test_payment_intent_succeeded_webhook(
-        self, client, db_session
-    ):
-        """Test payment_intent.succeeded webhook creates order."""
-        # This test assumes webhook signature is verified
-        # In a real test, you'd mock the signature verification
-        pass
-
-    @pytest.mark.asyncio
-    async def test_payment_intent_failed_webhook(
-        self, client, db_session
-    ):
-        """Test payment_intent.payment_failed webhook logs failure."""
-        pass

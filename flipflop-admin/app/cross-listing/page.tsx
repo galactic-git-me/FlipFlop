@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import JSZip from "jszip";
-import DOMPurify from "dompurify";
+import { sanitizeListingHtml } from "@/lib/sanitize-listing-html";
 import BrowserListingJobs from "@/components/BrowserListingJobs";
 import ChannelImageReview, { type ImageReviewRequest } from "@/components/ChannelImageReview";
 import {
@@ -48,12 +48,26 @@ const statusStyles: Record<CrossListingSource["status"], string> = {
   preview: "text-violet-300 bg-violet-400/10 border-violet-400/25",
   sold: "text-orange-300 bg-orange-400/10 border-orange-400/25",
   ended: "text-slate-300 bg-slate-400/10 border-slate-400/25",
+  cancelled: "text-slate-400 bg-slate-400/10 border-slate-400/25",
   unavailable: "text-yellow-300 bg-yellow-400/10 border-yellow-400/25",
   failed: "text-red-300 bg-red-400/10 border-red-400/25",
 };
 
 const labelForStatus = (value: string) =>
   value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+function jobAge(value?: string | null): string {
+  if (!value) return "an unknown time";
+  const normalized = /(?:z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`;
+  const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(normalized)) / 1000));
+  if (!Number.isFinite(seconds)) return "an unknown time";
+  if (seconds < 60) return "less than a minute";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} minutes`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} hours`;
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  return `${days} day${days === 1 ? "" : "s"}${hours ? ` ${hours} hours` : ""}`;
+}
 
 type GroupedListing = {
   id: string;
@@ -240,18 +254,34 @@ function listingUrlFor(source?: CrossListingSource) {
   return source.url;
 }
 
-function ChannelCell({ source }: { source?: CrossListingSource }) {
+function ChannelCell({ source, channelLabel, assist }: { source?: CrossListingSource; channelLabel: string; assist?: BrowserAssistJob }) {
+  const title = source?.error || (source?.status === "sold"
+    ? "This build sold on this channel. The build remains sold; this channel is not available for relisting."
+    : source?.status === "cancelled"
+    ? "This channel publish was cancelled because the build sold before the listing was confirmed."
+    : source?.status === "live"
+    ? "Listing confirmed live on this channel."
+    : `No confirmed listing on ${channelLabel}.`);
   if (
     !source ||
     source.status === "unavailable" ||
     source.status === "ended" ||
-    source.status === "sold"
+    source.status === "sold" ||
+    source.status === "cancelled"
   ) {
+    const terminalLabel = source?.status === "sold"
+      ? "Sold"
+      : source?.status === "cancelled"
+        ? "Cancelled"
+        : source?.status === "ended"
+          ? "Ended"
+          : "Not listed";
     return (
       <div
         className="flex min-h-8 min-w-[76px] items-center justify-center"
-        aria-label="Not listed"
-      />
+        title={title}
+        aria-label={title}
+      ><span className={`text-[10px] ${source?.status === "sold" ? "text-orange-300" : source?.status === "cancelled" ? "text-slate-400" : "text-slate-600"}`}>{terminalLabel}</span></div>
     );
   }
   const isLive = source.status === "live";
@@ -265,7 +295,7 @@ function ChannelCell({ source }: { source?: CrossListingSource }) {
     : isPreview
     ? "Development preview — not live"
     : isDraft
-    ? "Unpublished draft — not live"
+    ? "Not confirmed live"
     : "Listing status unavailable";
   const statusClass = isFailed
     ? "text-red-400"
@@ -302,7 +332,7 @@ function ChannelCell({ source }: { source?: CrossListingSource }) {
   const cell = (
     <div
       className="flex min-h-8 min-w-[76px] items-center justify-center"
-      title={source.error || undefined}
+      title={title}
     >
       {url ? (
         <a
@@ -315,6 +345,20 @@ function ChannelCell({ source }: { source?: CrossListingSource }) {
         </a>
       ) : (
         statusContent
+      )}
+      {assist && (
+        <button
+          type="button"
+          title={`Open ${channelLabel} seller handoff and download the listing pack`}
+          aria-label={`Open ${channelLabel} seller handoff and download the listing pack`}
+          onClick={() => {
+            openBrowserAssist(assist);
+            void downloadCanonicalListingPack(createCanonicalListingPackResource(assist.source, assist.build));
+          }}
+          className="ml-1 cursor-pointer text-[10px] text-sky-300 underline focus:outline-none focus:ring-1 focus:ring-sky-300"
+        >
+          Handoff
+        </button>
       )}
     </div>
   );
@@ -346,6 +390,7 @@ function normalizeScheduleChannel(channel: string): CrossListingChannel | null {
 
 function scheduleStatus(status: string): CrossListingSource["status"] {
   if (["published", "active", "updated"].includes(status)) return "live";
+  if (status === "cancelled") return "cancelled";
   if (
     [
       "draft",
@@ -385,7 +430,7 @@ function batchResultStatus(status: string): CrossListingSource["status"] {
   }
   if (status === "failed") return "failed";
   if (["withdrawn", "cancelled", "ended", "sold"].includes(status)) {
-    return status === "sold" ? "sold" : "ended";
+    return status === "sold" ? "sold" : status === "cancelled" ? "cancelled" : "ended";
   }
   return "unavailable";
 }
@@ -712,9 +757,6 @@ type ProgressJob = {
   status: "pending" | "running" | "success" | "manual_action_required" | "failed";
   message?: string;
 };
-type BatchRun = { completedAt: string; results: ListingResult[] };
-const BATCH_HISTORY_KEY = "flipflop-cross-listing-batch-history";
-
 const sellerUrls: Partial<Record<CrossListingChannel, string>> = {
   onbuy: "https://seller.onbuy.com/",
   amazon: "https://sellercentral.amazon.co.uk/",
@@ -733,14 +775,7 @@ function escapeHtml(value: string): string {
 }
 
 function sanitizeListingDescription(value: string): string {
-  return DOMPurify.sanitize(value, {
-    ALLOWED_TAGS: [
-      "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li",
-      "blockquote", "strong", "b", "em", "i", "u", "a", "br", "hr",
-      "span", "div", "table", "tr", "td", "th", "tbody", "thead",
-    ],
-    ALLOWED_ATTR: ["style", "href", "target", "rel", "class"],
-  });
+  return sanitizeListingHtml(value);
 }
 
 function openBrowserAssist({
@@ -923,7 +958,7 @@ export default function CrossListingPage() {
   const [googleMessage, setGoogleMessage] = useState<string | undefined>();
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(true);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [destinations, setDestinations] = useState<CrossListingChannel[]>([]);
@@ -960,7 +995,6 @@ export default function CrossListingPage() {
     enabledDefault: true,
   });
   const [relistSaving, setRelistSaving] = useState<number | null>(null);
-  const [relistNowBuild, setRelistNowBuild] = useState<number | null>(null);
 
   const channelCapabilities = useMemo(
     () => capabilities(connected, amazonConnected, amazonMessage, googleConnected, googleMessage),
@@ -997,8 +1031,8 @@ export default function CrossListingPage() {
         // Keep the provider's response on the table cell so it is available
         // as the tooltip for the status indicator, regardless of outcome.
         error:
-          result.message ||
           existing?.error ||
+          result.message ||
           (result.status === "failed"
             ? "The vendor rejected the listing without returning an error message."
             : null),
@@ -1049,88 +1083,34 @@ export default function CrossListingPage() {
   const review = reviewId
     ? items.find((item) => item.id === reviewId) ?? null
     : null;
-  const relistAtByBuild = useMemo(() => {
-    const next = new Map<number, string>();
-    const scheduleBuilds = new Set<number>();
-    const buildsById = new Map(
-      Object.values(builds).map((build) => [build.id, build])
-    );
-    const fallbackListedAt = (buildId: number) => {
-      const build = buildsById.get(buildId);
-      if (build?.listed_at) return build.listed_at;
-      // Older listings may not have listed_at populated. Their channel row's
-      // updatedAt is the best available listing timestamp in that case.
-      return (
-        items.find(
-          (source) =>
-            source.buildId === buildId &&
-            (source.status === "live" || source.status === "draft")
-        )?.updatedAt ?? null
-      );
-    };
-    for (const schedule of schedules) {
-      scheduleBuilds.add(schedule.build_id);
-      const listedAt = fallbackListedAt(schedule.build_id);
-      if (!schedule.recreate_enabled) continue;
-      const target =
-        schedule.next_recreate_at ??
-        (schedule.published_at
-          ? new Date(
-              new Date(schedule.published_at).getTime() +
-                relistPolicy.intervalDays * 86_400_000
-            ).toISOString()
-          : listedAt
-          ? new Date(
-              new Date(listedAt).getTime() +
-                relistPolicy.intervalDays * 86_400_000
-            ).toISOString()
-          : null);
-      if (!target) continue;
-      const current = next.get(schedule.build_id);
-      if (
-        !current ||
-        new Date(target).getTime() <
-          new Date(current).getTime()
-      ) {
-        next.set(schedule.build_id, target);
-      }
+  const relistChannelsFor = (item: GroupedListing) => tableChannels.filter((channel) =>
+    channel !== "google_shopping" && ["live", "ended"].includes(item.byChannel[channel]?.status ?? "")
+  );
+  const scheduleFor = (buildId: number, channel: string) => schedules.find((schedule) =>
+    schedule.build_id === buildId && normalizeScheduleChannel(schedule.channel) === channel
+  );
+  const relistEnabledFor = (buildId: number, channel: string) => {
+    const schedule = scheduleFor(buildId, channel);
+    if (schedule) return schedule.recreate_enabled;
+    if (channel === "ebay_uk") return Boolean(builds[buildId]?.next_recreate_at);
+    return false;
+  };
+  const relistTargetFor = (item: GroupedListing, channel: string) => {
+    const schedule = scheduleFor(item.buildId, channel);
+    if (!relistEnabledFor(item.buildId, channel)) return null;
+    if (schedule?.next_recreate_at) return schedule.next_recreate_at;
+    if (schedule?.published_at) {
+      return new Date(new Date(schedule.published_at).getTime() + (schedule.interval_days ?? relistPolicy.intervalDays) * 86_400_000).toISOString();
     }
-    for (const build of Object.values(builds)) {
-      if (scheduleBuilds.has(build.id) || !relistPolicy.enabledDefault) continue;
-      const listedAt = build.next_recreate_at
-        ? null
-        : fallbackListedAt(build.id);
-      if (build.next_recreate_at) {
-        next.set(build.id, build.next_recreate_at);
-        continue;
-      }
-      if (!listedAt) continue;
-      next.set(
-        build.id,
-        new Date(
-          new Date(listedAt).getTime() + relistPolicy.intervalDays * 86_400_000
-        ).toISOString()
-      );
-    }
-    return next;
-  }, [builds, relistPolicy, schedules]);
-
-  const relistEnabledByBuild = useMemo(() => {
-    const state = new Map<number, boolean>();
-    for (const schedule of schedules) {
-      state.set(schedule.build_id, (state.get(schedule.build_id) ?? false) || schedule.recreate_enabled);
-    }
-    for (const build of Object.values(builds)) {
-      if (!state.has(build.id)) state.set(build.id, relistPolicy.enabledDefault);
-    }
-    return state;
-  }, [builds, relistPolicy, schedules]);
+    if (channel === "ebay_uk" && builds[item.buildId]?.next_recreate_at) return builds[item.buildId].next_recreate_at;
+    return null;
+  };
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
     setError(null);
     try {
-      const [summary, ebay, amazon, google, scheduleRows, actionRows, settings] =
+      const [summary, ebay, amazon, google, scheduleRows, actionRows, settings, browserJobRows] =
         await Promise.all([
           api.manualBuilds.list(),
           fetch("/proxy-api/cross-listing/ebay/status", { cache: "no-store" }).then(async (response) => response.ok ? response.json() : { connected: false }).catch(() => ({ connected: false })),
@@ -1147,6 +1127,7 @@ export default function CrossListingPage() {
           api.crossListing.schedules(),
           api.crossListing.actions(),
           api.settings.get().catch(() => ({})),
+          api.crossListing.browserJobs().catch(() => []),
         ]);
       const policy = settings as {
         relist_interval_days?: number;
@@ -1187,6 +1168,12 @@ export default function CrossListingPage() {
       for (const source of nextItems)
         if (!canonicalByBuild.has(source.buildId))
           canonicalByBuild.set(source.buildId, source);
+      const browserJobsByChannel = new Map<string, (typeof browserJobRows)[number]>();
+      for (const job of browserJobRows) {
+        const channel = normalizeScheduleChannel(job.channel);
+        const key = channel ? `${job.build_id}:${channel}` : null;
+        if (key && !browserJobsByChannel.has(key)) browserJobsByChannel.set(key, job);
+      }
       for (const schedule of scheduleRows) {
         const channel = normalizeScheduleChannel(schedule.channel);
         const base = canonicalByBuild.get(schedule.build_id);
@@ -1199,21 +1186,48 @@ export default function CrossListingPage() {
           continue;
         const status = scheduleStatus(schedule.status);
         const key = `${schedule.build_id}:${channel}`;
+        const browserJob = browserJobsByChannel.get(key);
+        const age = jobAge(browserJob?.created_at);
+        const queuedAt = browserJob?.created_at
+          ? Date.parse(/(?:z|[+-]\d{2}:?\d{2})$/i.test(browserJob.created_at) ? browserJob.created_at : `${browserJob.created_at}Z`)
+          : NaN;
+        const queuedTooLong = browserJob?.status === "queued" && Number.isFinite(queuedAt) && Date.now() - queuedAt >= 15 * 60 * 1000;
+        const jobMessage = browserJob?.status === "queued"
+          ? queuedTooLong
+            ? `Queued for ${age}; the desktop worker has not claimed this ${browserJob.operation} job. It is not published. Check that the “FlipFlop Codex Browser Listings” Windows task is running.`
+            : `Queued for ${age}; waiting for the desktop worker. It is not published.`
+          : browserJob?.status === "running"
+            ? `Desktop worker started this ${browserJob.operation} job ${age} ago. It is not live until the vendor URL is verified.`
+            : browserJob?.status === "blocked" || browserJob?.status === "needs_review"
+              ? `${browserJob.message || "The desktop worker needs review."} No live listing is confirmed.`
+              : browserJob?.status === "cancelled" && !schedule.external_listing_id && !schedule.listing_url
+                ? browserJob.message || "Cancelled before publication; no live listing was confirmed."
+                : null;
+        const displayStatus = browserJob?.status === "blocked" || browserJob?.status === "needs_review"
+          ? "failed"
+          : browserJob?.status === "cancelled" && !schedule.external_listing_id && !schedule.listing_url
+            ? "cancelled"
+            : browserJob && ["queued", "running"].includes(browserJob.status) && !schedule.external_listing_id && !schedule.listing_url
+              ? "draft"
+              : status;
         nextItems.push({
           ...base,
           id: `${channel}:${schedule.build_id}`,
           channel,
           source: "flipflop_shop",
           externalId: schedule.external_listing_id || "not-created",
-          status,
+          status: displayStatus,
           url: schedule.listing_url ?? actionUrls.get(key) ?? null,
           updatedAt: schedule.updated_at || base.updatedAt,
-          error:
-            status === "failed"
+          error: jobMessage || (
+            displayStatus === "failed"
               ? schedule.last_recreate_message ||
                 failedActionMessages.get(key) ||
                 "The vendor rejected the listing without returning an error message."
-              : null,
+              : displayStatus === "cancelled"
+                ? "Cancelled because the build sold before this channel listing was confirmed. The build remains sold; the pending channel job was cancelled."
+                : null
+          ),
         });
       }
       setBuilds(nextBuilds);
@@ -1241,19 +1255,6 @@ export default function CrossListingPage() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(BATCH_HISTORY_KEY);
-      if (!stored) return;
-      const history = JSON.parse(stored) as BatchRun[];
-      if (Array.isArray(history) && history.length > 0) {
-        setResults(history[0].results);
-      }
-    } catch {
-      // Ignore unavailable or invalid browser storage; the live session still works.
-    }
-  }, []);
 
   const openScheduledHandoff = (
     action: Awaited<ReturnType<typeof api.crossListing.actions>>[number]
@@ -1311,6 +1312,23 @@ export default function CrossListingPage() {
       setDestinations(needsListing);
     }
   };
+  const destinationsForNewListings = (item: GroupedListing) =>
+    channelCapabilities
+      .filter((channel) => {
+        if (builds[item.buildId]?.status === "sold") return false;
+        if (!channel.canPublish) return false;
+        const status = item.byChannel[channel.channel]?.status ?? "unavailable";
+        return shouldAutoSelectDestination(status);
+      })
+      .map((channel) => channel.channel);
+  const startCrossListing = (item: GroupedListing) => {
+    if (builds[item.buildId]?.status === "sold") {
+      setError("This build remains sold. Verify the approved return and current eBay relisting on its build page before cross-listing it.");
+      return;
+    }
+    setSelected((current) => new Set(current).add(item.id));
+    setDestinations(destinationsForNewListings(item));
+  };
   const toggleDestination = (channel: CrossListingChannel) => {
     if (!channelCapabilities.find((item) => item.channel === channel)?.canPublish) return;
     setDestinations((current) =>
@@ -1328,15 +1346,7 @@ export default function CrossListingPage() {
       return next;
     });
     if (!wasSelected) {
-      const needsListing = channelCapabilities
-        .filter((channel) => {
-          if (!channel.canPublish) return false;
-          const status =
-            item.byChannel[channel.channel]?.status ?? "unavailable";
-          return shouldAutoSelectDestination(status);
-        })
-        .map((channel) => channel.channel);
-      setDestinations(needsListing);
+      setDestinations(destinationsForNewListings(item));
     }
   };
 
@@ -1369,41 +1379,15 @@ export default function CrossListingPage() {
     setReviewId(null);
   };
 
-  const relistNow = async (item: GroupedListing) => {
-    const build = builds[item.buildId];
-    if (!build) return;
-    const price = item.listing.price ?? build.ebay_price ?? 0;
-    if (!price || !Number.isFinite(price)) {
-      setError("Set a valid eBay price before relisting this build.");
+  const relistNow = (item: GroupedListing) => {
+    const channels = relistChannelsFor(item);
+    if (!channels.length) {
+      setError("This build has no active or previously listed channels to relist.");
       return;
     }
-    const oldListingEnded =
-      build.ebay_listing_status === "ended" || item.byChannel.ebay_uk?.status === "ended";
-    const intendedAction = oldListingEnded
-      ? "relist the ended item as a new eBay listing with a fresh item ID"
-      : "create a new eBay listing if the saved item is missing or ended";
-    const draftNote = build.ebay_draft_id
-      ? " The earlier incomplete Seller Hub draft will remain in eBay and may be deleted there after the new listing is confirmed."
-      : "";
-    if (!window.confirm(`Publish ${item.listing.title} on eBay at £${price.toFixed(2)}? FlipFlop will verify the saved item first, then ${intendedAction}. If eBay still sees it as active, FlipFlop updates it instead.${draftNote}`)) return;
-    setRelistNowBuild(item.buildId);
     setError(null);
-    try {
-      const result = await api.manualBuilds.postToEbay(item.buildId, {
-        price,
-        condition: build.ebay_condition || item.condition || "USED_EXCELLENT",
-        publish: true,
-        images: item.listing.images.map((image) => image.url),
-        title: item.listing.title,
-        description: item.listing.description,
-      });
-      if (!result.success) throw new Error(result.error || "eBay did not accept the listing.");
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not publish this build on eBay.");
-    } finally {
-      setRelistNowBuild(null);
-    }
+    setSelected(new Set([item.id]));
+    setDestinations(channels);
   };
 
   const downloadSelectedPacks = async () => {
@@ -1460,20 +1444,10 @@ export default function CrossListingPage() {
     [];
 
   const toggleRelist = async (item: GroupedListing) => {
-    const enabled = !(relistEnabledByBuild.get(item.buildId) ?? relistPolicy.enabledDefault);
-    const channels = tableChannels.filter((channel) => {
-      const source = item.byChannel[channel];
-      return (
-        Boolean(
-          schedules.find(
-            (schedule) =>
-              schedule.build_id === item.buildId &&
-              normalizeScheduleChannel(schedule.channel) === channel
-          )
-        ) || source?.status === "live" || source?.status === "draft"
-      );
-    });
+    const channels = relistChannelsFor(item);
     if (!channels.length) return;
+    const allEnabled = channels.every((channel) => relistEnabledFor(item.buildId, channel));
+    const enabled = !allEnabled;
     setRelistSaving(item.buildId);
     try {
       await Promise.all(
@@ -1496,6 +1470,10 @@ export default function CrossListingPage() {
 
   const publish = () => {
     if (!selectedItems.length || !destinations.length) return;
+    if (selectedGroups.some((item) => builds[item.buildId]?.status === "sold")) {
+      setError("Sold builds cannot be cross-listed. Confirm the return and verify the active eBay relisting from the build page first.");
+      return;
+    }
     const requests = selectedItems.flatMap((item) =>
       destinations.flatMap((destination) => {
         const capability = channelCapabilities.find(
@@ -1523,8 +1501,12 @@ export default function CrossListingPage() {
     setImageSelections({});
   };
 
-  const executePublish = async (selectedImageMap: Record<string, string[]> = {}, imagesApproved = false) => {
+  const executePublishBatch = async (selectedImageMap: Record<string, string[]> = {}, imagesApproved = false) => {
     if (!selectedItems.length || !destinations.length) return;
+    if (selectedGroups.some((item) => builds[item.buildId]?.status === "sold")) {
+      setError("Sold builds cannot be cross-listed. Confirm the return and verify the active eBay relisting from the build page first.");
+      return;
+    }
     if (!imagesApproved) {
       setChannelImageReview(selectedItems.flatMap((item) => destinations.map((channel) => {
         const regularPhotos = new Set((builds[item.buildId]?.photos ?? []).filter((photo) => photo.kind === "photo").map((photo) => photo.url));
@@ -1731,21 +1713,29 @@ export default function CrossListingPage() {
           });
         }
       }
-    const completedBatch: BatchRun = {
-      completedAt: new Date().toISOString(),
-      results: nextResults,
-    };
     setResults(nextResults);
-    try {
-      const stored = window.localStorage.getItem(BATCH_HISTORY_KEY);
-      const current = stored ? (JSON.parse(stored) as BatchRun[]) : [];
-      const next = [completedBatch, ...(Array.isArray(current) ? current : [])].slice(0, 20);
-      window.localStorage.setItem(BATCH_HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      /* best effort */
-    }
     setPublishing(false);
     await refresh();
+  };
+
+  const executePublish = async (
+    selectedImageMap: Record<string, string[]> = {},
+    imagesApproved = false
+  ) => {
+    try {
+      await executePublishBatch(selectedImageMap, imagesApproved);
+    } catch (cause) {
+      const message = cause instanceof Error
+        ? cause.message
+        : "Cross-listing stopped before it could finish.";
+      setError(message);
+      setProgressJobs((current) => current.map((job) =>
+        job.status === "pending" || job.status === "running"
+          ? { ...job, status: "failed", message }
+          : job
+      ));
+      setPublishing(false);
+    }
   };
 
   const imageSelectionRequest = imageSelectionRequests[imageSelectionIndex];
@@ -2001,43 +1991,30 @@ export default function CrossListingPage() {
         </button>
       </header>
 
-      {results.length > 0 && (
-        <section aria-label="Cross-listing results" className="space-y-3 rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-          <h2 className="text-sm font-semibold text-white">Latest cross-listing results</h2>
-          <div className="space-y-2">
-            {results.map((result, index) => (
-              <div key={`${result.buildId}-${result.channel}-${index}`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-100">Build {result.buildId} · {result.channel}</div>
-                  <p className="mt-1 text-xs text-slate-400">{result.message}</p>
-                </div>
-                {result.assist && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      openBrowserAssist(result.assist!);
-                      void downloadCanonicalListingPack(
-                        createCanonicalListingPackResource(
-                          result.assist!.source,
-                          result.assist!.build
-                        )
-                      );
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-emerald-400/50 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/20"
-                  >
-                    <ExternalLink className="h-4 w-4" /> Open Codex handoff and download listing pack
-                  </button>
-                )}
-                {result.status === "preview" && result.url && (
-                  <a href={result.url} target="_blank" rel="noreferrer" className="rounded-md border border-violet-400/40 px-3 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-400/10">View development preview</a>
-                )}
-                {result.url && result.status === "published" && (
-                  <a href={result.url} target="_blank" rel="noreferrer" className="rounded-md border border-emerald-400/40 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/10">View listing</a>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
+      {(refreshing || error) && (
+        <div
+          role={error ? "alert" : "status"}
+          aria-live={error ? "assertive" : "polite"}
+          className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${
+            error
+              ? "border-red-400/30 bg-red-400/10 text-red-100"
+              : "border-sky-400/30 bg-sky-400/10 text-sky-100"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {refreshing && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+            {error ?? "Loading cross-listing data…"}
+          </span>
+          {error && (
+            <button
+              onClick={() => void refresh()}
+              disabled={refreshing}
+              className="cursor-pointer underline disabled:opacity-60"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
 
       <div className="fixed right-4 top-1/3 z-50 flex flex-col items-center gap-2">
@@ -2105,7 +2082,9 @@ export default function CrossListingPage() {
                           }`}
                         >
                           {channel.mode === "api"
-                            ? "AUTOMATIC"
+                            ? channel.channel === "google_shopping"
+                              ? "OPERATOR SUBMIT"
+                              : "API"
                             : channel.mode === "manual" ? "CODEX · CHROME" : labelForStatus(channel.mode)}
                         </span>
                       </div>
@@ -2235,18 +2214,6 @@ export default function CrossListingPage() {
           </div>
         </div>
       )}
-      {error && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-400/30 bg-red-400/10 p-3 text-sm text-red-100">
-          <span>{error}</span>
-          <button
-            onClick={() => void refresh()}
-            className="cursor-pointer underline"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
       <section className="rounded-xl border border-slate-700/80 bg-[#0b121d]/90 shadow-2xl shadow-black/10">
         <div className="flex flex-col gap-3 border-b border-slate-700/70 p-4 xl:flex-row xl:items-center">
           <div className="relative min-w-64 flex-1">
@@ -2348,7 +2315,7 @@ export default function CrossListingPage() {
                 ))}
                 <th className="border-l border-slate-800 px-4 py-3">Updated</th>
                 <th className="border-l border-slate-800 px-4 py-3">
-                  Relist in
+                  Relist countdown by channel
                 </th>
                 <th className="px-4 py-3" />
               </tr>
@@ -2392,7 +2359,7 @@ export default function CrossListingPage() {
                           {item.title}
                         </div>
                         <div className="mt-1 text-xs text-slate-500">
-                          Build {item.buildId} ·{" "}
+                          Build {item.buildId}{builds[item.buildId]?.status === "sold" ? " · Sold" : ""} ·{" "}
                           {tableChannels
                             .map(
                               (channel) => item.byChannel[channel]?.externalId
@@ -2403,56 +2370,76 @@ export default function CrossListingPage() {
                       </div>
                     </div>
                   </td>
-                  {tableChannels.map((channel) => (
-                    <td
-                      key={`${item.id}-${channel}`}
-                      className="border-l border-slate-800/60 px-3 py-3"
-                    >
-                      <ChannelCell source={item.byChannel[channel]} />
-                    </td>
-                  ))}
+                  {tableChannels.map((channel) => {
+                    const capability = channelCapabilities.find((entry) => entry.channel === channel);
+                    const result = results.find((entry) => entry.buildId === item.buildId && normalizeScheduleChannel(entry.channel) === channel);
+                    return (
+                      <td
+                        key={`${item.id}-${channel}`}
+                        className="border-l border-slate-800/60 px-3 py-3"
+                      >
+                        <ChannelCell
+                          source={item.byChannel[channel]}
+                          channelLabel={capability?.label ?? channel}
+                          assist={result?.assist}
+                        />
+                      </td>
+                    );
+                  })}
                   <td className="border-l border-slate-800 px-4 py-3 text-xs text-slate-500">
                     {new Date(item.updatedAt).toLocaleDateString("en-GB")}
                   </td>
-                  <td className="border-l border-slate-800 px-4 py-3 text-center text-xs">
-                    <div className="flex flex-col items-center gap-1.5">
-                      <RelistCountdown target={relistAtByBuild.get(item.buildId)} />
+                  <td className="border-l border-slate-800 px-3 py-3 text-xs">
+                    <div className="flex min-w-36 flex-col gap-1.5">
+                      {relistChannelsFor(item).map((channel) => {
+                        const enabled = relistEnabledFor(item.buildId, channel);
+                        const label = channelCapabilities.find((entry) => entry.channel === channel)?.label ?? channel;
+                        const target = relistTargetFor(item, channel);
+                        return <div key={channel} className="flex items-center justify-between gap-2 rounded bg-slate-950/50 px-2 py-1" title={`${label} has an independent relist schedule`}>
+                          <span className="truncate text-[10px] text-slate-500">{label}</span>
+                          {enabled && target ? <RelistCountdown target={target} /> : enabled ? <span className="text-[10px] text-amber-300">Pending clock</span> : <span className="text-[10px] text-slate-600">Paused</span>}
+                        </div>;
+                      })}
+                      {relistChannelsFor(item).length === 0 && <span className="text-slate-600">—</span>}
                       <button
                         type="button"
                         onClick={() => void toggleRelist(item)}
-                        disabled={relistSaving === item.buildId}
+                        disabled={relistSaving === item.buildId || relistChannelsFor(item).length === 0}
                         className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider transition-colors disabled:opacity-50 ${
-                          relistEnabledByBuild.get(item.buildId)
+                          relistChannelsFor(item).length > 0 && relistChannelsFor(item).every((channel) => relistEnabledFor(item.buildId, channel))
                             ? "border-emerald-400/40 text-emerald-300 hover:bg-emerald-400/10"
                             : "border-slate-600 text-slate-500 hover:border-slate-400 hover:text-slate-300"
                         }`}
                         title={
-                          relistEnabledByBuild.get(item.buildId)
-                            ? "Disable relisting for this listing"
-                            : "Enable relisting for this listing"
+                          relistChannelsFor(item).length > 0 && relistChannelsFor(item).every((channel) => relistEnabledFor(item.buildId, channel))
+                            ? "Pause relisting on all listed channels"
+                            : "Enable relisting on all listed channels"
                         }
                       >
                         {relistSaving === item.buildId
                           ? "Saving…"
-                          : relistEnabledByBuild.get(item.buildId)
+                          : relistChannelsFor(item).length > 0 && relistChannelsFor(item).every((channel) => relistEnabledFor(item.buildId, channel))
                           ? "On"
-                          : "Off"}
+                          : relistChannelsFor(item).some((channel) => relistEnabledFor(item.buildId, channel)) ? "Mixed" : "Off"}
                       </button>
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-2">
-                      {(["ended", "unavailable", "draft"].includes(item.byChannel.ebay_uk?.status ?? "") || !item.byChannel.ebay_uk) &&
-                        ["ended", "missing", "never_listed", "draft"].includes(builds[item.buildId]?.ebay_listing_status ?? "never_listed") &&
-                        (
-                          <button
-                            onClick={() => void relistNow(item)}
-                            disabled={relistNowBuild === item.buildId || publishing}
-                            className="cursor-pointer rounded border border-emerald-500/50 px-2.5 py-1.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/10 disabled:opacity-50"
-                          >
-                            {relistNowBuild === item.buildId ? "Publishing…" : "Cross-list"}
-                          </button>
-                        )}
+                      <button
+                        type="button"
+                        onClick={() => startCrossListing(item)}
+                        className="cursor-pointer rounded border border-cyan-500/50 px-2.5 py-1.5 text-xs text-cyan-200 transition-colors hover:bg-cyan-500/10"
+                        title="Select this build and choose any available destination channel"
+                      >
+                        Cross-list
+                      </button>
+                      {relistChannelsFor(item).length > 0 && <button
+                        onClick={() => relistNow(item)}
+                        disabled={publishing}
+                        className="cursor-pointer rounded border border-emerald-500/50 px-2.5 py-1.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/10 disabled:opacity-50"
+                        title="Select this build's existing vendor channels for a reviewed relist/update batch"
+                      >Relist</button>}
                       <button
                         onClick={() => openReview(item.byChannel.flipflop_shop ?? item.primary)}
                         className="cursor-pointer rounded border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-emerald-400/50 hover:text-emerald-300"

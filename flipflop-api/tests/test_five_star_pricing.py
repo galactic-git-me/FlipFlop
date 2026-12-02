@@ -10,18 +10,11 @@ Verifies:
 """
 
 import pytest
+from unittest.mock import patch
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import ManualBuild
 from app.services.five_star_pricing import FiveStarPricingService
 from app.services.money import Money
-from app.services.feature_flags import FeatureFlags, set_flag_for_testing
-
-
-@pytest.fixture(autouse=True)
-def enable_five_star_auto_pricing_for_tests():
-    set_flag_for_testing(FeatureFlags.PRICE_ALERTS_FIVE_STAR_AUTO, True)
-    yield
-    set_flag_for_testing(FeatureFlags.PRICE_ALERTS_FIVE_STAR_AUTO, False)
 
 
 @pytest.mark.unit
@@ -125,6 +118,11 @@ class TestDiscountExplanation:
 class TestAutoApply:
     """Test automatic price adjustment application."""
 
+    @pytest.fixture(autouse=True)
+    def enable_auto_pricing_for_behavior_tests(self):
+        with patch("app.services.five_star_pricing.is_enabled", return_value=True):
+            yield
+
     async def test_apply_auto_pricing_reduces_price(self, db: AsyncSession):
         """Auto-pricing reduces price when rating below 5 stars."""
         build = ManualBuild(
@@ -217,6 +215,11 @@ class TestAutoApply:
 @pytest.mark.asyncio
 class TestMoneyPrecision:
     """Test that Money type prevents precision loss."""
+
+    @pytest.fixture(autouse=True)
+    def enable_auto_pricing_for_precision_test(self):
+        with patch("app.services.five_star_pricing.is_enabled", return_value=True):
+            yield
 
     def test_discount_calculation_uses_decimal(self):
         """Discount calculated with Money (Decimal) precision."""

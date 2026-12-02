@@ -91,12 +91,15 @@ interface Listing {
 }
 
 interface GemData {
+  id: number;
   title: string;
   price: number;
+  market_median_price?: number | null;
   seller?: string;
   condition: string;
   url: string;
   image_url?: string | null;
+  image_urls?: string[];
   cpu?: string | null;
   category?: string;
 }
@@ -519,7 +522,7 @@ function VendorCounter({ value }: { value: number | null }) {
 // Compact right-justified number, replaces the old full-size stat tile grid
 // -- now lives on the same header row as "Current Scan Run" and the queue
 // status bar instead of its own section further down the page.
-function MiniStat({ label, value, color }: { label: string; value: string | number; color: string }) {
+function MiniStat({ label, value, color, loading = false }: { label: string; value: string | number; color: string; loading?: boolean }) {
   const numericValue = typeof value === "number" ? value : Number(value);
   const formattedValue = Number.isFinite(numericValue)
     ? numericValue.toLocaleString("en-GB", { maximumFractionDigits: 1 })
@@ -527,7 +530,7 @@ function MiniStat({ label, value, color }: { label: string; value: string | numb
   return (
     <div className="text-center leading-tight">
       <div className="text-xl font-bold" style={{ color }}>
-        {formattedValue}
+        {loading ? <Loader2 size={18} className="mx-auto animate-spin" aria-label={`Loading ${label}`} /> : formattedValue}
       </div>
       <div className="text-xs text-slate-400 whitespace-nowrap">{label}</div>
     </div>
@@ -543,8 +546,9 @@ function formatElapsedTime(seconds: number): string {
   return `${secs}s`;
 }
 
-function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: QueueStatus | null; marketSnapshot: MarketSnapshot | null }) {
+function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStatus: QueueStatus | null; marketSnapshot: MarketSnapshot | null; enabled: boolean }) {
   const [status, setStatus] = useState<PipelineStatusResponse | null>(null);
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [clientElapsed, setClientElapsed] = useState(0);
   const [displayedScans, setDisplayedScans] = useState<ScanProgress[]>([]);
@@ -568,6 +572,7 @@ function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: Queue
   });
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     const fetchLatestRun = async () => {
       try {
@@ -588,7 +593,7 @@ function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: Queue
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     const fetchStatus = async () => {
@@ -611,6 +616,7 @@ function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: Queue
           readStatus("/api/gem-radar/scan-lock"),
         ]);
         if (res) {
+          setStatusLoaded(true);
           const data = res;
           const activeScans = data.activeScans ?? [];
           const queueIsRunning = Boolean(
@@ -831,10 +837,11 @@ function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: Queue
       }
     };
 
+    if (!enabled) return;
     fetchStatus();
     const interval = setInterval(fetchStatus, 5000); // Avoid competing with active ingestion.
     return () => clearInterval(interval);
-  }, [displayedScans.length, queueStatus]);
+  }, [displayedScans.length, enabled, queueStatus]);
 
   useEffect(() => {
     const isProcessing = queueStatus && (queueStatus.pending > 0 || queueStatus.processing > 0);
@@ -901,13 +908,13 @@ function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: Queue
             </div>
           </div>
           <div className="flex items-center gap-4">
-            <MiniStat label="Listings" value={displayedListingCount} color="#e2e8f0" />
-            <MiniStat label="SUPER GEMs" value={displayedSuperGemCount} color="#fcd34d" />
-            <MiniStat label="Avg Super Gem" value={displayedAvgSuperGemScore.toFixed(1)} color="#fcd34d" />
-            <MiniStat label="GEMs" value={displayedGemCount} color="#93c5fd" />
-            <MiniStat label="Avg Gem" value={displayedAvgGemScore.toFixed(1)} color="#93c5fd" />
-            <MiniStat label="BIN Prices" value={displayedBinPricesCount} color="#34d399" />
-            <MiniStat label="Sold Prices" value={displayedSoldPricesCount} color="#f472b6" />
+            <MiniStat label="Processed" value={displayedListingCount} color="#e2e8f0" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="SUPER GEMs" value={displayedSuperGemCount} color="#fcd34d" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="Avg Super Gem" value={displayedAvgSuperGemScore.toFixed(1)} color="#fcd34d" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="GEMs" value={displayedGemCount} color="#93c5fd" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="Avg Gem" value={displayedAvgGemScore.toFixed(1)} color="#93c5fd" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="BIN Prices" value={displayedBinPricesCount} color="#34d399" loading={!statusLoaded && !marketSnapshot} />
+            <MiniStat label="Sold Prices" value={displayedSoldPricesCount} color="#f472b6" loading={!statusLoaded && !marketSnapshot} />
           </div>
         </div>
 
@@ -1108,7 +1115,7 @@ function PipelineDashboard({ queueStatus, marketSnapshot }: { queueStatus: Queue
 // Scan Run" panel above, which this sits beside). Same categories, same
 // MiniStat visual language, deliberately so the two read as a matched pair:
 // "what just happened" vs "where things stand right now".
-function MarketSnapshotPanel({ snapshot }: { snapshot: MarketSnapshot | null }) {
+function MarketSnapshotPanel({ snapshot, loading, retrying }: { snapshot: MarketSnapshot | null; loading: boolean; retrying: boolean }) {
   return (
     <div className="mb-6 p-4 rounded-lg glass-panel">
       <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -1117,15 +1124,16 @@ function MarketSnapshotPanel({ snapshot }: { snapshot: MarketSnapshot | null }) 
           <p className="text-xs text-slate-400">All active market listings across scan runs; sold and missed listings are archived</p>
         </div>
         <div className="flex items-center gap-4">
-          <MiniStat label="Listings" value={snapshot?.ingestedCount ?? 0} color="#e2e8f0" />
-          <MiniStat label="SUPER GEMs" value={snapshot?.superGemCount ?? 0} color="#fcd34d" />
-          <MiniStat label="Avg Super Gem" value={(snapshot?.avgSuperGemScore ?? 0).toFixed(1)} color="#fcd34d" />
-          <MiniStat label="GEMs" value={snapshot?.gemCount ?? 0} color="#93c5fd" />
-          <MiniStat label="Avg Gem" value={(snapshot?.avgGemScore ?? 0).toFixed(1)} color="#93c5fd" />
-          <MiniStat label="BIN Prices" value={snapshot?.binPricesCount ?? 0} color="#34d399" />
-          <MiniStat label="Sold Prices" value={snapshot?.soldPricesCount ?? 0} color="#f472b6" />
+          <MiniStat label="Listings" value={snapshot?.ingestedCount ?? 0} color="#e2e8f0" loading={loading && !snapshot} />
+          <MiniStat label="SUPER GEMs" value={snapshot?.superGemCount ?? 0} color="#fcd34d" loading={loading && !snapshot} />
+          <MiniStat label="Avg Super Gem" value={(snapshot?.avgSuperGemScore ?? 0).toFixed(1)} color="#fcd34d" loading={loading && !snapshot} />
+          <MiniStat label="GEMs" value={snapshot?.gemCount ?? 0} color="#93c5fd" loading={loading && !snapshot} />
+          <MiniStat label="Avg Gem" value={(snapshot?.avgGemScore ?? 0).toFixed(1)} color="#93c5fd" loading={loading && !snapshot} />
+          <MiniStat label="BIN Prices" value={snapshot?.binPricesCount ?? 0} color="#34d399" loading={loading && !snapshot} />
+          <MiniStat label="Sold Prices" value={snapshot?.soldPricesCount ?? 0} color="#f472b6" loading={loading && !snapshot} />
         </div>
       </div>
+      {!snapshot && retrying && <p className="mt-2 text-right text-xs text-amber-300">Snapshot is taking longer than usual; retrying automatically.</p>}
     </div>
   );
 }
@@ -1349,6 +1357,19 @@ const GEM_SPOTLIGHT_ACCENTS = {
   orange: { label: "text-orange-300", price: "text-orange-200", ring: "ring-orange-400/30", glow: "from-orange-500/20" },
 } as const;
 
+function gemSpotlightImageUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    if (["www.scan.co.uk", "computerorbit.com", "www.computerorbit.com", "www.overclockers.co.uk", "i.ebayimg.com", "m.media-amazon.com", "images-eu.ssl-images-amazon.com", "images-na.ssl-images-amazon.com"].includes(url.hostname)) {
+      return `/api/proxy-image?url=${encodeURIComponent(url.toString())}`;
+    }
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 function GemSpotlightCard({
   gem,
   label,
@@ -1359,6 +1380,12 @@ function GemSpotlightCard({
   accent: keyof typeof GEM_SPOTLIGHT_ACCENTS;
 }) {
   const colors = GEM_SPOTLIGHT_ACCENTS[accent];
+  const imageUrls = [...new Set([...(gem.image_urls ?? []), gem.image_url].filter((url): url is string => !!url))];
+  const [imageIndex, setImageIndex] = useState(0);
+  useEffect(() => setImageIndex(0), [gem.id, gem.image_url, gem.image_urls]);
+  const imageSrc = imageUrls[imageIndex] ? gemSpotlightImageUrl(imageUrls[imageIndex]) : null;
+  const median = gem.market_median_price;
+  const medianDifference = median != null && median > 0 ? gem.price - median : null;
   return (
     <a
       href={gem.url}
@@ -1366,13 +1393,14 @@ function GemSpotlightCard({
       rel="noopener noreferrer"
       className={`group relative block aspect-square overflow-hidden rounded-2xl ring-1 ${colors.ring} shadow-lg shadow-black/40`}
     >
-      {gem.image_url ? (
+      {imageSrc ? (
         <img
-          src={gem.image_url}
+          src={imageSrc}
           alt={gem.title}
           className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           onError={(e) => {
-            (e.target as HTMLImageElement).style.display = "none";
+            if (imageIndex + 1 < imageUrls.length) setImageIndex(imageIndex + 1);
+            else (e.target as HTMLImageElement).style.display = "none";
           }}
         />
       ) : (
@@ -1386,30 +1414,38 @@ function GemSpotlightCard({
         <span className={`text-[10px] uppercase tracking-wide font-semibold ${colors.label}`}>{label}</span>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 bg-black/35 backdrop-blur-md border-t border-white/10 p-4">
+      <div className="absolute inset-x-0 bottom-0 bg-black/35 backdrop-blur-md border-t border-white/10 p-2">
         <div className="text-sm text-white truncate group-hover:underline">{gem.title.substring(0, 40)}...</div>
         {gem.cpu && <div className="text-xs text-white/70 mt-0.5 truncate">⚡ {gem.cpu}</div>}
-        <div className={`text-xl font-bold mt-1 ${colors.price}`}>£{gem.price.toFixed(2)}</div>
+        <div className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap">
+          <span className={`text-xl font-bold ${colors.price}`}>£{gem.price.toFixed(2)}</span>
+          {medianDifference != null && median != null && (
+            <span className="text-[10px] font-medium text-red-300" title={`${Math.abs(medianDifference).toFixed(0)} pounds ${medianDifference > 0 ? "above" : "below"} market median`}>
+              {medianDifference > 0 ? "↑" : medianDifference < 0 ? "↓" : "↔"} £{Math.abs(medianDifference).toFixed(0)} · {Math.abs((medianDifference / median) * 100).toFixed(0)}%
+            </span>
+          )}
+        </div>
       </div>
     </a>
   );
 }
 
-function StatsTab({ componentGems }: { componentGems?: Record<string, GemData | null> }) {
+function StatsTab({ componentGems, loading, retrying }: { componentGems?: Record<string, GemData | null>; loading: boolean; retrying: boolean }) {
   const componentLabels: Record<string, { label: string; emoji: string; accent: keyof typeof GEM_SPOTLIGHT_ACCENTS }> = {
+    bundle: { label: "Gem Bundle", emoji: "💎", accent: "amber" },
     motherboard: { label: "Gem Motherboard", emoji: "🔧", accent: "emerald" },
     cpu: { label: "Gem CPU", emoji: "⚡", accent: "cyan" },
-    cooler: { label: "Gem CPU Cooler", emoji: "❄️", accent: "blue" },
-    ram: { label: "Gem Memory", emoji: "🧠", accent: "purple" },
     gpu: { label: "Gem GPU", emoji: "🎮", accent: "purple" },
+    ram: { label: "Gem Memory", emoji: "🧠", accent: "purple" },
     ssd: { label: "Gem Storage", emoji: "💾", accent: "blue" },
+    cooler: { label: "Gem CPU Cooler", emoji: "❄️", accent: "blue" },
     psu: { label: "Gem PSU", emoji: "🔌", accent: "amber" },
     case: { label: "Gem PC Case", emoji: "🖥️", accent: "orange" },
   };
 
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 mb-6 mt-6">
+      <div className="grid grid-cols-[repeat(9,minmax(200px,1fr))] gap-3 mb-6 mt-6 overflow-x-auto pb-1">
         {Object.keys(componentLabels).map((category) => {
           const gem = componentGems?.[category];
           return gem ? (
@@ -1422,7 +1458,11 @@ function StatsTab({ componentGems }: { componentGems?: Record<string, GemData | 
           ) : (
             <div key={category} className="aspect-square min-w-0 rounded-2xl border border-white/10 bg-white/[0.03] p-3 flex flex-col justify-between">
               <span className="text-[10px] uppercase tracking-wide font-semibold text-slate-400">{componentLabels[category].label}</span>
-              <p className="text-sm text-slate-500">No qualifying gem in the current snapshot</p>
+            {loading ? (
+              <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 size={14} className="animate-spin" />{retrying ? "Still loading; retrying automatically…" : "Loading Gem snapshot…"}</p>
+            ) : (
+              <p className="text-sm text-slate-500">{category === "bundle" ? "No qualifying motherboard bundle Gem in the current snapshot" : "No qualifying gem in the current snapshot"}</p>
+            )}
             </div>
           );
         })}
@@ -1433,6 +1473,8 @@ function StatsTab({ componentGems }: { componentGems?: Record<string, GemData | 
 
 const SOURCE_LABELS: Record<string, string> = {
   ebay: "eBay",
+  vinted: "Vinted",
+  google_shopping: "Google Shopping",
   overclockers: "Overclockers",
   amazon: "Amazon",
   ebuyer: "eBuyer",
@@ -1443,6 +1485,8 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 const SOURCE_COLORS: Record<string, string> = {
   ebay: "bg-sky-600 text-white",
+  vinted: "bg-teal-700 text-white",
+  google_shopping: "bg-blue-700 text-white",
   overclockers: "bg-orange-600 text-white",
   amazon: "bg-amber-700 text-white",
   ebuyer: "bg-orange-500 text-white",
@@ -1457,6 +1501,8 @@ const SOURCE_COLORS: Record<string, string> = {
 // bundled SVG under /public if a proper wordmark is ever wanted instead.
 const SOURCE_DOMAINS: Record<string, string> = {
   ebay: "ebay.co.uk",
+  vinted: "vinted.co.uk",
+  google_shopping: "google.co.uk",
   overclockers: "overclockers.co.uk",
   amazon: "amazon.co.uk",
   ebuyer: "ebuyer.com",
@@ -1466,7 +1512,7 @@ const SOURCE_DOMAINS: Record<string, string> = {
   bargain_hardware: "bargainhardware.co.uk",
 };
 
-function SourceBadge({ source }: { source: string }) {
+function SourceBadge({ source, merchant }: { source: string; merchant?: string | null }) {
   const domain = SOURCE_DOMAINS[source];
   return (
     <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-semibold whitespace-nowrap ${SOURCE_COLORS[source] || "bg-slate-600 text-slate-200"}`}>
@@ -1484,6 +1530,11 @@ function SourceBadge({ source }: { source: string }) {
         />
       )}
       {SOURCE_LABELS[source] || source}
+      {source === "google_shopping" && merchant && (
+        <span className="ml-1 max-w-36 truncate border-l border-white/30 pl-1" title={`Merchant: ${merchant}`}>
+          {merchant}
+        </span>
+      )}
     </span>
   );
 }
@@ -2325,7 +2376,7 @@ function ListingsTab({ listings, sourceActivity, facets, total, legacy, highligh
                       <ListingThumbnail src={listing.image_url} alt={listing.title} />
                     </td>
                     <td className="p-3">
-                      <SourceBadge source={listing.source} />
+                      <SourceBadge source={listing.source} merchant={listing.seller} />
                     </td>
                     <td className="p-3 text-slate-100 max-w-xs break-words">
                       {latestRunId && listing.search_run_id === latestRunId && (
@@ -2725,67 +2776,25 @@ interface ScanRunHistory {
 
 type ScanChartMetric = "processed" | "observations";
 
-const SCAN_SESSION_GAP_MS = 10 * 60 * 1000;
-const FALLBACK_VENDOR_COLORS = ["#06b6d4", "#84cc16", "#ec4899", "#a855f7"];
-
-function groupScanHistoryIntoSessions(runs: ScanRunHistory[]) {
-  const validRuns = runs
-    .map((run) => ({ ...run, timestamp: new Date(run.occurredAt).getTime() }))
-    .filter((run) => Number.isFinite(run.timestamp))
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const sessions: typeof validRuns[] = [];
-
-  for (const run of validRuns) {
-    const current = sessions.at(-1);
-    const previous = current?.at(-1);
-    if (!current || !previous || run.timestamp - previous.timestamp > SCAN_SESSION_GAP_MS) {
-      sessions.push([run]);
-    } else {
-      current.push(run);
-    }
-  }
-
-  return sessions.map((session, sessionIndex) => {
-    const startedAt = session[0].timestamp;
-    const vendorTotals: Record<string, number> = {};
-
-    for (const run of session) {
-      const vendors = run.vendors.length > 0 ? run.vendors : ["unknown"];
-      // Current history records contain one vendor. If an older record
-      // combines vendors, divide its collective result without inflating the
-      // session total.
-      const baseShare = Math.floor(run.totalListingsFound / vendors.length);
-      let remainder = run.totalListingsFound % vendors.length;
-      for (const vendor of vendors) {
-        vendorTotals[vendor] = (vendorTotals[vendor] ?? 0) + baseShare + (remainder-- > 0 ? 1 : 0);
-      }
-    }
-
-    return {
-      sessionId: sessionIndex,
-      occurredAtLabel: new Date(startedAt).toLocaleString(undefined, {
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      runBy: session.every((run) => run.runBy === session[0].runBy) ? session[0].runBy : "Mixed",
-      searchCount: session.length,
-      totalListings: session.reduce((total, run) => total + run.totalListingsFound, 0),
-      ...vendorTotals,
-    };
-  });
+interface ScanChartSession {
+  occurredAt: string;
+  runBy: string;
+  searchCount: number;
+  totalListings: number;
+  vendorTotals: Record<string, number>;
 }
+
+const FALLBACK_VENDOR_COLORS = ["#06b6d4", "#84cc16", "#ec4899", "#a855f7"];
 
 const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
   const [metric, setMetric] = useState<ScanChartMetric>("processed");
-  const [runs, setRuns] = useState<ScanRunHistory[]>([]);
+  const [runs, setRuns] = useState<ScanChartSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/gem-radar/scan-run-history?limit=10000&basis=${metric}`, {
+    fetch(`/api/gem-radar/scan-run-history-chart?basis=${metric}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     })
@@ -2793,7 +2802,7 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
         if (!res.ok) throw new Error(`Scan history request failed (${res.status})`);
         return res.json();
       })
-      .then((data: ScanRunHistory[]) => {
+      .then((data: ScanChartSession[]) => {
         if (!cancelled) setRuns(data);
       })
       .catch((requestError: unknown) => {
@@ -2809,9 +2818,15 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
     };
   }, [metric]);
 
-  const chartData = useMemo(() => groupScanHistoryIntoSessions(runs), [runs]);
+  const chartData = useMemo(() => runs.map((run) => ({
+    ...run,
+    ...run.vendorTotals,
+    occurredAtLabel: new Date(run.occurredAt).toLocaleString(undefined, {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+    }),
+  })), [runs]);
   const vendorKeys = useMemo(() => {
-    const presentVendors = new Set(runs.flatMap((run) => (run.vendors.length > 0 ? run.vendors : ["unknown"])));
+    const presentVendors = new Set(runs.flatMap((run) => Object.keys(run.vendorTotals)));
     return [
       ...VENDOR_ORDER.filter((vendor) => presentVendors.has(vendor)),
       ...[...presentVendors].filter((vendor) => !VENDOR_ORDER.includes(vendor as (typeof VENDOR_ORDER)[number])).sort(),
@@ -2908,7 +2923,7 @@ const ScanRunsOverTimeChart = memo(function ScanRunsOverTimeChart() {
             tick={{ fill: "#94a3b8", fontSize: 12 }}
             allowDecimals={false}
             domain={[0, "dataMax"]}
-            label={{ value: metric === "processed" ? "Listings processed" : "New/changed observations", angle: -90, position: "insideLeft", fill: "#94a3b8" }}
+            label={{ value: metric === "processed" ? "Processed" : "New/changed observations", angle: -90, position: "insideLeft", fill: "#94a3b8" }}
           />
           <Tooltip
             contentStyle={{ background: "#0f172a", border: "1px solid #334155", borderRadius: 6 }}
@@ -3013,7 +3028,9 @@ const AnalyticsTab = memo(function AnalyticsTab() {
 // hasn't drained yet — pending+processing is "left to process", completed
 // is the running total ever finished (never reset, so it only grows).
 function QueueStatusBar({ queue }: { queue: QueueStatus | null }) {
-  if (!queue) return null;
+  if (!queue) {
+    return <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg glass-panel text-xs text-slate-400"><Loader2 size={14} className="animate-spin text-blue-400" />Loading processing queue…</div>;
+  }
 
   const left = queue.pending + queue.processing;
   const total = left + queue.completed;
@@ -3080,6 +3097,14 @@ function SourcingPageInner() {
   const [loading, setLoading] = useState(true);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [backendConnected, setBackendConnected] = useState(false);
+  const [extensionStatusChecked, setExtensionStatusChecked] = useState(false);
+  const [extensionStatus, setExtensionStatus] = useState<{
+    state: "offline" | "idle" | "scanning" | "error";
+    lastHeartbeat: string | null;
+    activeSearches: number;
+    extensionVersion: string | null;
+    environment: "DEV" | "LIVE" | null;
+  } | null>(null);
   const [sourceActivity, setSourceActivity] = useState<Record<string, string | null>>({});
   const [nextRefreshIn, setNextRefreshIn] = useState(0);
   const [nextScanAt, setNextScanAt] = useState<Date | null>(null);
@@ -3087,11 +3112,31 @@ function SourcingPageInner() {
   const [scanIntervalMinutes, setScanIntervalMinutes] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [marketSnapshot, setMarketSnapshot] = useState<MarketSnapshot | null>(null);
+  const [marketSnapshotRetrying, setMarketSnapshotRetrying] = useState(false);
+  const [componentGemsLoading, setComponentGemsLoading] = useState(true);
+  const [componentGemsRetrying, setComponentGemsRetrying] = useState(false);
   const [refreshError, setRefreshError] = useState("");
   const dataRequestInFlight = useRef(false);
   const currentTab = useRef(mainTab);
   currentTab.current = mainTab;
   const refreshSeconds = mainTab === "listings" ? 15 : 5;
+
+  useEffect(() => {
+    let active = true;
+    const refreshExtensionStatus = async () => {
+      try {
+        const status = await api.gemRadar.extensionStatus(process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live" ? "LIVE" : "DEV");
+        if (active) setExtensionStatus(status);
+      } catch {
+        if (active) setExtensionStatus(null);
+      } finally {
+        if (active) setExtensionStatusChecked(true);
+      }
+    };
+    void refreshExtensionStatus();
+    const timer = window.setInterval(() => void refreshExtensionStatus(), 15_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     if (highlightListingId) setMainTab("listings");
@@ -3113,14 +3158,6 @@ function SourcingPageInner() {
       setScanIntervalMinutes(status.scan_interval_minutes);
     } catch (error) {
       console.warn("Scan schedule refresh failed; retaining the last snapshot:", error);
-    }
-  };
-
-  const fetchMarketSnapshot = async () => {
-    try {
-      setMarketSnapshot(await api.gemRadar.marketSnapshot());
-    } catch (error) {
-      console.warn("Market snapshot refresh failed; retaining the last snapshot:", error);
     }
   };
 
@@ -3199,30 +3236,79 @@ function SourcingPageInner() {
   }, [mainTab, listingPage, listingFilters]);
 
   useEffect(() => {
+    if (loading) return;
     let active = true;
+    let timer: number | undefined;
+    let retryDelay = 5_000;
     const fetchComponentGems = async () => {
+      let succeeded = false;
       try {
         const response = await fetch("/api/gem-radar/gem-by-component", {
           cache: "no-store",
           signal: AbortSignal.timeout(30_000),
         });
-        if (response.ok && active) setComponentGems(await response.json());
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (active) {
+          setComponentGems(data);
+          setComponentGemsLoading(false);
+          setComponentGemsRetrying(false);
+          succeeded = true;
+        }
       } catch (error) {
         console.warn("Error fetching component gem summary:", error);
+        if (active) setComponentGemsRetrying(true);
       }
+      if (!active) return;
+      const delay = succeeded ? 60_000 : retryDelay;
+      retryDelay = succeeded ? 5_000 : Math.min(retryDelay * 2, 60_000);
+      timer = window.setTimeout(() => void fetchComponentGems(), delay);
     };
 
     void fetchComponentGems();
-    const interval = setInterval(fetchComponentGems, 60_000);
     return () => {
       active = false;
-      clearInterval(interval);
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, []);
+  }, [loading]);
 
   useEffect(() => {
+    if (loading) return;
+    let active = true;
+    let timer: number | undefined;
+    let retryDelay = 5_000;
     fetchScanSchedule();
-    fetchMarketSnapshot();
+    const fetchMarketSnapshot = async () => {
+      let succeeded = false;
+      try {
+        const snapshot = await api.gemRadar.marketSnapshot();
+        if (active) {
+          setMarketSnapshot(snapshot);
+          setMarketSnapshotRetrying(false);
+          succeeded = true;
+        }
+      } catch (error) {
+        console.warn("Market snapshot refresh failed; retaining the last snapshot:", error);
+        if (active) setMarketSnapshotRetrying(true);
+      }
+      if (!active) return;
+      const delay = succeeded ? 120_000 : retryDelay;
+      retryDelay = succeeded ? 5_000 : Math.min(retryDelay * 2, 60_000);
+      timer = window.setTimeout(() => void fetchMarketSnapshot(), delay);
+    };
+    void fetchMarketSnapshot();
+    const scheduleInterval = setInterval(fetchScanSchedule, 30000);
+    const tickInterval = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => {
+      active = false;
+      clearInterval(scheduleInterval);
+      clearInterval(tickInterval);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [loading]);
+
+  useEffect(() => {
+    if (mainTab !== "listings") return;
     const fetchListingFacets = async () => {
       try {
         const response = await fetch("/api/gem-radar/scored-listings-facets", { cache: "no-store" });
@@ -3237,24 +3323,14 @@ function SourcingPageInner() {
       } catch { /* Last-observed timestamps are advisory. */ }
     };
     void fetchSourceActivity();
-    // Keep lightweight schedule polling frequent enough for the countdown.
-    const scheduleInterval = setInterval(fetchScanSchedule, 30000);
-    // Market snapshot is a whole-database aggregation; it must not compete
-    // with the 1s pipeline progress polling or active queue work.
-    const snapshotInterval = setInterval(fetchMarketSnapshot, 120000);
     const activityInterval = setInterval(fetchSourceActivity, 60000);
     const facetsInterval = setInterval(fetchListingFacets, 60000);
-    // Tick every second purely to re-render the countdown display.
-    const tickInterval = setInterval(() => setNowTick(Date.now()), 1000);
 
     return () => {
-      clearInterval(scheduleInterval);
-      clearInterval(snapshotInterval);
       clearInterval(activityInterval);
       clearInterval(facetsInterval);
-      clearInterval(tickInterval);
     };
-  }, []);
+  }, [mainTab]);
 
   const scanCountdownLabel = (() => {
     if (!nextScanAt) return "No scan activity yet";
@@ -3282,9 +3358,13 @@ function SourcingPageInner() {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="hidden rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-slate-200 lg:block" title={lastUpdate ? `Last successful API response: ${lastUpdate.toLocaleString()}. Browser extension online status is not tracked here.` : "No successful API response yet. Browser extension online status is not tracked here."}>
+          <div className="hidden rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-slate-200 lg:block" title={extensionStatus?.lastHeartbeat ? `Extension heartbeat: ${new Date(extensionStatus.lastHeartbeat).toLocaleString()}${extensionStatus.extensionVersion ? ` · v${extensionStatus.extensionVersion}` : ""}${extensionStatus.environment ? ` · ${extensionStatus.environment}` : ""}` : "No browser extension heartbeat has been received."}>
             <span className={backendConnected ? "text-emerald-400" : "text-amber-300"}>●</span> API {backendConnected ? "connected" : "unavailable"}
-            <span className="ml-2 text-slate-400">· Extension status not tracked</span>
+            <span className="ml-2 text-slate-400">·</span>
+            <span className={extensionStatus?.state === "scanning" ? "text-cyan-300" : extensionStatus?.state === "idle" ? "text-emerald-400" : extensionStatus?.state === "error" ? "text-rose-300" : "text-amber-300"}>
+              Extension {extensionStatus?.state ?? (extensionStatusChecked ? "unknown" : "checking")}
+              {extensionStatus?.state === "scanning" ? ` · ${extensionStatus.activeSearches} active` : ""}
+            </span>
           </div>
           {/* Next scan countdown — estimate only, see fetchScanSchedule's comment */}
           <div
@@ -3311,6 +3391,17 @@ function SourcingPageInner() {
             className="grid h-[50px] w-[50px] cursor-pointer place-items-center rounded-2xl border border-white/10 bg-white/[0.06] text-slate-300 shadow-[0_8px_32px_rgba(0,0,0,0.35)] backdrop-blur-xl transition-colors duration-200 hover:border-blue-400/40 hover:bg-blue-500/15 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           >
             <History className="h-5 w-5" />
+          </Link>
+
+          <Link
+            href="/gem-based-pre-builds"
+            aria-label="Create pre-builds from Gems"
+            title="Create pre-builds from Gems"
+            className="inline-flex h-[50px] items-center gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-200 shadow-[0_8px_32px_rgba(0,0,0,0.25)] transition-colors hover:border-emerald-300/50 hover:bg-emerald-500/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <Gem className="h-4 w-4" />
+            <span className="hidden sm:inline">Create pre-builds from Gems</span>
+            <span className="sm:hidden">Pre-builds</span>
           </Link>
 
           <button
@@ -3353,9 +3444,9 @@ function SourcingPageInner() {
       <div className="flex-1 overflow-auto">
         {mainTab === "stats" && (
           <>
-            <MarketSnapshotPanel snapshot={marketSnapshot} />
-            <PipelineDashboard queueStatus={queueStatus} marketSnapshot={marketSnapshot} />
-            <StatsTab componentGems={componentGems || undefined} />
+            <MarketSnapshotPanel snapshot={marketSnapshot} loading={!marketSnapshot} retrying={marketSnapshotRetrying} />
+            <PipelineDashboard queueStatus={queueStatus} marketSnapshot={marketSnapshot} enabled={!loading} />
+            <StatsTab componentGems={componentGems || undefined} loading={componentGemsLoading} retrying={componentGemsRetrying} />
           </>
         )}
         {mainTab === "listings" && <>

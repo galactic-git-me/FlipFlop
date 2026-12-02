@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
-DEFAULT_SUPPLIERS = ("amazon.co.uk", "overclockers.co.uk", "royalcdkeys.com", "gamers-outlet.net", "releases.ubuntu.com")
+DEFAULT_SUPPLIERS = ("amazon.co.uk", "overclockers.co.uk", "gamers-outlet.net", "releases.ubuntu.com")
 
 
 def mvp_mode(parent):
@@ -14,6 +14,12 @@ def mvp_enabled(parent):
     return bool(((parent.pricing_model or {}).get("mvp_autonomy") or {}).get("enabled"))
 
 
+def unsupported_enabled_delivery_mode(policy, mode_assessments):
+    """Return only an enabled pace whose current quote is no longer offerable."""
+    return next((mode for mode in policy.enabled_modes
+        if not (mode_assessments.get(mode) or {}).get('offerable')), None)
+
+
 def trusted_url(url, domains=DEFAULT_SUPPLIERS):
     try:
         parsed = urlsplit(url or "")
@@ -22,6 +28,16 @@ def trusted_url(url, domains=DEFAULT_SUPPLIERS):
             host == domain or host.endswith("." + domain) for domain in domains)
     except ValueError:
         return False
+
+
+def live_cell_component_roles(definition, selected):
+    """Return the required and permitted BOM roles for one published cell."""
+    from app.services.playbook_service import required_parts
+    required = set(required_parts(definition))
+    allowed = required | {'case', 'wireless_adapter'}
+    if isinstance(selected, dict) and selected.get('wireless_adapter'):
+        required.add('wireless_adapter')
+    return required, allowed
 
 
 def publication_limit_reason(parent, definition, offer):
@@ -50,7 +66,7 @@ def publication_limit_reason(parent, definition, offer):
 
 def source_facts_can_be_verified(suggestion, now=None):
     if (not suggestion or suggestion.get("status") != "review_ready"
-            or suggestion.get("conflicted_fields")
+            or suggestion.get("missing_fields") or suggestion.get("conflicted_fields")
             or suggestion.get("reviewed_value_changes") or not suggestion.get("suggested_specs")
             or not trusted_url(suggestion.get("source_url"))):
         return False
@@ -161,15 +177,14 @@ async def withdraw_unsafe_offers(db, parents):
     from app.services.commercial_readiness import source_preview_many
     from app.services.shared_variant_assets import approved_model_photos
     from app.services.playbook_service import invalidate_conflicting_product_engineering
-    from app.services.studio_fit import engineering_specs, evaluate_playbook_fit as evaluate_fit
+    from app.services.studio_fit import engineering_specs
+    from app.services.build_compatibility_gate import evaluate_playbook_build_compatibility
     from app.services.playbook_book import record_cell_event
     from app.schemas.commercial_quote import CellCommercialPolicy
     from pydantic import ValidationError
     definitions_by_id = {row["id"]:row for row in definitions()["builds"]}
     paused=[]
     for parent in parents.values():
-        if not mvp_enabled(parent):
-            continue
         pricing=dict(parent.pricing_model or {})
         policies=dict(pricing.get("commercial_cells") or {})
         for cell_id, old in (pricing.get("managed_offers") or {}).items():
@@ -179,6 +194,8 @@ async def withdraw_unsafe_offers(db, parents):
             segment=(await db.execute(select(CuratedBuildSegment).where(
                 CuratedBuildSegment.customer_type==parent.name,
                 CuratedBuildSegment.budget_level==definition["tier"]))).scalar_one_or_none()
+            if not mvp_enabled(parent) and not (segment and segment.is_live):
+                continue
             if segment is None or not segment.is_live:
                 continue
             rows=(await db.execute(select(CatalogueVariant,Listing).join(Listing,Listing.id==CatalogueVariant.listing_id)
@@ -205,7 +222,8 @@ async def withdraw_unsafe_offers(db, parents):
                         chassis={**specs,"engineering":specs}
                     else:
                         engineering[role]=specs
-            checks=evaluate_fit(engineering,chassis,gpu_required="gpu" in (segment.components or {}))
+            checks=evaluate_playbook_build_compatibility(engineering,chassis,
+                gpu_required="gpu" in (segment.components or {}))["checks"]
             if any(check["severity"] in {"error","unknown"} for check in checks):
                 reason="The published build's current compatibility facts are incomplete or conflicting"
             try:
@@ -216,6 +234,9 @@ async def withdraw_unsafe_offers(db, parents):
                 quote=assessment["modes"].get("standard") or {}
                 if not quote.get("offerable") or Decimal(str(quote.get("price_gbp")))!=Decimal(str(segment.selling_price)):
                     reason="The published price no longer matches the current safe Standard quote"
+                unsupported_mode=unsupported_enabled_delivery_mode(policy,assessment['modes'])
+                if unsupported_mode:
+                    reason=f'The published {unsupported_mode.replace("_", " ")} price is no longer supported by current source and fulfilment evidence'
             except (ValidationError,InvalidOperation,TypeError,ValueError):
                 reason="The published commercial policy cannot be validated"
             if reason:
@@ -228,21 +249,166 @@ async def withdraw_unsafe_offers(db, parents):
     return paused
 
 
+async def audit_live_playbook_availability(db, parents=None):
+    """Fail closed on any live cell lacking fresh exact-source stock evidence."""
+    from sqlalchemy import select
+    from app.models.curated_build_segment import CuratedBuildSegment
+    from app.models.catalogue import CatalogueVariant
+    from app.models.listing import Listing
+    from app.services.curated_build_policy import definitions
+    from app.services.commercial_readiness import source_preview_many
+    from app.services.playbook_book import record_cell_event
+    from app.services.playbook_service import enqueue_scheduled_playbook_rebuild
+    from app.models.playbook import Playbook
+
+    parents = parents or {row.name: row for row in (await db.execute(select(Playbook))).scalars().all()}
+    definitions_by_key = {(row['segment'], row['tier']): row for row in definitions()['builds']}
+    segments = (await db.execute(select(CuratedBuildSegment).where(
+        CuratedBuildSegment.is_live.is_(True)))).scalars().all()
+    paused = []
+    for segment in segments:
+        definition = definitions_by_key.get((segment.customer_type, segment.budget_level))
+        if definition is None:
+            reason = 'The live Playbook cell has no current authored definition'
+        else:
+            selected = segment.components if isinstance(segment.components, dict) else {}
+            required, allowed_roles = live_cell_component_roles(definition, selected)
+            missing = required - set(selected)
+            ids = [int(value) for value in selected.values() if str(value).isdigit()]
+            rows = (await db.execute(select(CatalogueVariant, Listing).join(
+                Listing, Listing.id == CatalogueVariant.listing_id).where(
+                    CatalogueVariant.id.in_(ids)))).all() if ids else []
+            listings = [listing for _, listing in rows]
+            reason = None
+            if missing or len(rows) != len(selected):
+                reason = 'A required Playbook component or catalogue link is missing'
+            elif any(role not in allowed_roles for role in selected):
+                reason = 'The selected Playbook contains a component role not present in the authored BOM'
+            elif any(variant.status != 'active' or getattr(listing.status, 'value', listing.status) != 'active'
+                     for variant, listing in rows):
+                reason = 'A selected catalogue component or source listing is no longer active'
+            else:
+                sources = await source_preview_many(db, listings)
+                for listing in listings:
+                    source = sources.get(listing.id) or {}
+                    if not source.get('fresh') or not source.get('active_listing') or source.get('stock_status') != 'available':
+                        reason = 'A selected component lacks fresh exact-source evidence that it is in stock'
+                        break
+        if reason:
+            cell_id = definition['id'] if definition else f'segment:{segment.id}'
+            before = {'is_live': True, 'availability_status': segment.availability_status,
+                      'checkout_enabled': False}
+            segment.is_live = False
+            segment.availability_status = 'out_of_stock'
+            parent = parents.get(segment.customer_type)
+            if parent and definition:
+                pricing = dict(parent.pricing_model or {})
+                policies = dict(pricing.get('commercial_cells') or {})
+                policy = dict(policies.get(cell_id) or {})
+                policy['checkout_enabled'] = False
+                policies[cell_id] = policy
+                parent.pricing_model = {**pricing, 'commercial_cells': policies}
+            record_cell_event(db, cell_id, 'offer_paused', reason, before,
+                              {'is_live': False, 'availability_status': 'out_of_stock', 'checkout_enabled': False}, 0)
+            paused.append({'cell_id': cell_id, 'reason': reason})
+    if paused:
+        await db.commit()
+        await enqueue_scheduled_playbook_rebuild('live Playbook availability watchdog paused unsafe cells')
+    return {'ok': True, 'checked': len(segments), 'paused': paused}
+
+
+async def restore_replacements_only(db, parents, offers):
+    """Restore only previously-live paused cells after the full approval gate passes."""
+    from sqlalchemy import select
+    from fastapi import HTTPException
+    from app.models.curated_build_segment import CuratedBuildSegment
+    from app.models.playbook import PlaybookProposal
+    from app.services.curated_build_policy import definitions
+    from app.services.playbook_service import SOURCE
+    by_id = {row['id']: row for row in definitions()['builds']}
+    restored, blocked = [], []
+    for offer in offers:
+        cell_id = offer.get('cell_id')
+        parent = parents.get(offer.get('segment'))
+        definition = by_id.get(cell_id)
+        if not parent or not definition or offer.get('blockers'):
+            continue
+        proposal = (await db.execute(select(PlaybookProposal).where(
+            PlaybookProposal.playbook_id == parent.id, PlaybookProposal.action == 'UPDATE',
+            PlaybookProposal.status == 'pending').order_by(PlaybookProposal.id.desc()))).scalars().all()
+        proposal = next((row for row in proposal if (row.demand_signals or {}).get('source') == SOURCE
+            and (row.proposed_data or {}).get('cell_id') == cell_id), None)
+        if not proposal:
+            continue
+        prior = (await db.execute(select(CuratedBuildSegment).where(
+            CuratedBuildSegment.customer_type == definition['segment'],
+            CuratedBuildSegment.budget_level == definition['tier']))).scalar_one_or_none()
+        history = ((parent.pricing_model or {}).get('managed_offers') or {}).get(cell_id) or {}
+        if prior is None or prior.is_live or not history.get('approved_revision_sha256'):
+            continue
+        reason = None
+        if offer.get('compatibility_review', {}).get('status') != 'compatible':
+            reason = 'Fresh compatibility review is not complete'
+        rules = (parent.pricing_model or {}).get('mvp_autonomy') or {}
+        try:
+            standard = Decimal(str(offer['delivery_products']['standard']['recommended_price_gbp']))
+            old_standard = Decimal(str(history['delivery_products']['standard']['recommended_price_gbp']))
+            ceiling = Decimal(str(rules['budget_ceilings'][cell_id]))
+            movement = Decimal(str(rules.get('max_price_change_fraction', '0.10')))
+            if (not all(value.is_finite() for value in (standard, old_standard, ceiling, movement))
+                    or standard <= 0 or standard > ceiling or old_standard <= 0
+                    or abs(standard-old_standard)/old_standard > movement):
+                reason = 'Replacement exceeds prior price or budget controls'
+        except (TypeError, ValueError, KeyError, InvalidOperation):
+            reason = 'Prior replacement price or budget guardrails are unavailable'
+        if reason:
+            blocked.append({'cell_id': cell_id, 'reason': reason})
+        else:
+            restored.append(cell_id)
+    return {'restored': restored, 'blocked': blocked}
+
+
 async def maintain_offers(db, parents, offers):
     from fastapi import HTTPException
     from sqlalchemy import select
     from app.models.playbook import PlaybookProposal
+    from app.models.curated_build_segment import CuratedBuildSegment
     from app.services.curated_build_policy import definitions
     from app.services.playbook_service import approve_proposal, SOURCE
     definitions_by_id = {row["id"]: row for row in definitions()["builds"]}
     paused=await withdraw_unsafe_offers(db,parents)
-    published, exceptions = [], []
+    published, restored, exceptions = [], [], []
     for offer in offers:
         parent = parents.get(offer["segment"])
-        if parent is None or not mvp_enabled(parent):
+        if parent is None:
             continue
         cell_id = offer["cell_id"]
+        cell = (await db.execute(select(CuratedBuildSegment).where(
+            CuratedBuildSegment.customer_type == offer['segment'],
+            CuratedBuildSegment.budget_level == offer['tier']))).scalar_one_or_none()
+        was_published_before = bool(cell and not cell.is_live and cell.availability_status == 'out_of_stock'
+            and (((parent.pricing_model or {}).get('managed_offers') or {}).get(cell_id) or {}).get('approved_revision_sha256'))
+        if not mvp_enabled(parent) and not was_published_before:
+            continue
         reason = publication_limit_reason(parent, definitions_by_id[cell_id], offer)
+        if was_published_before and not mvp_enabled(parent):
+            # Replacement automation has a distinct bounded ceiling and price
+            # movement rule; it never opts into new-cell initial publication.
+            rules = (parent.pricing_model or {}).get('mvp_autonomy') or {}
+            previous = (((parent.pricing_model or {}).get('managed_offers') or {}).get(cell_id) or {})
+            try:
+                standard = Decimal(str(offer['delivery_products']['standard']['recommended_price_gbp']))
+                anchor = Decimal(str(previous['delivery_products']['standard']['recommended_price_gbp']))
+                ceiling = Decimal(str(rules['budget_ceilings'][cell_id]))
+                movement = Decimal(str(rules.get('max_price_change_fraction', '0.10')))
+                if not (standard.is_finite() and anchor.is_finite() and ceiling.is_finite()
+                        and 0 < standard <= ceiling and anchor > 0
+                        and abs(standard-anchor)/anchor <= movement):
+                    reason = 'The replacement exceeds the previously approved price and budget guardrails'
+                else:
+                    reason = None
+            except (KeyError, TypeError, ValueError, InvalidOperation):
+                reason = 'Prior replacement price or budget guardrails are unavailable'
         if offer["blockers"] or reason:
             exceptions.append({"cell_id":cell_id, "reason":reason or offer["blockers"][0]})
             continue
@@ -256,13 +422,14 @@ async def maintain_offers(db, parents, offers):
         try:
             async with db.begin_nested():
                 await approve_proposal(db, proposal.id, offer["revision_sha256"], 0)
-                pricing = dict(parent.pricing_model or {})
-                rules = dict(pricing["mvp_autonomy"])
-                anchors = dict(rules.get("price_anchors") or {})
-                anchors.setdefault(cell_id, offer["delivery_products"]["standard"]["recommended_price_gbp"])
-                parent.pricing_model = {**pricing, "mvp_autonomy":{**rules,"price_anchors":anchors}}
-            published.append(cell_id)
+                if mvp_enabled(parent):
+                    pricing = dict(parent.pricing_model or {})
+                    rules = dict(pricing["mvp_autonomy"])
+                    anchors = dict(rules.get("price_anchors") or {})
+                    anchors.setdefault(cell_id, offer["delivery_products"]["standard"]["recommended_price_gbp"])
+                    parent.pricing_model = {**pricing, "mvp_autonomy":{**rules,"price_anchors":anchors}}
+            (restored if was_published_before else published).append(cell_id)
         except HTTPException as error:
             await db.refresh(parent)
             exceptions.append({"cell_id":cell_id,"reason":error.detail})
-    return {"published":published,"paused":paused,"exceptions":exceptions}
+    return {"published":published,"restored":restored,"paused":paused,"exceptions":exceptions}

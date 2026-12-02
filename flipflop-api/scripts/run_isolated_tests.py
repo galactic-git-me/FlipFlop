@@ -144,7 +144,7 @@ def main() -> int:
         mark_database(test_async_url, run_token)
         run([sys.executable, "-m", "alembic", "upgrade", "head"], env)
         verify_migration_head(test_sync_url)
-        pytest_args = args.pytest_args or ["tests"]
+        pytest_args = args.pytest_args or ["tests", "testing/unit"]
         run([sys.executable, "-m", "pytest", *pytest_args], env)
         passed = True
         return 0

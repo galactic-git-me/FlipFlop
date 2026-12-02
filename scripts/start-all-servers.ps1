@@ -8,12 +8,46 @@ param(
     [switch]$GemRadarStandalone,
     [switch]$NoOllamaGateway,
     [switch]$BuildExtension,
+    [switch]$AllowDetachedDev,
     [switch]$CheckOnly
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
+
+function Write-Host {
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0, ValueFromPipeline = $true)]
+        [AllowNull()]
+        [object]$Object,
+        [ConsoleColor]$ForegroundColor,
+        [ConsoleColor]$BackgroundColor,
+        [switch]$NoNewline,
+        [object]$Separator = ' '
+    )
+    process {
+        $lines = ([string]$Object -split "`r?`n")
+        foreach ($line in $lines) {
+            $parameters = @{
+                Object = "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] $line"
+                NoNewline = $NoNewline
+                Separator = $Separator
+            }
+            if ($PSBoundParameters.ContainsKey('ForegroundColor')) { $parameters.ForegroundColor = $ForegroundColor }
+            if ($PSBoundParameters.ContainsKey('BackgroundColor')) { $parameters.BackgroundColor = $BackgroundColor }
+            Microsoft.PowerShell.Utility\Write-Host @parameters
+        }
+    }
+}
+
+trap {
+    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$storefrontRoot = Join-Path (Split-Path -Parent $projectRoot) 'FlipFlop.shop'
+$storefrontRoot = Resolve-DevStorefrontPath -RepositoryRoot $projectRoot
 $logsDir = Join-Path $projectRoot 'logs'
 $apiRoot = Join-Path $projectRoot 'flipflop-api'
 $launcherRunId = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
@@ -74,6 +108,43 @@ function Assert-DevelopmentPrerequisites {
 
 }
 
+function Assert-DevCheckout {
+    $branch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
+    $detachedDev = $AllowDetachedDev -and $LASTEXITCODE -eq 0 -and [string]::IsNullOrWhiteSpace($branch)
+    if ($LASTEXITCODE -ne 0 -or ($branch -ne 'dev' -and -not $detachedDev)) {
+        $displayBranch = if ($branch) { $branch } else { 'detached HEAD' }
+        throw "DEV startup is restricted to the dev branch. Current branch: $displayBranch. Use an isolated preview environment for feature work. No services or ports were changed."
+    }
+
+    & git -C $projectRoot fetch --quiet origin dev:refs/remotes/origin/dev
+    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/dev; refusing stale or offline DEV startup.' }
+
+    $head = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim()
+    $remoteDev = (@(& git -C $projectRoot rev-parse origin/dev 2>$null) -join '').Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -ne $remoteDev) {
+        throw "Local dev ($head) is not exactly origin/dev ($remoteDev). Update local dev and retry. No services or ports were changed."
+    }
+    $expectedCommit = [Environment]::GetEnvironmentVariable('FLIPFLOP_EXPECTED_SOURCE_COMMIT')
+    if (-not [string]::IsNullOrWhiteSpace($expectedCommit) -and $head -ne $expectedCommit) {
+        throw "DEV source ($head) does not match expected commit ($expectedCommit). No services or ports were changed."
+    }
+}
+
+function Assert-StorefrontDevCheckout([string]$Path, [string]$Label) {
+    $defaultBranch = 'dev'
+    $branch = (@(& git -C $Path branch --show-current 2>$null) -join '').Trim()
+    if ($LASTEXITCODE -ne 0 -or $branch -ne $defaultBranch) {
+        throw "$Label must use its development branch '$defaultBranch' for DEV. Current branch: $(if ($branch) { $branch } else { 'detached HEAD' }). No services or ports were changed."
+    }
+    & git -C $Path fetch --quiet origin "${defaultBranch}:refs/remotes/origin/${defaultBranch}"
+    if ($LASTEXITCODE -ne 0) { throw "Could not refresh $Label origin/$defaultBranch; refusing stale DEV startup." }
+    $head = (@(& git -C $Path rev-parse HEAD 2>$null) -join '').Trim()
+    $remoteHead = (@(& git -C $Path rev-parse "origin/$defaultBranch" 2>$null) -join '').Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -ne $remoteHead) {
+        throw "$Label is not exactly synchronized with origin/$defaultBranch. Update it and retry. No services or ports were changed."
+    }
+}
+
 function Stop-PortListener([int]$Port) {
     $listeners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
     foreach ($ownerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
@@ -107,14 +178,16 @@ function Stop-DevelopmentProcesses([int[]]$Ports) {
     }
     # Killing only the listening reloader worker leaves its supervisor alive.
     # Its launcher command includes this checkout's per-run log path.
-    Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match 'run_dev\.py' -and $_.CommandLine -match '--port\s+4314' } |
-        ForEach-Object {
-            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)" -ErrorAction SilentlyContinue
-            if ($parent -and $parent.CommandLine -match [regex]::Escape($projectRoot) -and $parent.CommandLine -match 'run_dev\.py') {
-                Stop-FlipFlopProcessTree -ProcessId $parent.ProcessId
+    if ($Ports -contains 4311) {
+        Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match 'run_dev\.py' -and $_.CommandLine -match '--port\s+4311' } |
+            ForEach-Object {
+                $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)" -ErrorAction SilentlyContinue
+                if ($parent -and $parent.CommandLine -match [regex]::Escape($projectRoot) -and $parent.CommandLine -match 'run_dev\.py') {
+                    Stop-FlipFlopProcessTree -ProcessId $parent.ProcessId
+                }
             }
-        }
+    }
 }
 
 function Test-ListeningPort([int]$Port) {
@@ -166,6 +239,13 @@ function Get-OllamaServiceFailures {
     return $failures
 }
 
+function Get-PriorityGatewayInstanceCount([object[]]$Processes) {
+    # The supervisor and gateway child share the same command line; count the
+    # root process once, along with any additional independent gateway roots.
+    $gatewayIds = @($Processes | ForEach-Object { $_.ProcessId })
+    return @($Processes | Where-Object { $_.ParentProcessId -notin $gatewayIds }).Count
+}
+
 function Ensure-OllamaPriorityGateway {
     if ($NoOllamaGateway) {
         Write-Host '[SKIP] Ollama priority gateway check disabled.' -ForegroundColor Yellow
@@ -176,10 +256,11 @@ function Ensure-OllamaPriorityGateway {
     $gatewayProcesses = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $_.CommandLine -match '(?i)ollama-priority-gateway[\\/]server\.py'
     })
-    $duplicateOrMissingGateway = $gatewayProcesses.Count -ne 1
+    $gatewayInstances = Get-PriorityGatewayInstanceCount $gatewayProcesses
+    $duplicateOrMissingGateway = $gatewayInstances -ne 1
     $needsRestart = $failures.Count -gt 0 -or $duplicateOrMissingGateway
     if ($needsRestart) {
-        $reason = if ($duplicateOrMissingGateway) { "gateway process count: $($gatewayProcesses.Count)" } else { "unhealthy services: $($failures -join ', ')" }
+        $reason = if ($duplicateOrMissingGateway) { "gateway service instances: $gatewayInstances" } else { "unhealthy services: $($failures -join ', ')" }
         Write-Host "[*] Starting/reconfiguring Ollama for four concurrent requests ($reason)..." -ForegroundColor Cyan
         & (Join-Path $projectRoot 'services\ollama-priority-gateway\start-prometheus-services.ps1') -ForceRestart
     }
@@ -237,7 +318,24 @@ function Start-DevelopmentServer {
     return @{ Name = $Name; Process = $process; Port = $Port; Color = $Color; LogFile = $logFile }
 }
 
+Assert-DevCheckout
+if (-not $NoFrontend) { Assert-StorefrontDevCheckout -Path $storefrontRoot -Label 'FlipFlop.shop storefront' }
 Assert-DevelopmentPrerequisites
+$sourceBranch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
+$sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'dev' } else { $sourceBranch }
+$sourceCommit = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) {
+    throw 'Could not determine the validated source commit for this DEV checkout.'
+}
+$sourceChanges = @(& git -C $projectRoot status --porcelain 2>$null)
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine whether the DEV source checkout has local changes.' }
+$sourceDirty = if ($sourceChanges.Count -gt 0) { 'true' } else { 'false' }
+$env:FLIPFLOP_SOURCE_COMMIT = $sourceCommit
+$env:FLIPFLOP_SOURCE_BRANCH = $sourceBranch
+$env:FLIPFLOP_SOURCE_DIRTY = $sourceDirty
+$env:NEXT_PUBLIC_SOURCE_COMMIT = $sourceCommit
+$env:NEXT_PUBLIC_SOURCE_BRANCH = $sourceBranch
+$env:NEXT_PUBLIC_SOURCE_DIRTY = $sourceDirty
 
 if ($CheckOnly) {
     Write-Host '[OK] Development launcher syntax and prerequisites are valid.' -ForegroundColor Green
@@ -260,7 +358,7 @@ Ensure-OllamaPriorityGateway
 New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
 
 $portsToClean = @()
-if (-not $NoBackend) { $portsToClean += 4314 }
+if (-not $NoBackend) { $portsToClean += 4311 }
 if (-not $NoAdmin) { $portsToClean += 4312 }
 if (-not $NoFrontend) { $portsToClean += 4313 }
 if ($GemRadarStandalone) { $portsToClean += 18000 }
@@ -271,9 +369,18 @@ Stop-DevelopmentProcesses -Ports $portsToClean
 $env:FLIPFLOP_RUNTIME_ENV = 'development'
 $env:EBAY_ENVIRONMENT = 'production'
 $env:EBAY_LISTING_ENVIRONMENT = 'sandbox'
-$env:AMAZON_SP_API_ENVIRONMENT = 'sandbox'
-$env:AMAZON_SP_API_ENDPOINT = 'https://sandbox.sellingpartnerapi-eu.amazon.com'
-$env:AMAZON_SP_API_SELLER_ID = 'SANDBOX_SELLER_ID'
+$amazonSpApiEnvironment = Get-ApiLocalEnvironmentValue 'AMAZON_SP_API_ENVIRONMENT'
+if ($amazonSpApiEnvironment -notin @('production', 'sandbox')) {
+    throw 'AMAZON_SP_API_ENVIRONMENT in flipflop-api/.env.local must be production or sandbox.'
+}
+$env:AMAZON_SP_API_ENVIRONMENT = $amazonSpApiEnvironment
+$env:AMAZON_SP_API_SELLER_ID = Get-ApiLocalEnvironmentValue 'AMAZON_SP_API_SELLER_ID'
+Remove-Item Env:AMAZON_SP_API_ENDPOINT -ErrorAction SilentlyContinue
+if ($amazonSpApiEnvironment -eq 'production') {
+    $env:AMAZON_SP_API_ENDPOINT = Get-ApiEnvironmentValue 'AMAZON_SP_API_ENDPOINT'
+} else {
+    Remove-Item Env:AMAZON_SP_API_SANDBOX_ENDPOINT -ErrorAction SilentlyContinue
+}
 if (-not $NoBackend) {
     foreach ($name in @(
         'AMAZON_SP_API_CLIENT_ID',
@@ -290,12 +397,15 @@ $env:OLLAMA_BASE_URL = $ollamaBaseUrl
 $env:OLLAMA_MODEL = $ollamaModel
 Warm-OllamaModel -BaseUrl $ollamaBaseUrl -Model $ollamaModel
 
+$sourceState = if ($sourceDirty -eq 'true') { 'dirty local DEV source' } else { 'clean DEV source' }
+Write-Host "[*] Starting source $($env:FLIPFLOP_SOURCE_BRANCH)@$sourceCommit ($sourceState)" -ForegroundColor Cyan
+
 $servers = @()
-$apiUrl = 'http://127.0.0.1:4314'
+$apiUrl = 'http://127.0.0.1:4311'
 
 if (-not $NoBackend) {
-    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"AMAZON_SP_API_ENVIRONMENT=sandbox`" && set `"AMAZON_SP_API_ENDPOINT=https://sandbox.sellingpartnerapi-eu.amazon.com`" && set `"AMAZON_SP_API_SELLER_ID=SANDBOX_SELLER_ID`" && set `"ADMIN_FRONTEND_URL=http://localhost:4312`" && set `"FRONTEND_URL=http://localhost:4313`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4314"
-    $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4314 -Color Yellow
+    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:4312`" && set `"FRONTEND_URL=http://localhost:4313`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
+    $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4311 -Color Yellow
 }
 
 if ($GemRadarStandalone) {
@@ -304,7 +414,7 @@ if ($GemRadarStandalone) {
 }
 
 if (-not $NoAdmin) {
-    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- -p 4312 -H 127.0.0.1"
+    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p 4312 -H 127.0.0.1"
     $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port 4312 -Color Green
 }
 
@@ -332,9 +442,11 @@ foreach ($server in $servers) {
 Write-Host "[INFO] DEV uses production marketplace reads, sandbox eBay listing writes, and Ollama gateway $ollamaBaseUrl (second priority: after production, before other apps)." -ForegroundColor Yellow
 Write-Host '[INFO] Press Ctrl+C to stop the development servers started here.' -ForegroundColor Gray
 
-$serverListeningState = @{}
+$serverFailureCounts = @{}
+$serverReportedDown = @{}
 foreach ($server in $servers) {
-    $serverListeningState[$server.Name] = Test-ListeningPort $server.Port
+    $serverFailureCounts[$server.Name] = 0
+    $serverReportedDown[$server.Name] = $false
 }
 
 try {
@@ -342,15 +454,23 @@ try {
         Start-Sleep -Seconds 5
         foreach ($server in $servers) {
             $isListening = Test-ListeningPort $server.Port
-            $wasListening = $serverListeningState[$server.Name]
 
-            if (-not $isListening -and $wasListening) {
-                Write-Host "[WARN] $($server.Name) is not listening; see $($server.LogFile)" -ForegroundColor Yellow
-            } elseif ($isListening -and -not $wasListening) {
-                Write-Host "[RUNNING] $($server.Name) is listening again at http://127.0.0.1:$($server.Port)" -ForegroundColor $server.Color
+            if ($isListening) {
+                $serverFailureCounts[$server.Name] = 0
+                if ($serverReportedDown[$server.Name]) {
+                    Write-Host "[RUNNING] $($server.Name) is listening again at http://127.0.0.1:$($server.Port)" -ForegroundColor $server.Color
+                    $serverReportedDown[$server.Name] = $false
+                }
+            } else {
+                $serverFailureCounts[$server.Name]++
+                # Transient reloads and host load can miss one or two loopback
+                # probes. Report an outage only after three consecutive misses
+                # across monitoring intervals (about 15 seconds).
+                if (-not $serverReportedDown[$server.Name] -and $serverFailureCounts[$server.Name] -ge 3) {
+                    Write-Host "[WARN] $($server.Name) has not accepted loopback connections for about 15 seconds; see $($server.LogFile)" -ForegroundColor Yellow
+                    $serverReportedDown[$server.Name] = $true
+                }
             }
-
-            $serverListeningState[$server.Name] = $isListening
         }
     }
 } finally {

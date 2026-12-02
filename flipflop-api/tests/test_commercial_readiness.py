@@ -10,7 +10,7 @@ from app.services.commercial_source_validation import ImportEntry, source_values
 from app.services.commercial_readiness import (catalogue_required_roles, catalogue_selected_roles,
     draft_errors, empty_draft, definition_hash)
 from app.services.commercial_quote_evidence import latest_listing_observations, supplier_identity
-from test_playbook_commercial_quote import policy_data
+from tests.test_playbook_commercial_quote import policy_data
 
 class ReadinessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -86,15 +86,12 @@ class ReadinessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ebay['supplier'], 'ebay')
         self.assertEqual(ebay['channel'], 'marketplace')
 
-    def test_royalcdkeys_digital_software_requires_its_exact_source_review(self):
-        source={**self.source,'source':'RoyalCDKeys',
-            'url':'https://royalcdkeys.com/en-gb/products/windows-11-pro-oem-cd-key',
+    def test_gamers_outlet_key_listing_does_not_require_a_licence_legal_review(self):
+        source={**self.source,'source':'Gamers Outlet',
+            'url':'https://www.gamers-outlet.net/en/buy-windows-11-pro-oem-cd-key',
             'item_gbp':'5.73','delivery_gbp':'0.00','delivery_working_days':0}
-        with self.assertRaises(HTTPException):
-            source_values(source,self.entry)
-
-        result=source_values({**source,'licence_source_reviewed':True},self.entry)
-        self.assertEqual(result['supplier'],'royalcdkeys')
+        result=source_values(source,self.entry)
+        self.assertEqual(result['supplier'],'gamers_outlet')
         self.assertEqual(result['channel'],'software')
         self.assertEqual(result['delivery_working_days'],0)
 

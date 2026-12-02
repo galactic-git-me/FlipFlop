@@ -5,8 +5,6 @@ Consumed by the theflipflop.shop storefront /ready-to-ship pages.
 from fastapi import APIRouter, Depends, HTTPException
 from pathlib import Path
 from urllib.parse import quote
-from html import escape
-import json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -18,6 +16,7 @@ from app.models.cx_document import CXDocument, CXDocumentType, CXDocumentStatus
 from app.models.capture_3d import Capture3DAsset, Capture3DStatus
 from app.services.product_software import software_profile_for_product
 from app.services.software_catalogue import SOFTWARE_CATALOGUE
+from app.services.public_product_data import public_build_spec
 
 router = APIRouter(prefix="/public", tags=["public-products"])
 
@@ -25,7 +24,8 @@ router = APIRouter(prefix="/public", tags=["public-products"])
 # RESERVED/SOLD/WITHDRAWN/DRAFT must never appear as available — a sold
 # machine must not remain falsely listed.
 _AVAILABLE = (ProductStatus.LISTED,)
-_BUILD_ASSETS_ROOT = Path(__file__).resolve().parents[3] / "builds"
+from app.services.build_asset_paths import build_assets_root
+_BUILD_ASSETS_ROOT = build_assets_root()
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 
 
@@ -106,24 +106,8 @@ def _build_asset_pack(
     # in the pack. This is the canonical portal; image cards remain available
     # as a backwards-compatible fallback for older clients.
     specifications_html = build_dir / "Specifications" / "specifications.html"
-    if not specifications_html.exists():
-        rows = []
-        for key, value in (item_specifics or {}).items():
-            rows.append(f"<tr><th>{escape(str(key))}</th><td>{escape(str(value))}</td></tr>")
-        if not rows:
-            for key, value in (spec or {}).items():
-                rows.append(f"<tr><th>{escape(str(key))}</th><td>{escape(json.dumps(value) if isinstance(value, (dict, list)) else str(value))}</td></tr>")
-        specifications_html.parent.mkdir(parents=True, exist_ok=True)
-        specifications_html.write_text(
-            "<!doctype html><html><head><meta charset='utf-8'><title>"
-            + escape(build_name or "Build specifications")
-            + "</title><style>body{margin:0;padding:32px;background:#0d1015;color:#f5f7fa;font:16px Arial,sans-serif}h1{color:#b7f36a}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:14px;border-bottom:1px solid #26354a}th{color:#ff9a4d;width:35%}td{color:#b9d7ff}</style></head><body><h1>"
-            + escape(build_name or "Build specifications")
-            + "</h1><table>"
-            + "".join(rows)
-            + "</table></body></html>",
-            encoding="utf-8",
-        )
+    # Public reads must not create files or fail when the media disk is full.
+    # Missing HTML documents use the existing image-card fallback.
     if specifications_html.is_file():
         pack["specifications_html"] = {"url": url_for(specifications_html), "title": "Full specifications"}
 
@@ -260,13 +244,18 @@ async def public_product_detail(product_id: int, db: AsyncSession = Depends(get_
                 "ar_ready": cap.ar_ready,
             }
 
+    from app.services.customer_commitments import product_customer_policies, return_window_days
+    from app.services.google_merchant_api import merchant_condition
+    condition = merchant_condition(manual_build.ebay_condition) if manual_build else None
     return {
         **_summary_payload(product),
+        "condition": condition.lower() if condition else None,
+        "return_window_days": return_window_days(manual_build),
         "build_id": product.build.manual_build_id if product.build else product.id,
         "build_name": manual_build.name if manual_build and manual_build.name else product.title,
         "description": product.description,
         "playbook_fit": playbook_fit,
-        "spec": build_spec,
+        "spec": public_build_spec(build_spec),
         "item_specifics": item_specifics,
         "platform_category": platform_category,
         # Measured results only — never presented alongside estimates.
@@ -279,15 +268,10 @@ async def public_product_detail(product_id: int, db: AsyncSession = Depends(get_
             build_spec,
             item_specifics,
         ),
-        "customer_policies": {
-            "returns": "30-day returns. For a change of mind, the customer pays return postage; faulty or misdescribed goods are returned at FlipFlop's cost. Statutory rights are unaffected.",
-            "warranty": "UK statutory consumer rights apply. Any remaining transferable manufacturer warranty is identified with the build; no unsupported manufacturer cover is implied.",
-            "delivery": "Ready-to-ship PCs are dispatched after 1 working day handling, with an estimated 1–2 working day tracked delivery window.",
-            "support": "Direct setup, troubleshooting and upgrade support is available through the personalised owner portal.",
-        },
+        "customer_policies": product_customer_policies(product, manual_build),
         "software_options": {
             "profile": await software_profile_for_product(db, product),
             "apps": SOFTWARE_CATALOGUE,
         },
-        "faqs": product.selected_faqs or [],
+        "faqs": [{**faq, "answer": product_customer_policies(product, manual_build)["returns"]} if faq.get("id") == "returns" else faq for faq in (product.selected_faqs or [])],
     }

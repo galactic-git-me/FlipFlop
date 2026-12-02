@@ -45,24 +45,39 @@ def approved_model_photos(variant) -> list[str]:
     return media_urls(images)
 
 
-async def final_assets_by_variant(db, variants: list[CatalogueVariant]) -> dict[int, Component3DAsset]:
-    """Return approved family models; cases retain exact listing/photo matching."""
+async def final_assets_by_variant(db, variants: list[CatalogueVariant], *,
+        allow_pending_review: bool = False) -> dict[int, Component3DAsset]:
+    """Return approved family models; cases retain exact listing/photo matching.
+
+    Playbook proposal review may inspect a pending catalogue variant so it can
+    verify its approved model before proposal approval activates that variant.
+    Public catalogue callers keep the default active-only behavior.
+    """
     if not variants:
         return {}
     # Family lookup needs identity only. Loading complete listings once per
     # variant duplicates large source captures across the whole catalogue.
-    aliases = (await db.execute(select(CatalogueVariant.id, Listing.id, Listing.title,
-        PlaybookSlot.slot_type, Listing.raw_specs['catalogue_deleted'])
-        .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
-        .join(Listing, Listing.id == CatalogueVariant.listing_id))).all()
-    keys = {variant_id: media_key(category, title, listing_id)
-        for variant_id, listing_id, title, category, deleted in aliases if not deleted}
+    variant_ids = {variant.id for variant in variants}
     assets = (await db.execute(select(Component3DAsset).where(
         Component3DAsset.status == Component3DAssetStatus.FINAL,
         Component3DAsset.is_active.is_(True),
         Component3DAsset.glb_ref.is_not(None),
     ).order_by(Component3DAsset.version.desc(), Component3DAsset.id.desc()))).scalars().all()
-    by_key = {}
+    # Family lookup needs identity only. Query the requested variants plus
+    # owners of retained legacy assets so a family model remains available
+    # when its owner is outside this response's variant subset.
+    identity_ids = variant_ids | {
+        asset.subject_id for asset in assets
+        if asset.subject_type == AssetSubjectType.VARIANT and asset.subject_id is not None
+    }
+    aliases = (await db.execute(select(CatalogueVariant.id, Listing.id, Listing.title,
+        PlaybookSlot.slot_type, Listing.raw_specs['catalogue_deleted'])
+        .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
+        .join(Listing, Listing.id == CatalogueVariant.listing_id)
+        .where(CatalogueVariant.id.in_(identity_ids)))).all()
+    keys = {variant_id: media_key(category, title, listing_id)
+        for variant_id, listing_id, title, category, deleted in aliases if not deleted}
+    by_key: dict[tuple[str, str], list[Component3DAsset]] = {}
     # Explicit family assets take precedence over retained legacy product assets.
     assets.sort(key=lambda a: a.subject_type != AssetSubjectType.CATEGORY_GENERIC)
     for asset in assets:
@@ -71,9 +86,10 @@ async def final_assets_by_variant(db, variants: list[CatalogueVariant]) -> dict[
         if key and not key[1].endswith("_unclassified"):
             by_key.setdefault(key, []).append(asset)
     result = {}
+    allowed_statuses = {"active", "pending_review"} if allow_pending_review else {"active"}
     for variant in variants:
         key = keys.get(variant.id)
-        if variant.status != "active" or not key:
+        if variant.status not in allowed_statuses or not key:
             continue
         candidates = by_key.get(key, [])
         if key[0] == "case":

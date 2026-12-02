@@ -39,7 +39,7 @@ def test_product_input_uses_saved_price_public_page_and_selected_images(build, m
     attrs = payload["productAttributes"]
     assert payload["offerId"] == "FF-BUILD-2"
     assert attrs["price"] == {"amountMicros": "1400000000", "currencyCode": "GBP"}
-    assert attrs["link"] == "https://www.theflipflop.shop/builds/42"
+    assert attrs["link"] == "https://www.theflipflop.shop/ready-to-ship/42"
     assert attrs["condition"] == "USED"
     assert attrs["description"] == "Built and tested."
     assert attrs["imageLink"] == "https://cdn.theflipflop.shop/hero-2.jpg"

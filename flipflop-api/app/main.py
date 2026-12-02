@@ -2,6 +2,7 @@ import structlog
 import asyncio
 import os
 import re
+import subprocess
 import sys
 import threading
 
@@ -39,7 +40,10 @@ from app.api import listings, flips, parts, sources, chat, config, swarms, inven
 from app.api import intel, settings_router, debug, logs as logs_api, playbooks, demand, manual_submit, schedule, search_telemetry, source_search_terms, price_evidence, recommendations, commerce_intelligence, upgrades
 from app.api import alerts, reselling, ebay_listings, favourites
 from app.api import email_events
+from app.api import live_builds
 from app.api import cross_listing
+from app.api import browser_listing_jobs
+from app.api import pricewatch
 from app.api import price_alerts
 from app.api import cases_bulk_import
 from app.routes.cases import router as cases_router
@@ -66,6 +70,7 @@ from app.api.configurator_admin import router as configurator_admin_router
 from app.api.public_catalogue import router as public_catalogue_router
 from app.api.public_configurator import router as public_configurator_router
 from app.api.public_studio import router as public_studio_router
+from app.api.pc_parts_compatibility import router as pc_parts_compatibility_router
 from app.api.public_support import router as public_support_router
 
 
@@ -574,6 +579,7 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS relist_enabled_default BOOLEAN DEFAULT TRUE",
             "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS storefront_trust_messages JSON DEFAULT '[]'",
             "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS storefront_trust_message_seconds INTEGER DEFAULT 6",
+            "ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS approved_vendors JSON NOT NULL DEFAULT '[\"eBay UK\",\"Amazon UK\",\"AWD-IT\",\"Overclockers UK\",\"Scan\",\"Computer Orbit\",\"Bargain Hardware\",\"Newegg UK\",\"Ebuyer\",\"Very\",\"Vinted\",\"AliExpress\",\"PCPartPicker UK\",\"Google Shopping\",\"Currys\",\"Tesco\",\"CCL\",\"Box.co.uk\",\"Corsair UK\",\"Joybuy UK\",\"CPC Farnell\",\"CeX\"]'",
             "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS recreate_enabled BOOLEAN DEFAULT FALSE",
             "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS recreate_interval_days INTEGER",
             "ALTER TABLE channel_listings ADD COLUMN IF NOT EXISTS next_recreate_at TIMESTAMP",
@@ -702,11 +708,15 @@ async def _queue_unevaluated_gems():
         log.warning("startup.gem_queue_backfill_failed", error=str(exc))
 
 
+_docs_enabled = settings.app_env.strip().casefold() in {"dev", "development", "test", "testing"}
 app = FastAPI(
     title="PC Flip Profit Maximizer API",
     version="5.0.0",
     description="AI-powered PC flipping intelligence platform",
     lifespan=lifespan,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
 # Locally-stored build photos / branded cards (spec card, registration plate).
@@ -808,7 +818,11 @@ app.include_router(facebook_router, prefix="/api")
 app.include_router(build_wizard_router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
 app.include_router(email_events.router, prefix="/api")
+app.include_router(live_builds.router, prefix="/api")
+app.include_router(pricewatch.router, prefix="/api")
 app.include_router(cross_listing.router, prefix="/api")
+app.include_router(browser_listing_jobs.router, prefix="/api")
+app.include_router(browser_listing_jobs.worker_router, prefix="/api")
 app.include_router(price_alerts.router, prefix="/api")
 app.include_router(favourites.router, prefix="/api")
 app.include_router(reselling.router, prefix="/api")
@@ -830,6 +844,7 @@ app.include_router(configurator_admin_router, prefix="/api")
 app.include_router(public_catalogue_router, prefix="/api")
 app.include_router(public_configurator_router, prefix="/api")
 app.include_router(public_studio_router, prefix="/api")
+app.include_router(pc_parts_compatibility_router, prefix="/api")
 app.include_router(public_support_router, prefix="/api")
 app.include_router(public_products_router, prefix="/api")
 app.include_router(public_showcase_router, prefix="/api")
@@ -865,13 +880,8 @@ app.include_router(gems_router)
 # precedence; model files are served from the non-overlapping build asset path.
 # In Docker the compose file mounts the repository's builds directory at
 # `/builds`; on the Windows checkout it lives beside `flipflop-api`.
-_build_asset_candidates = [
-    Path(os.environ["BUILD_ASSETS_DIR"]) if os.environ.get("BUILD_ASSETS_DIR") else None,
-    Path("/builds"),
-    _app_dir.parent / "builds",
-    _app_dir.parent.parent / "builds",
-]
-_builds_dir = next((path for path in _build_asset_candidates if path and path.is_dir()), _app_dir.parent.parent.parent / "builds")
+from app.services.build_asset_paths import build_assets_root
+_builds_dir = build_assets_root()
 _builds_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/api/builds", StaticFiles(directory=str(_builds_dir)), name="build-assets")
 
@@ -879,11 +889,45 @@ app.mount("/api/builds", StaticFiles(directory=str(_builds_dir)), name="build-as
 _startup_time: datetime = datetime.now(timezone.utc)
 
 
+def _source_metadata() -> dict[str, str | bool]:
+    metadata: dict[str, str | bool] = {
+        "source_commit": os.getenv("FLIPFLOP_SOURCE_COMMIT", "unknown"),
+        "source_branch": os.getenv("FLIPFLOP_SOURCE_BRANCH", "unknown"),
+        "source_dirty": os.getenv("FLIPFLOP_SOURCE_DIRTY", "false").lower() == "true",
+    }
+    if os.getenv("FLIPFLOP_RUNTIME_ENV") != "development":
+        return metadata
+
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        def git(*args: str, check: bool = True) -> str:
+            result = subprocess.run(
+                ["git", "-C", str(repo_root), *args],
+                check=check,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            return result.stdout.strip()
+
+        metadata["source_commit"] = git("rev-parse", "HEAD")
+        metadata["source_branch"] = (
+            git("symbolic-ref", "--short", "-q", "HEAD", check=False)
+            or os.getenv("FLIPFLOP_SOURCE_BRANCH", "detached")
+        )
+        metadata["source_dirty"] = bool(git("status", "--porcelain"))
+    except (OSError, subprocess.SubprocessError):
+        # Preserve launch-time metadata if Git is unavailable during reload.
+        pass
+    return metadata
+
+
 @app.get("/health")
 async def health():
     return {
         "status": "ok",
         "version": "5.0.0",
+        **_source_metadata(),
         "app_env": settings.app_env,
         "web_only": settings.web_only,
         "provider_modes": {
@@ -893,6 +937,59 @@ async def health():
             "stripe": "test" if settings.stripe_secret_key.startswith("sk_test_") else "live" if settings.stripe_secret_key.startswith("sk_live_") else "unconfigured",
         },
         "started_at": _startup_time.isoformat(),
+    }
+
+
+@app.get("/health/live")
+@app.get("/api/health/live")
+async def liveness():
+    """Cheap process liveness probe; deliberately avoids DB and git calls."""
+    return {"ok": True, "service": "api", "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/health/database")
+@app.get("/api/health/database")
+async def database_liveness():
+    """Check an actual database round trip for the admin service indicator."""
+    from fastapi import HTTPException
+
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        log.warning("health.database_probe_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Database health check failed") from exc
+    return {"ok": True, "service": "database", "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/health/shop")
+@app.get("/api/health/shop")
+async def storefront_liveness():
+    """Probe the storefront over HTTP so the admin can read a real status."""
+    import httpx
+    from fastapi import HTTPException
+
+    if settings.app_env.strip().casefold() in {"dev", "development"}:
+        storefront_url = "http://127.0.0.1:4313/"
+    else:
+        storefront_url = settings.google_merchant_store_url.rstrip("/") + "/"
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(3.5, connect=1.5),
+            follow_redirects=True,
+        ) as client:
+            response = await client.get(storefront_url)
+            response.raise_for_status()
+    except (httpx.HTTPError, ValueError) as exc:
+        log.warning("health.shop_probe_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Storefront health check failed") from exc
+
+    return {
+        "ok": True,
+        "service": "shop",
+        "status_code": response.status_code,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
 

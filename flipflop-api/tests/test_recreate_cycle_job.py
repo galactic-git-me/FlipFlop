@@ -13,18 +13,27 @@ from sqlalchemy import select
 
 from app.database import AsyncSessionLocal
 from app.models.flip import Flip, FlipStage
-from app.models.flip_intelligence import FlipIntelligence
 from app.models.listing import Listing
+from app.models.app_settings import AppSettings
 from app.workers.recreate_cycle import run_deferred_publish_job, run_recreate_cycle_job
 from app.workers.markdown_event import run_markdown_event_scan_job
+from app.services import ebay_oauth
+
+
+@pytest.fixture(autouse=True)
+def _disable_seller_token_lookup(monkeypatch):
+    async def no_token(_db):
+        return None
+
+    monkeypatch.setattr(ebay_oauth, "get_valid_access_token", no_token)
 
 
 @pytest.fixture(autouse=True)
 async def _clean_tables():
     async with AsyncSessionLocal() as db:
-        await db.execute(FlipIntelligence.__table__.delete())
         await db.execute(Flip.__table__.delete())
         await db.execute(Listing.__table__.delete())
+        await db.execute(AppSettings.__table__.delete())
         await db.commit()
     yield
 
@@ -40,10 +49,7 @@ async def _make_listing(db) -> int:
     return listing.id
 
 
-async def test_deferred_publish_skips_without_seller_token_but_still_reschedules_check(monkeypatch):
-    from app.services import ebay_oauth
-    from unittest.mock import AsyncMock
-    monkeypatch.setattr(ebay_oauth, "get_valid_access_token", AsyncMock(return_value=None))
+async def test_deferred_publish_skips_without_seller_token_but_still_reschedules_check():
     async with AsyncSessionLocal() as db:
         listing_id = await _make_listing(db)
         flip = Flip(
@@ -65,10 +71,7 @@ async def test_deferred_publish_skips_without_seller_token_but_still_reschedules
         assert refreshed.listed_at is None  # not marked listed since it never actually posted
 
 
-async def test_recreate_cycle_advances_state_without_seller_token(monkeypatch):
-    from app.services import ebay_oauth
-    from unittest.mock import AsyncMock
-    monkeypatch.setattr(ebay_oauth, "get_valid_access_token", AsyncMock(return_value=None))
+async def test_recreate_cycle_advances_state_without_seller_token():
     async with AsyncSessionLocal() as db:
         listing_id = await _make_listing(db)
         flip = Flip(

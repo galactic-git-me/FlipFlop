@@ -16,9 +16,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import structlog
-from fastapi import APIRouter, Depends, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import String, any_, bindparam, func, select, text, update
+from sqlalchemy import String, any_, bindparam, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +79,7 @@ from app.services.submission_queue_service import SubmissionQueueService
 from app.services.hardware_performance import enrich_listing_performance, load_benchmark_context
 from app.services.product_reviews import aggregate_cpk_reviews
 from app.services.amazon_bestsellers import bestseller_item_matches_category
+from app.services.playbook_extension import bestseller_tags_for_cpks
 
 router = APIRouter(prefix="/gem-radar", tags=["gem-radar"])
 
@@ -86,8 +88,69 @@ _GEM_SPOTLIGHT_CACHE: dict[str, tuple[float, dict]] = {}
 
 @router.get('/playbook-market-searches')
 async def playbook_market_searches(db:AsyncSession=Depends(get_db), _:None=Depends(require_operator)):
-    from app.services.playbook_extension import searches
-    return await searches(db)
+    from app.services.playbook_extension import search_feed
+    return await search_feed(db)
+
+
+@router.get('/ebay-item-details')
+async def ebay_item_details(
+    item_id: str = Query(..., pattern=r'^\d{9,15}$'),
+    variation_id: str | None = Query(default=None, max_length=40, pattern=r'^[A-Za-z0-9_-]+$'),
+    _: None = Depends(require_operator),
+):
+    """Capture eBay item details through the official Browse API."""
+    from app.services.ebay_product_details import EbayBrowseDetailsError, fetch_ebay_item_details
+    from app.services.proxy import apply_httpx_proxy
+
+    try:
+        async with httpx.AsyncClient(**apply_httpx_proxy({"timeout": 20, "follow_redirects": False})) as client:
+            return await fetch_ebay_item_details(client, item_id, variation_id)
+    except EbayBrowseDetailsError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+
+@router.get('/amazon-item-details')
+async def amazon_item_details(
+    asin: str = Query(..., pattern=r'^[A-Za-z0-9]{10}$'),
+    _: None = Depends(require_operator),
+):
+    """Capture Amazon technical details through SP-API Catalog Items."""
+    from app.services.amazon_product_details import fetch_amazon_item_details
+    from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
+
+    try:
+        return await fetch_amazon_item_details(AmazonSPAPI(), asin.upper())
+    except AmazonSPAPIError as error:
+        raise HTTPException(status_code=error.status_code or 502, detail=str(error)) from error
+
+
+@router.get('/amazon-search')
+async def amazon_search(
+    query: str = Query(..., min_length=1, max_length=200),
+    page_token: str | None = Query(default=None, max_length=4000),
+    _: None = Depends(require_operator),
+):
+    """Capture Amazon catalog matches and new consumer offer prices via SP-API."""
+    from app.services.amazon_catalog_search import search_amazon_catalog_with_offers
+    from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
+
+    try:
+        return await search_amazon_catalog_with_offers(AmazonSPAPI(), query, page_token=page_token)
+    except AmazonSPAPIError as error:
+        # Keep the failure actionable without returning Amazon's raw response,
+        # headers, request IDs, or token-exchange material.
+        safe = error.safe_diagnostics()
+        status = safe.get("statusCode") or error.status_code or 502
+        messages = [
+            ": ".join(part for part in (row.get("code"), row.get("message"), row.get("details")) if part)
+            for row in safe.get("errors", [])
+        ]
+        detail = str(error)[:300]
+        if messages:
+            detail += " " + " | ".join(messages)[:650]
+        if error.status_code == 403:
+            detail = f"{detail} Verify Product Listing role authorization for Catalog Items and Pricing role authorization for offer prices."
+        raise HTTPException(status_code=status, detail=detail[:900]) from error
 
 
 from pydantic import Field
@@ -331,20 +394,14 @@ async def _score_listings_concurrently(
     return [r for r in results if r is not None]
 
 
-# Extension status tracking (ephemeral, in-memory)
-class _ExtensionState(BaseModel):
-    state: Literal["idle", "scanning", "error"]
-    lastScan: datetime | None = None
-    searchesCompleted: int = 0
-    error: str | None = None
-
-
-_extension_status = _ExtensionState(state="idle")
+_extension_status_by_environment: dict[str, "ExtensionStatusResponse"] = {}
 
 
 @router.get("/health")
-async def health() -> dict[str, bool]:
-    return {"ok": True}
+async def health() -> dict[str, object]:
+    from app.services.runtime_heartbeats import worker_heartbeat_status
+
+    return worker_heartbeat_status("gem-radar-queue")
 
 
 @router.get("/pipeline-status")
@@ -679,7 +736,17 @@ _MOBILE_CPU_SUFFIX_RE = re.compile(r"\b(?:i[3579]|ryzen\s*[3579])-?\s*\d{3,5}[a-
 #   - CPU: Ryzen 3000-series+ (Zen2, 2019) or Intel 10th-gen+ (Comet Lake, 2020).
 #   - GPU: GeForce RTX-series or GTX 16-series, or Radeon RX 5000-series+.
 #     Excludes GTX 10-series and older, RX 500-series and older.
-_MODERN_MOBO_SOCKET_RE = re.compile(r"\b(?:am4|am5|lga\s*1200|lga\s*1700|lga\s*1851)\b", re.IGNORECASE)
+# Many motherboard bundles name the chipset/model rather than the CPU socket.
+# Recognise chipsets on the same supported desktop platforms so current boards
+# such as Z790 are not hidden merely because "LGA1700" is absent from the title.
+_MODERN_MOBO_SOCKET_RE = re.compile(
+    r"\b(?:am4|am5|lga\s*1200|lga\s*1700|lga\s*1851|"
+    r"a320|b350|x370|b450|x470|a520|b550|x570|"
+    r"a620|b650e?|x670e?|b840|b850|x870e?|"
+    r"h410|b460|h470|z490|h510|b560|h570|z590|"
+    r"h610|b660|h670|z690|b760|h770|z790|h810|b860|z890)\b",
+    re.IGNORECASE,
+)
 _MODERN_CPU_RE = re.compile(
     r"\bryzen\s*[3579]\s*[1-9]\d{2,3}[x]?\b|i[357](?:\s+Core)?[\s-]*[8-9][0-9]{3}|i9(?:\s+Core)?[\s-]*[89][0-9]{3}|i[3579](?:\s+Core)?[\s-]*1[0-9]{3}", re.IGNORECASE
 )
@@ -719,10 +786,8 @@ def _is_current_gen(title: str, category: str) -> bool:
 
 
 def _is_current_gen_ram(title: str) -> bool:
-    """RAM specifically: require DDR5 — DDR3/DDR4 kits routinely show up
-    with huge deal_score gaps (they're genuinely cheap relative to their
-    original price) but nobody building a current PC wants DDR3."""
-    return "ddr5" in title.lower()
+    """Accept DDR4 and DDR5 equally; generation does not change Gem ranking."""
+    return bool(re.search(r"\bddr[45]\b", title, re.IGNORECASE))
 
 
 def _is_damaged(title: str) -> bool:
@@ -750,7 +815,7 @@ async def _fetch_best_gem(db: AsyncSession, since, require_modern: bool = False)
     via is_likely_accessory.
 
     require_modern additionally excludes laptop/mobile parts, display-less
-    datacenter GPUs, and (for RAM) anything that isn't DDR5 — see
+    datacenter GPUs, and (for RAM) anything outside DDR4/DDR5 — see
     _is_desktop_appropriate/_is_current_gen_ram. Walks candidates in
     deal_score order and returns the first one that actually qualifies,
     rather than a single top-1 query, since the disqualifying signals live
@@ -2268,6 +2333,11 @@ async def _fetch_best_gem_for_category(
             # Priority 1: Blocking filters (reject immediately)
             if not _has_valid_category(candidate.category):  # Malformed or unknown
                 continue
+            resolved_category = identity_mod.resolve_identity(
+                candidate.title, delivered_price=candidate.delivered_price
+            ).category
+            if resolved_category and resolved_category != category:
+                continue
             if _is_server_hardware(candidate.title, candidate.category):  # Server/professional
                 continue
             if _is_complete_system(candidate.title):  # Prebuilt systems
@@ -2338,6 +2408,7 @@ async def _fetch_best_gem_for_category(
         "id": best.id,
         "title": best.title,
         "price": best.delivered_price,
+        "market_median_price": best.market_median_price,
         "seller": best.seller_name,
         "condition": best.condition,
         "url": usable_listing_url(best.url, best.listing_id, best.source, best.title),
@@ -2350,7 +2421,98 @@ async def _fetch_best_gem_for_category(
     }
 
 
-async def _gem_spotlight_candidates(db: AsyncSession, category: str, actionable_ids: set[str], benchmark_context=None) -> list[dict]:
+def _is_motherboard_bundle_gem(title: str) -> bool:
+    """Require an actual motherboard + CPU/RAM bundle, not a support kit or compatibility claim."""
+    lowered = title.casefold()
+    has_motherboard = any(term in lowered for term in ("motherboard", "mainboard", "mobo"))
+    has_bundle_label = re.search(r"\b(?:bundle|combo)\b", lowered) is not None
+    has_cpu = re.search(
+        r"\b(?:ryzen\s+[3579]|core\s+i[3579]|i[3579]-\d{4,5}|xeon\s+[a-z0-9-]+)\b",
+        lowered,
+    ) is not None
+    has_memory = re.search(
+        r"\b(?:\d{1,3}\s?gb\s+(?:ddr[45]\s+)?(?:ram|memory)|ddr[45]\s+(?:ram|memory))\b",
+        lowered,
+    ) is not None
+    return has_motherboard and has_bundle_label and (has_cpu or has_memory)
+
+
+async def _fetch_best_motherboard_bundle_gem(
+    db: AsyncSession,
+    actionable_ids: set[str],
+) -> dict | None:
+    """Find the best current, image-backed motherboard bundle that passes Gem safety filters."""
+    from app.services.curated_media import media_urls
+
+    if not actionable_ids:
+        return None
+    active_ids_param = bindparam("actionable_ids", type_=ARRAY(String()))
+    result = await db.execute(
+        select(GemRadarScoredListing)
+        .where(
+            GemRadarScoredListing.listing_id == any_(active_ids_param),
+            GemRadarScoredListing.listing_observed_at >= datetime.min,
+            GemRadarScoredListing.category == "motherboard",
+            GemRadarScoredListing.classification.in_(("GEM", "SUPER_GEM")),
+            or_(
+                GemRadarScoredListing.title.ilike("%motherboard%"),
+                GemRadarScoredListing.title.ilike("%mainboard%"),
+                GemRadarScoredListing.title.ilike("%mobo%"),
+            ),
+            or_(
+                GemRadarScoredListing.title.ilike("%bundle%"),
+                GemRadarScoredListing.title.ilike("%combo%"),
+            ),
+        )
+        .order_by(GemRadarScoredListing.deal_score.desc())
+        .limit(100),
+        {"actionable_ids": list(actionable_ids)},
+    )
+    for candidate in result.scalars():
+        if not _is_motherboard_bundle_gem(candidate.title):
+            continue
+        if (
+            not _is_current_gen(candidate.title, "motherboard")
+            or _is_damaged(candidate.title)
+            or _is_obsolete_socket(candidate.title, candidate.delivered_price)
+            or not _is_reasonable_price("motherboard", candidate.delivered_price)
+            or _is_server_hardware(candidate.title, "motherboard")
+            or _is_complete_system(candidate.title)
+            or _is_component_price_anomaly("motherboard", candidate.title, candidate.delivered_price)
+            or _is_price_misaligned_to_market(
+                candidate.delivered_price, candidate.market_new_price, candidate.market_used_price
+            )
+        ):
+            continue
+        images = media_urls([candidate.image_url, *(candidate.image_urls or [])])
+        if not images:
+            continue
+        return {
+            "id": candidate.id,
+            "title": candidate.title,
+            "price": candidate.delivered_price,
+            "market_median_price": candidate.market_median_price,
+            "seller": candidate.seller_name,
+            "condition": candidate.condition,
+            "url": usable_listing_url(candidate.url, candidate.listing_id, candidate.source, candidate.title),
+            "image_url": images[0],
+            "image_urls": images,
+            "deal_score": candidate.deal_score,
+            "classification": candidate.classification,
+            "category": "bundle",
+            "cpu": None,
+        }
+    return None
+
+
+async def _gem_spotlight_candidates(
+    db: AsyncSession,
+    category: str,
+    actionable_ids: set[str],
+    benchmark_context=None,
+    *,
+    preserve_full_pool: bool = False,
+) -> list[dict]:
     """Return a bounded, image-ready candidate pool covering all five build objectives."""
     from app.services.curated_media import media_urls
 
@@ -2381,6 +2543,11 @@ async def _gem_spotlight_candidates(db: AsyncSession, category: str, actionable_
     for row in candidate_rows.values():
         if not media_urls([row.image_url, *(row.image_urls or [])]):
             continue
+        resolved_category = identity_mod.resolve_identity(
+            row.title, delivered_price=row.delivered_price
+        ).category
+        if resolved_category and resolved_category != category:
+            continue
         if (not _has_valid_category(category) or _is_server_hardware(row.title, category)
                 or _is_complete_system(row.title) or _is_bundled_components(row.title)
                 or _is_obsolete_socket(row.title, row.delivered_price) or _is_damaged(row.title)
@@ -2410,21 +2577,29 @@ async def _gem_spotlight_candidates(db: AsyncSession, category: str, actionable_
         cpu_match = re.search(r'(Intel|AMD)\s+(?:Core\s+)?(?:i[3-9]|Ryzen\s+[3-9]|[A-Z]+\s+\d+)[^\s]*', row.title, re.IGNORECASE) if category == "cpu" else None
         popularity_score = float(row.desirability_score or 0) + float(row.liquidity_score or 0)
         popularity_score += float(row.watch_count or 0) + float(row.bid_count or 0)
-        candidates.append({"id": row.id, "title": row.title, "category": category,
+        candidates.append({"id": row.id, "listing_id": row.listing_id, "title": row.title, "category": category,
             "classification": row.classification, "deal_score": float(row.deal_score or 0),
             "price": float(row.delivered_price), "image_url": media_urls([row.image_url, *(row.image_urls or [])])[0],
             "url": usable_listing_url(row.url, row.listing_id, row.source, row.title),
-            "seller": row.seller_name, "condition": row.condition,
+            "seller": row.seller_name, "condition": row.condition, "source": row.source,
             "cpu": cpu_match.group(0) if cpu_match else None,
-            "market_reference": reference_price, "expected_profit": expected_profit,
+            "market_reference": reference_price,
+            "market_median_price": float(row.market_median_price) if row.market_median_price is not None else None,
+            "expected_profit": expected_profit,
             "performance_percentile": performance_percentile,
-            "desirability_score": float(row.desirability_score or 0),
+            "desirability_score": float(row.desirability_score) if row.desirability_score is not None else None,
+            "liquidity_score": float(row.liquidity_score) if row.liquidity_score is not None else None,
             "sell_through_rate_pct": float(row.sell_through_rate_pct or 0),
             "watch_count": int(row.watch_count or 0), "bid_count": int(row.bid_count or 0),
             "popularity_score": popularity_score})
 
     if not candidates:
         return []
+    # Platform builds need the reviewed-fact compatibility filter to see
+    # candidates before global objective cutoffs remove lower-ranked items.
+    if preserve_full_pool:
+        return candidates
+
     selected: dict[int, dict] = {}
     rankings = (
         sorted(candidates, key=lambda item: item["deal_score"], reverse=True)[:8],
@@ -2438,19 +2613,29 @@ async def _gem_spotlight_candidates(db: AsyncSession, category: str, actionable_
     return list(selected.values())
 
 
-async def get_gem_spotlight(db: AsyncSession, actionable_ids: set[str] | None = None) -> dict:
+async def get_gem_spotlight(db: AsyncSession, actionable_ids: set[str] | None = None,
+                            platform: str | None = None) -> dict:
     """Select five objective-ranked Gem builds without running compatibility checks."""
     from app.services.hardware_performance import load_benchmark_context
 
     all_categories = ("motherboard", "cpu", "cooler", "ram", "gpu", "ssd", "psu", "case")
     objectives = ("best", "cheapest", "highest_end", "most_profitable", "most_popular")
-    titles = {"best": "The Best Gem Build", "cheapest": "The Cheapest Gem Build",
-        "highest_end": "The Highest-end Gem Build", "most_profitable": "The Most Profitable Gem Build",
-        "most_popular": "The Most Popular Gem Build"}
+    titles = {"best": "Top Deal Score Concept", "cheapest": "Lowest Parts Cost Concept",
+        "highest_end": "Highest Benchmark Tier Concept", "most_profitable": "Combined Profit Signal Concept",
+        "most_popular": "Top Demand Signal Concept"}
     actionable_ids = actionable_ids if actionable_ids is not None else await get_active_buy_it_now_listing_ids(db)
     benchmark_context = await load_benchmark_context(db)
-    pools = {category: await _gem_spotlight_candidates(db, category, actionable_ids, benchmark_context)
+    pools = {category: await _gem_spotlight_candidates(
+        db,
+        category,
+        actionable_ids,
+        benchmark_context,
+        preserve_full_pool=platform is not None,
+    )
         for category in all_categories}
+    if platform is not None:
+        builds = await _gem_spotlight_platform_builds(db, pools, platform)
+        return {"platform": platform.upper(), "builds": builds}
     cache_facts = {category: [{key: item[key] for key in ("id", "deal_score", "price", "market_reference",
         "expected_profit", "performance_percentile", "popularity_score")} for item in pools[category]]
         for category in all_categories}
@@ -2507,6 +2692,300 @@ async def get_gem_spotlight(db: AsyncSession, actionable_ids: set[str] | None = 
     return result
 
 
+async def _gem_spotlight_platform_builds(db: AsyncSession, pools: dict, platform: str) -> dict:
+    """Re-rank concepts for a platform using exact reviewed listing facts only."""
+    from app.models.gem_radar_observation import GemRadarListingObservation
+    from app.models.listing import Listing
+    from app.services.gem_build_qa import _engineering
+
+    socket = {"am4": "am4", "am5": "am5"}[platform]
+    roles = {"cpu": "cpu", "motherboard": "motherboard", "ram": "ram",
+             "gpu": "gpu", "case": "case"}
+    listing_ids = {str(item["listing_id"]) for category in roles
+                   for item in pools.get(category, []) if item.get("listing_id")}
+    observations = (await db.execute(select(GemRadarListingObservation)
+        .where(GemRadarListingObservation.listing_id.in_(listing_ids or {"__none__"}))
+        .order_by(GemRadarListingObservation.observed_at.desc(),
+                  GemRadarListingObservation.id.desc()))).scalars().all()
+    source_by_id = {}
+    for observation in observations:
+        source_by_id.setdefault(str(observation.listing_id), observation.commercial_source_evidence or {})
+    urls = {str(source.get("url")) for source in source_by_id.values()
+            if isinstance(source, dict) and source.get("url")}
+    urls.update(str(item.get("url")) for category in roles for item in pools.get(category, [])
+                if item.get("url"))
+    listing_rows = (await db.execute(select(Listing).where(Listing.url.in_(urls or {"__none__"}))
+        .order_by(Listing.id.desc()))).scalars().all()
+    listing_by_url = {}
+    for row in listing_rows:
+        listing_by_url.setdefault(str(row.url), row)
+
+    facts_by_id = {}
+    for category, role in roles.items():
+        for candidate in pools.get(category, []):
+            evidence = source_by_id.get(str(candidate.get("listing_id")), {})
+            url = str(evidence.get("url") or candidate.get("url") or "") if isinstance(evidence, dict) else str(candidate.get("url") or "")
+            listing = listing_by_url.get(url)
+            if listing is not None and listing.url == url:
+                facts_by_id[candidate["id"]] = _engineering(role, listing, candidate.get("title", ""))
+
+    def reviewed(item, key):
+        facts = facts_by_id.get(item["id"], {})
+        return facts.get(key) if facts.get("reviewed") is True else None
+
+    def supports_board(board, component_case):
+        board_form = reviewed(board, "form_factor")
+        supported = reviewed(component_case, "supported_form_factors")
+        if not board_form:
+            return False
+        if isinstance(supported, list):
+            return board_form.casefold() in {str(value).casefold() for value in supported}
+        case_form = reviewed(component_case, "form_factor")
+        supported_by_size = {"atx": {"atx", "matx", "itx"},
+                             "matx": {"matx", "itx"}, "itx": {"itx"}}
+        return bool(case_form and board_form.casefold() in supported_by_size.get(case_form.casefold(), set()))
+
+    orderings = {}
+    for objective in ("best", "cheapest", "highest_end", "most_profitable", "most_popular"):
+        def score(category, item):
+            if objective == "best": return item["deal_score"]
+            if objective == "cheapest": return -item["price"]
+            if objective == "highest_end": return item.get("performance_percentile") if item.get("performance_percentile") is not None else (item.get("market_reference") or 0)
+            if objective == "most_profitable": return item.get("expected_profit") if item.get("expected_profit") is not None else -1e9
+            return item["popularity_score"]
+        orderings[objective] = {category: sorted(pools.get(category, []),
+            key=lambda item: score(category, item), reverse=True) for category in pools}
+
+    titles = {"best": "Top Deal Score Concept", "cheapest": "Lowest Parts Cost Concept",
+        "highest_end": "Highest Benchmark Tier Concept", "most_profitable": "Combined Profit Signal Concept",
+        "most_popular": "Top Demand Signal Concept"}
+    builds = {}
+    for objective, ordered in orderings.items():
+        chosen = None
+        # Try motherboards in the selected objective's order and keep the first
+        # one for which exact facts identify a complete platform-compatible set.
+        for board in ordered["motherboard"]:
+            if reviewed(board, "socket") != socket or not reviewed(board, "ram_type") or not reviewed(board, "form_factor"):
+                continue
+            cpu = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
+            ram = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+            gpu = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"
+                and isinstance(reviewed(board, "gpu_interfaces"), list)
+                and any("pcie" in str(value).casefold() for value in reviewed(board, "gpu_interfaces"))), None)
+            component_case = next((item for item in ordered["case"] if supports_board(board, item)), None)
+            if cpu and ram and gpu and component_case:
+                chosen = (board, cpu, ram, gpu, component_case)
+                break
+        gems = {category: None for category in pools}
+        if chosen:
+            for category, item in zip(("motherboard", "cpu", "ram", "gpu", "case"), chosen):
+                gems[category] = item
+        else:
+            # Show individually verified matches even when the active pool is
+            # too sparse to produce a complete platform-compatible set.
+            board = next((item for item in ordered["motherboard"]
+                if reviewed(item, "socket") == socket and reviewed(item, "ram_type") and reviewed(item, "form_factor")), None)
+            gems["motherboard"] = board
+            if board:
+                gems["cpu"] = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
+                gems["ram"] = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+                if isinstance(reviewed(board, "gpu_interfaces"), list) and any(
+                    "pcie" in str(value).casefold() for value in reviewed(board, "gpu_interfaces")):
+                    gems["gpu"] = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"), None)
+                gems["case"] = next((item for item in ordered["case"] if supports_board(board, item)), None)
+        for category in ("cooler", "ssd", "psu"):
+            gems[category] = orderings[objective][category][0] if orderings[objective][category] else None
+        priced = [item for item in gems.values() if item]
+        benchmark_values = [float(item["performance_percentile"]) for item in priced
+                            if item.get("performance_percentile") is not None]
+        builds[objective] = {"title": f"{platform.upper()} · {titles[objective]}", "gems": gems,
+            "metrics": {"parts_total": round(sum(float(item["price"]) for item in priced), 2),
+                "market_reference_total": (round(sum(float(item["market_reference"]) for item in priced), 2)
+                    if priced and all(item.get("market_reference") is not None for item in priced) else None),
+                "component_profit_signal": round(sum(float(item.get("expected_profit") or 0) for item in priced), 2),
+                "component_profit_evidence_count": sum(item.get("expected_profit") is not None for item in priced),
+                "popularity_signal": round(sum(float(item.get("popularity_score") or 0) for item in priced), 2),
+                "listing_watch_count": sum(int(item.get("watch_count") or 0) for item in priced),
+                "listing_bid_count": sum(int(item.get("bid_count") or 0) for item in priced),
+                "performance_percentile": round(sum(benchmark_values) / len(benchmark_values), 1) if benchmark_values else None}}
+    return builds
+
+
+async def _review_gem_spotlight_compatibility(db: AsyncSession, builds: dict) -> dict:
+    """Return one bounded local LLM cross-check for the assembled concepts."""
+    from app.models.gem_radar_observation import GemRadarListingObservation
+    from app.models.listing import Listing
+    from app.services.compatibility_llm_review import validate_compatibility_review
+    from app.services.model_selection_service import model_selection_service
+
+    listing_ids = {str(gem.get("listing_id")) for build in builds.values()
+        for gem in build.get("gems", {}).values() if gem and gem.get("listing_id")}
+    if not listing_ids:
+        return {"reviews": {}}
+    latest_rows = (await db.execute(select(GemRadarListingObservation).where(
+        GemRadarListingObservation.listing_id.in_(listing_ids)
+    ).order_by(GemRadarListingObservation.observed_at.desc(),
+        GemRadarListingObservation.id.desc()))).scalars().all()
+    source_by_listing = {}
+    for row in latest_rows:
+        source_by_listing.setdefault(row.listing_id, row.commercial_source_evidence or {})
+    source_urls = {str(source.get("url")) for source in source_by_listing.values()
+        if isinstance(source, dict) and source.get("url")}
+    catalogue_rows = (await db.execute(select(Listing).where(Listing.url.in_(source_urls))
+        .order_by(Listing.id.desc()))).scalars().all() if source_urls else []
+    catalogue_by_url = {}
+    for row in catalogue_rows:
+        catalogue_by_url.setdefault(row.url, row)
+
+    roles_by_build = {}
+    components_by_build = {}
+    for key, build in builds.items():
+        components = []
+        for role, gem in build.get("gems", {}).items():
+            if not gem:
+                continue
+            source = source_by_listing.get(str(gem.get("listing_id")), {})
+            source_url = source.get("url") if isinstance(source, dict) else None
+            catalogue = catalogue_by_url.get(source_url)
+            raw_specs = catalogue.raw_specs if catalogue and isinstance(catalogue.raw_specs, dict) else {}
+            # Product page captures live on the exact-URL catalogue record, not
+            # on Gem Radar's commercial observation. Only captured property maps
+            # matching the observed listing URL enter the advisory model input.
+            specs = {}
+            capture = raw_specs.get("playbook_product_capture") if isinstance(raw_specs.get("playbook_product_capture"), dict) else {}
+            engineering_capture = raw_specs.get("playbook_product_engineering_capture") if isinstance(raw_specs.get("playbook_product_engineering_capture"), dict) else {}
+            catalog_capture = raw_specs.get("playbook_amazon_catalog_capture") if isinstance(raw_specs.get("playbook_amazon_catalog_capture"), dict) else {}
+            captured_property_maps = []
+            if capture.get("status") == "captured" and capture.get("url") == source_url:
+                captured_property_maps.append(capture.get("product_properties"))
+            if engineering_capture.get("url") == source_url:
+                captured_property_maps.append(engineering_capture.get("product_properties"))
+            if catalog_capture.get("status") == "captured" and catalog_capture.get("url") == source_url:
+                from app.services.playbook_service import _amazon_catalog_engineering_properties
+                captured_property_maps.append(_amazon_catalog_engineering_properties(
+                    catalog_capture, "storage" if role == "ssd" else role, source_url))
+            for properties in captured_property_maps:
+                if not isinstance(properties, dict):
+                    continue
+                for property_name, value in properties.items():
+                    if re.search(r"socket|memory|ram|form.factor|motherboard|pcie|interface", str(property_name), re.I):
+                        specs[str(property_name)[:80]] = value
+                    if len(specs) >= 12:
+                        break
+            components.append({"role": role, "title": gem.get("title", ""),
+                "source_observation": {"product_properties": specs},
+                "manufacturer_facts": {}, "engineering": {}})
+        roles_by_build[key] = {part["role"] for part in components}
+        components_by_build[key] = components
+
+    expected = [(key, pair) for key, roles in roles_by_build.items() for pair, required in (
+        ("cpu_motherboard", {"cpu", "motherboard"}), ("ram_motherboard", {"ram", "motherboard"}),
+        ("gpu_motherboard", {"gpu", "motherboard"}), ("motherboard_case", {"motherboard", "case"}))
+        if required.issubset(roles)]
+    if not expected:
+        return {"reviews": {key: {"status": "insufficient_evidence", "summary": "No complete hardware pair was available to review.", "checks": []}
+            for key in builds}}
+    pair_roles = {
+        "cpu_motherboard": (("cpu", "socket"), ("motherboard", "socket")),
+        "ram_motherboard": (("ram", "memory|ram"), ("motherboard", "memory|ram")),
+        "gpu_motherboard": (("gpu", "pcie|interface"), ("motherboard", "pcie|interface")),
+        "motherboard_case": (("motherboard", "form.factor"), ("case", "form.factor|motherboard.support|supported.form")),
+    }
+    compact_checks = []
+    for build_key, pair in expected:
+        facts = {}
+        for role, pattern in pair_roles[pair]:
+            component = next((row for row in components_by_build[build_key] if row["role"] == role), None)
+            properties = ((component or {}).get("source_observation") or {}).get("product_properties") or {}
+            relevant = {name: value for name, value in properties.items()
+                if re.search(pattern, str(name), re.I)}
+            facts[role] = relevant
+        compact_checks.append({"build": build_key, "pair": pair, "facts": facts})
+    compact_by_build = {key: [row for row in compact_checks if row["build"] == key] for key in builds}
+    reviews = {}
+    build_keys = list(builds)
+    for index, key in enumerate(build_keys):
+        requested = compact_by_build[key]
+        if not requested:
+            reviews[key] = {"status": "insufficient_evidence",
+                "summary": "No complete hardware pair was available to review.", "checks": []}
+            continue
+        input_facts = {"build": key, "pairs": [{"pair": row["pair"], "facts": row["facts"]}
+            for row in requested]}
+        prompt = (
+            "Assess this build's PC compatibility using only the captured facts below, never product names. "
+            "CPU/motherboard sockets and RAM/motherboard generations must match. GPU and motherboard must both show PCIe. "
+            "The case must list support for the motherboard form factor. Missing facts mean insufficient_evidence. "
+            "Create a new JSON object with a checks property. Put exactly one [build,pair,verdict] string triple for each input pair, in order. "
+            "Do not copy the input, add keys, explain, or include prose. Verdicts are compatible, incompatible, or insufficient_evidence. "
+            "Output shape: {\"checks\":[[\"best\",\"cpu_motherboard\",\"insufficient_evidence\"]]}. Input facts: "
+            + json.dumps(input_facts, ensure_ascii=True, separators=(",", ":")))
+        try:
+            result = await model_selection_service.complete(task="Gem pre-build compatibility cross-check",
+                messages=[{"role": "user", "content": prompt}],
+                system_prompt="Return a new object with a checks array of compact [build,pair,verdict] string triples. Never copy the input keys or facts. No explanations.",
+                # Five reviews are sequential behind a 120s admin proxy deadline.
+                # Bound LLM time to 15s each, leaving time for DB work and response handling.
+                max_tokens=256, timeout=15, json_mode=True, local_only=True)
+        except Exception as error:
+            failure = {"status": "review_unavailable",
+                "summary": f"LLM compatibility review unavailable ({type(error).__name__}).", "checks": []}
+            for remaining in build_keys[index:]:
+                reviews[remaining] = (failure if compact_by_build[remaining] else {
+                    "status": "insufficient_evidence",
+                    "summary": "No complete hardware pair was available to review.", "checks": []})
+            break
+        try:
+            payload = _parse_gem_compatibility_response(result.text or "")
+            allowed = {(key, row["pair"]) for row in requested}
+            checks = []
+            seen = set()
+            for check in payload.get("checks", []):
+                if not isinstance(check, dict):
+                    continue
+                pair_key = (check.get("build"), check.get("pair"))
+                if pair_key not in allowed or pair_key[1] in seen:
+                    continue
+                seen.add(pair_key[1])
+                verdict = check.get("verdict")
+                if verdict not in {"compatible", "incompatible", "insufficient_evidence"}:
+                    verdict = "insufficient_evidence"
+                checks.append({"pair": pair_key[1], "verdict": verdict,
+                    "explanation": "LLM assessment based on captured listing specs; advisory only."})
+            evidence_offer = {"name": builds[key].get("title"), "components": components_by_build[key]}
+            reviews[key] = validate_compatibility_review(evidence_offer, {
+                "status": "reviewed", "summary": "LLM cross-check is advisory; exact captured facts determine the displayed verdict.",
+                "authority": "advisory_only", "model": getattr(result, "model", None), "checks": checks})
+        except Exception as error:
+            reviews[key] = {"status": "review_unavailable",
+                "summary": f"LLM compatibility review unavailable ({type(error).__name__}).", "checks": []}
+    return {"reviews": reviews}
+
+
+def _parse_gem_compatibility_response(text: str) -> dict:
+    """Read the requested JSON object and normalize compact triple rows."""
+    decoder = json.JSONDecoder()
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", candidate,
+            flags=re.IGNORECASE).strip()
+    starts = [index for index, char in enumerate(candidate) if char == "{"]
+    for start in starts:
+        try:
+            value, _ = decoder.raw_decode(candidate[start:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("checks"), list):
+            value["checks"] = [
+                {"build": row[0], "pair": row[1], "verdict": row[2]}
+                if isinstance(row, list) and len(row) == 3 and all(isinstance(item, str) for item in row)
+                else row
+                for row in value["checks"]
+            ]
+            return value
+    raise ValueError("The compatibility model returned no complete checks JSON object")
+
+
 @router.get("/gem-by-component")
 async def get_gem_by_component(
     db: AsyncSession = Depends(get_db),
@@ -2521,17 +3000,31 @@ async def get_gem_by_component(
     for category in categories:
         gems[category] = await _fetch_best_gem_for_category(db, category, datetime.min,
             require_modern=True, actionable_ids=actionable_ids, require_image=True)
+    gems["bundle"] = await _fetch_best_motherboard_bundle_gem(db, actionable_ids)
     return gems
 
 
 @router.get("/gem-build-concepts")
 async def get_gem_build_concepts(
     db: AsyncSession = Depends(get_db),
+    platform: Literal["AM4", "AM5"] | None = Query(None),
     _: None = Depends(require_operator),
 ) -> dict:
-    """Five objective-ranked Gem build concepts without compatibility checks."""
+    """Five Gem build concepts, optionally re-ranked for a compatible AM platform."""
     actionable_ids = await get_active_buy_it_now_listing_ids(db)
-    return await get_gem_spotlight(db, actionable_ids)
+    return await get_gem_spotlight(db, actionable_ids, platform.casefold() if platform else None)
+
+
+@router.post("/gem-build-concepts/compatibility")
+async def review_gem_build_concepts_compatibility(
+    db: AsyncSession = Depends(get_db),
+    platform: Literal["AM4", "AM5"] | None = Query(None),
+    _: None = Depends(require_operator),
+) -> dict:
+    """Run a local LLM evidence cross-check for the currently selected concepts."""
+    actionable_ids = await get_active_buy_it_now_listing_ids(db)
+    result = await get_gem_spotlight(db, actionable_ids, platform.casefold() if platform else None)
+    return await _review_gem_spotlight_compatibility(db, result.get("builds", {}))
 
 
 @router.get("/source-activity")
@@ -2821,6 +3314,50 @@ async def record_scan_run_history(
     await db.flush()
     await db.refresh(row)
     return ScanRunHistoryOut.model_validate(row, from_attributes=True)
+
+
+@router.get("/scan-run-history-chart")
+async def scan_run_history_chart(
+    basis: Literal["processed", "observations"] = Query("processed"),
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> list[dict]:
+    """Aggregate every stored run into chart sessions, without a record limit."""
+    if basis == "processed":
+        statement = text("""
+            SELECT occurred_at, total_listings_found, vendors, run_by
+            FROM gem_radar_scan_runs ORDER BY occurred_at, id
+        """)
+    else:
+        statement = text("""
+            SELECT MAX(observed_at) AS occurred_at, COUNT(*) AS total_listings_found,
+                   ARRAY_REMOVE(ARRAY_AGG(DISTINCT source), NULL) AS vendors,
+                   'Unknown (historical)' AS run_by
+            FROM gem_radar_listing_observations
+            WHERE search_run_id IS NOT NULL AND search_query IS NOT NULL
+            GROUP BY search_run_id ORDER BY MAX(observed_at), search_run_id
+        """)
+    sessions = []
+    previous_at = None
+    for row in (await db.execute(statement)).mappings():
+        occurred_at = row["occurred_at"]
+        if previous_at is None or occurred_at - previous_at > timedelta(minutes=10):
+            sessions.append({"occurredAt": occurred_at.isoformat(),
+                "runBy": row["run_by"], "searchCount": 0,
+                "totalListings": 0, "vendorTotals": {}})
+        session = sessions[-1]
+        if session["runBy"] != row["run_by"]:
+            session["runBy"] = "Mixed"
+        count = int(row["total_listings_found"] or 0)
+        session["searchCount"] += 1
+        session["totalListings"] += count
+        vendors = row["vendors"] or ["unknown"]
+        share, remainder = divmod(count, len(vendors))
+        for index, vendor in enumerate(vendors):
+            totals = session["vendorTotals"]
+            totals[vendor] = totals.get(vendor, 0) + share + int(index < remainder)
+        previous_at = occurred_at
+    return sessions
 
 
 @router.get("/scan-run-history", response_model=list[ScanRunHistoryOut])
@@ -3120,16 +3657,9 @@ async def _submit_scan_body(
     from app.gem_radar.cpk_pipeline import _deterministic_identity, _lookup_unique_catalog_alias
     from app.gem_radar.observations import find_existing_listing
 
-    # Search tags describe discovery intent, not product identity. Preserve
-    # every valid source observation before resolving its actual identifiers;
-    # a missing/incorrect existing CPK must not discard repair evidence.
-
-    # Persist search tags on each observation payload so the Curated marker is
-    # carried through queueing and any scoring result built from that listing.
-    if payload.tags:
-        payload = payload.model_copy(update={
-            "listings": [listing.model_copy(update={"search_tags": payload.tags}) for listing in payload.listings]
-        })
+    # Search terms are generic. Product labels are attached below from the
+    # resolved CPK and current Amazon bestseller observations, never copied
+    # from a per-Playbook search definition.
 
     malformed_awdit = [
         listing for listing in payload.listings
@@ -3186,6 +3716,16 @@ async def _submit_scan_body(
         if term in query_lower
     ]
     category_hint = max(category_matches, default=(0, None))[1]
+
+    def listing_category_hint(listing):
+        # The extension persists both search and component tags on each result.
+        # Prefer that per-result scope over inferring it again from a generic
+        # query such as "AMD CPU".
+        allowed_categories = {"cpu", "gpu", "motherboard", "ram", "ssd", "psu", "cooler", "case"}
+        for tag in listing.search_tags:
+            if tag.startswith("category:") and tag.removeprefix("category:") in allowed_categories:
+                return tag.removeprefix("category:")
+        return category_hint
 
     excluded_auction_count = 0
     ingested_count = 0
@@ -3251,7 +3791,7 @@ async def _submit_scan_body(
                     image_url=listing.image_url,
                     image_urls=listing.image_urls,
                     video_urls=listing.video_urls,
-                    search_tags=payload.tags,
+                    search_tags=None,
                     delivery_text=listing.delivery_text,
                     delivery_postcode=listing.delivery_postcode,
                     prime_eligible=listing.prime_eligible,
@@ -3358,7 +3898,7 @@ async def _submit_scan_body(
                         task_db,
                         listing.listing_id,
                         listing.title,
-                        category=category_hint,
+                        category=listing_category_hint(listing),
                         condition=listing.condition_normalised,
                         price=listing.current_delivered_price,
                         scan_price=listing.scan_price,
@@ -3398,9 +3938,38 @@ async def _submit_scan_body(
                 # separately so is_complete doesn't wait on a count that can
                 # never be reached this run.
                 pipeline_status.increment(payload.search_id, cpk_failed_count=1)
-    if payload.tags:
-        from app.services.catalogue_tag_sync import sync_search_tags_to_catalogue
-        await sync_search_tags_to_catalogue(db, payload.listings, payload.tags)
+
+    # Resolve bestseller labels for the complete batch, including listings
+    # whose CPK was already known and listings just assigned one above.
+    listing_cpks = (await db.execute(select(
+        GemRadarListingCpk.listing_id, GemRadarListingCpk.cpk
+    ).where(GemRadarListingCpk.listing_id.in_(
+        [listing.listing_id for listing in payload.listings]
+    )))).all() if payload.listings else []
+    cpk_by_listing = {listing_id: cpk for listing_id, cpk in listing_cpks if cpk}
+    bestseller_tags = await bestseller_tags_for_cpks(db, cpk_by_listing.values())
+    if payload.listings:
+        from app.models.gem_radar_observation import GemRadarListingObservation
+        listing_ids = list({listing.listing_id for listing in payload.listings})
+        latest_rows = select(
+            GemRadarListingObservation.id.label('id'),
+            func.row_number().over(
+                partition_by=GemRadarListingObservation.listing_id,
+                order_by=(GemRadarListingObservation.observed_at.desc(),
+                          GemRadarListingObservation.id.desc()),
+            ).label('row_number'),
+        ).where(GemRadarListingObservation.listing_id.in_(listing_ids)).subquery()
+        rows = (await db.execute(select(GemRadarListingObservation).join(
+            latest_rows, latest_rows.c.id == GemRadarListingObservation.id
+        ).where(latest_rows.c.row_number == 1))).scalars().all()
+        for row in rows:
+            tags = bestseller_tags.get(cpk_by_listing.get(row.listing_id), [])
+            existing_tags = [tag for tag in (row.search_tags or [])
+                if not tag.startswith('Playbook:')
+                and tag != 'Complete-build-market'
+                and not re.match(r'^(?:ASIN|CPK):(?:cpu|gpu|motherboard|ram|storage|psu|cooling|case):', tag)]
+            row.search_tags = list(dict.fromkeys([*existing_tags, *tags]))
+        await db.commit()
 
     log.info(
         "diag.scan.phase1_ingest_done",
@@ -3457,7 +4026,7 @@ async def submit_scan_queued(
         search_id=payload.search_id,
         query=payload.query,
         source_url=payload.source_url,
-        search_tags=payload.tags,
+        search_tags=None,
         max_candidates_for_deep_research=payload.max_candidates_for_deep_research,
         # mode="json" — plain model_dump() leaves extracted_at/auction_end_at
         # as Python datetime objects, which the listings_json JSON column's
@@ -3626,8 +4195,9 @@ async def scan_sweep_complete(
     if signal is None:
         signal = GemRadarSweepSignal(id=1)
         db.add(signal)
+    if not signal.pending or signal.requested_at is None:
+        signal.requested_at = datetime.now(timezone.utc).replace(tzinfo=None)
     signal.pending = True
-    signal.requested_at = datetime.now(timezone.utc).replace(tzinfo=None)
     await db.commit()
 
     log.info("scan_sweep_complete.signalled")
@@ -3821,28 +4391,55 @@ async def ingest_listings(
 
 
 class ExtensionStatusResponse(BaseModel):
-    """Extension health status for traffic light indicator."""
+    """Last browser extension heartbeat, including explicit staleness state."""
+    state: Literal["offline", "idle", "scanning", "error"]
+    lastScan: datetime | None = None
+    searchesCompleted: int = 0
+    lastHeartbeat: datetime | None = None
+    activeSearches: int = 0
+    extensionVersion: str | None = None
+    environment: Literal["DEV", "LIVE"] | None = None
+    error: str | None = None
+
+
+class ExtensionHeartbeatIn(BaseModel):
     state: Literal["idle", "scanning", "error"]
     lastScan: datetime | None = None
     searchesCompleted: int = 0
+    activeSearches: int = 0
+    extensionVersion: str | None = None
+    environment: Literal["DEV", "LIVE"]
+    error: str | None = None
 
 
 @router.get("/extension-status", response_model=ExtensionStatusResponse)
-async def extension_status(
-    _: None = Depends(require_operator),
-) -> ExtensionStatusResponse:
-    """Return extension connection state for FlipFlop admin traffic light.
+async def extension_status(environment: Literal["DEV", "LIVE"] | None = Query(default=None)) -> ExtensionStatusResponse:
+    """Read the extension heartbeat; mark it offline after three missed minutes."""
+    status = _extension_status_by_environment.get(environment) if environment else None
+    if status is None and environment is None and _extension_status_by_environment:
+        status = max(
+            _extension_status_by_environment.values(),
+            key=lambda item: item.lastHeartbeat or datetime.min.replace(tzinfo=timezone.utc),
+        )
+    if status is None:
+        return ExtensionStatusResponse(state="offline", environment=environment)
+    status = ExtensionStatusResponse.model_validate(status)
+    if status.lastHeartbeat is None:
+        return status
+    age_seconds = (datetime.now(timezone.utc) - status.lastHeartbeat).total_seconds()
+    if age_seconds > 180:
+        return status.model_copy(update={"state": "offline", "activeSearches": 0})
+    return status
 
-    States:
-      - idle: extension connected but not currently scanning
-      - scanning: currently running a scan
-      - error: last scan failed or extension unreachable
-    """
-    return ExtensionStatusResponse(
-        state=_extension_status.state,
-        lastScan=_extension_status.lastScan,
-        searchesCompleted=_extension_status.searchesCompleted,
+
+@router.post("/extension-status/heartbeat", dependencies=[Depends(require_operator)])
+async def update_extension_heartbeat(body: ExtensionHeartbeatIn) -> dict[str, bool]:
+    """Accept a short, authenticated runtime heartbeat from FlipFlopXtension."""
+    _extension_status_by_environment[body.environment] = ExtensionStatusResponse(
+        **body.model_dump(),
+        lastHeartbeat=datetime.now(timezone.utc),
     )
+    return {"ok": True}
 
 
 class ClearListingsResponse(BaseModel):
