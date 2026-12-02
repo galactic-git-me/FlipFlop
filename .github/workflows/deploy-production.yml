@@ -2,7 +2,7 @@ name: Deploy production to Andromeda
 
 on:
   push:
-    tags: ['v*.*.*']
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -53,31 +53,31 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
       - name: Require explicit confirmation
         if: github.event_name == 'workflow_dispatch' && inputs.confirm != 'DEPLOY-PRODUCTION'
         run: |
           echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Production deployment requires confirmation value DEPLOY-PRODUCTION."
           exit 1
       - name: Report LIVE deployment request
-        run: echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Starting LIVE release verification for tag '${{ inputs.tag || github.ref_name }}'. Production changes occur only after all release gates pass."
-      - name: Verify release tag is on main
+        run: echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Starting LIVE release verification for source '${{ inputs.tag || github.sha }}'. Production changes occur only after all release gates pass."
+      - name: Verify release source is on main
         id: release
         working-directory: .
         env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_REF: ${{ inputs.tag || github.sha }}
         run: |
-          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Verifying LIVE tag $RELEASE_TAG against main and current DEV source."
+          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Verifying LIVE source $RELEASE_REF against main and current DEV source."
           git fetch --force --tags origin main:refs/remotes/origin/main dev:refs/remotes/origin/dev
-          test -n "$RELEASE_TAG"
-          sha="$(git rev-parse "$RELEASE_TAG^{commit}")"
-          git merge-base --is-ancestor "$RELEASE_TAG" origin/main || {
-            echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Release tag $RELEASE_TAG is not reachable from origin/main." >&2
+          test -n "$RELEASE_REF"
+          sha="$(git rev-parse "$RELEASE_REF^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/main || {
+            echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Release source $sha is not reachable from origin/main." >&2
             exit 1
           }
-          bash scripts/verify-dev-source-parity.sh origin/dev "$RELEASE_TAG"
+          bash scripts/verify-dev-source-parity.sh origin/dev "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] LIVE release source verified: tag $RELEASE_TAG resolves to commit $sha and matches current DEV source."
+          echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] LIVE release source $RELEASE_REF resolves to commit $sha and matches current DEV source."
       - name: Require a production pull request with passing DEV parity
         id: dev_promotion
         uses: actions/github-script@v7
