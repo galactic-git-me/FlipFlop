@@ -250,6 +250,7 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
     """Recalculate proposals from persisted catalogue facts without remote collection."""
     import asyncio
     from app.database import AsyncSessionLocal
+    pending_review_ids=[]
     # Exact-page captures may have supplied a current price after the previous
     # catalogue sync. Link those persisted offers before rebuilding so an
     # operator-triggered rebuild does not require another retailer scrape.
@@ -259,12 +260,77 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
         # links supplier captures. Commit those links before the slower
         # proposal rebuild so other refresh workers can make progress.
         await db.commit()
-        result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,catalogue_sync=catalogue_sync,maintain_live_offers=False),
+        result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,catalogue_sync=catalogue_sync,
+            maintain_live_offers=False,defer_compatibility=True),
             timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
+        # Compatibility and other persisted evidence must be reviewed by the
+        # scheduled worker after the proposal transaction commits. Do not keep
+        # the database transaction open while local inference is running.
+        pending_review_ids=[row['cell_id'] for row in result['offers']
+            if (row.get('compatibility_review') or {}).get('status')=='review_pending']
+        parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
+        from app.services.playbook_mvp import restore_replacements_only
+        result['replacement_restoration']=await restore_replacements_only(db,parents,result['offers'])
+        replacement_ids=set(result['replacement_restoration']['restored'])
+        if replacement_ids:
+            from app.services.playbook_mvp import maintain_offers
+            maintenance=await maintain_offers(db,parents,[offer for offer in result['offers']
+                if offer.get('cell_id') in replacement_ids])
+            result['replacement_restoration']={**result['replacement_restoration'],**maintenance}
         await db.commit()
+    if pending_review_ids:
+        from app.services.playbook_compatibility_worker import run_pending_playbook_compatibility_reviews
+        review_summary={'claimed':0,'results':{}}
+        while review_summary['claimed']<len(pending_review_ids):
+            batch=await run_pending_playbook_compatibility_reviews(
+                min(3,len(pending_review_ids)-review_summary['claimed']))
+            review_summary['claimed']+=batch['claimed']
+            for status,count in batch['results'].items():
+                review_summary['results'][status]=review_summary['results'].get(status,0)+count
+            if not batch['claimed']:
+                break
+        result['compatibility_review']=review_summary
+        # Replacements that were awaiting a durable compatibility result were
+        # intentionally not restored during the proposal transaction above.
+        # Reload the saved reviews and re-run the narrow prior-live restoration
+        # gate now that the advisory worker has committed its result.
+        async with AsyncSessionLocal() as db:
+            parents={row.name:row for row in (await db.execute(select(Playbook).where(
+                Playbook.status=='active'))).scalars().all()}
+            proposals=(await db.execute(select(PlaybookProposal).where(
+                PlaybookProposal.status=='pending',PlaybookProposal.action=='UPDATE'))).scalars().all()
+            proposals_by_cell={}
+            for proposal in proposals:
+                data=proposal.proposed_data if isinstance(proposal.proposed_data,dict) else {}
+                cell_id=data.get('cell_id')
+                if cell_id and (proposal.demand_signals or {}).get('source')==SOURCE:
+                    proposals_by_cell[cell_id]=proposal
+            for offer in result['offers']:
+                proposal=proposals_by_cell.get(offer.get('cell_id'))
+                if proposal:
+                    data=proposal.proposed_data if isinstance(proposal.proposed_data,dict) else {}
+                    offer['compatibility_review']=deepcopy(data.get('compatibility_review') or {})
+            from app.services.playbook_mvp import restore_replacements_only
+            late_restoration=await restore_replacements_only(db,parents,result['offers'])
+            late_ids=set(late_restoration['restored'])
+            if late_ids:
+                from app.services.playbook_mvp import maintain_offers
+                maintenance=await maintain_offers(db,parents,[offer for offer in result['offers']
+                    if offer.get('cell_id') in late_ids])
+                late_restoration={**late_restoration,**maintenance}
+            await db.commit()
+            existing=result.get('replacement_restoration') or {'restored':[],'blocked':[]}
+            result['replacement_restoration']={
+                **existing,
+                'restored':list(dict.fromkeys(existing.get('restored',[])+late_restoration.get('restored',[]))),
+                'blocked':existing.get('blocked',[])+late_restoration.get('blocked',[]),
+                'published':late_restoration.get('published',[]),
+                'paused':late_restoration.get('paused',[]),
+                'exceptions':late_restoration.get('exceptions',[]),
+            }
     return {'cells':result['cells'],'complete_hardware':result['complete_hardware'],
         'ready_for_approval':result['ready_for_approval'],'catalogue_sync':catalogue_sync,
-        'maintenance':result.get('maintenance'),
+        'maintenance':result.get('maintenance'),'replacement_restoration':result.get('replacement_restoration'),
         'published':bool((result.get('maintenance') or {}).get('published'))}
 
 
@@ -756,6 +822,10 @@ def _plausible_role_candidate(role,title):
                 and re.search(r'\b(?:am[45]|lga\s*\d{4,5}|atx|micro[- ]?atx|mini[- ]?itx)\b',text,re.I)))
         return board and not re.search(r'\b(?:socket\s+protector|tray\s+only|replacement\s+socket|cover\s+only|repair\s+kit)\b',text,re.I)
     if role=='ram':
+        # Keep laptop SO-DIMM listings from consuming the desktop RAM
+        # bestseller quota before the eligible top-ten range is selected.
+        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook)\b',text,re.I):
+            return False
         if re.search(r'\b(?:processor|motherboard|mainboard)\b',text,re.I):
             return False
         capacity=bool(re.search(r'\b\d+\s*gb\b|\b\d+\s*x\s*\d+\s*gb\b',text,re.I))
@@ -2777,7 +2847,22 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
         previous=next((row for row in history if (row.demand_signals or {}).get('source')==SOURCE
             and (row.proposed_data or {}).get('cell_id')==definition['id']),None)
         unchanged=bool(previous and (previous.proposed_data or {}).get('revision_sha256')==offer['revision_sha256'])
-        if unchanged and previous.status!='pending':
+        if unchanged and previous.status=='approved':
+            # A previously approved offer can be paused by the source watchdog.
+            # If its supplier evidence recovers without changing the commercial
+            # revision, recreate a pending review proposal so restoration still
+            # passes the same compatibility and approval gates.
+            from app.models.curated_build_segment import CuratedBuildSegment
+            managed=((parent.pricing_model or {}).get('managed_offers') or {}).get(definition['id']) or {}
+            paused_segment=(await db.execute(select(CuratedBuildSegment).where(
+                CuratedBuildSegment.customer_type==definition['segment'],
+                CuratedBuildSegment.budget_level==definition['tier']))).scalar_one_or_none()
+            if not (managed.get('approved_revision_sha256') and paused_segment and not paused_segment.is_live):
+                offers.append(offer)
+                continue
+        elif unchanged and previous.status!='pending':
+            # Preserve an operator's explicit rejection (or other resolved
+            # state); only an approved offer may enter recovery review again.
             offers.append(offer)
             continue
         from app.services.compatibility_llm_review import compatibility_evidence_fingerprint
@@ -2867,7 +2952,7 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             return result
     from app.services.playbook_mvp import maintain_offers
     maintenance=(await maintain_offers(db,parents,offers) if maintain_live_offers else
-        {'published':[], 'paused':[], 'exceptions':[], 'skipped':'proposal_only_rebuild'})
+        {'published':[], 'restored':[], 'paused':[], 'exceptions':[], 'skipped':'proposal_only_rebuild'})
     return {'maintenance':maintenance,'catalogue_sync':sync,'cells':len(offers),'complete_hardware':sum(row['complete_hardware'] for row in offers),
         'ready_for_approval':sum(not row['blockers'] for row in offers),'offers':offers}
 

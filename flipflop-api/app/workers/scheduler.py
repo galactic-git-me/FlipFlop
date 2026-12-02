@@ -333,6 +333,21 @@ def start_scheduler():
             replace_existing=True, max_instances=1, coalesce=True,
             next_run_time=now + timedelta(seconds=45),
         )
+    from app.services.playbook_mvp import audit_live_playbook_availability
+    async def run_playbook_availability_watchdog():
+        from sqlalchemy import select
+        from app.models.playbook import Playbook
+        async for db in get_db():
+            parents = {row.name: row for row in (await db.execute(select(Playbook))).scalars().all()}
+            return await audit_live_playbook_availability(db, parents)
+        return {'ok': True, 'checked': 0, 'paused': []}
+    scheduler.add_job(
+        _run_job_with_history, trigger=IntervalTrigger(minutes=2),
+        id='playbook_availability_watchdog', name='Fail-closed live Playbook inventory audit',
+        kwargs={'job_id': 'playbook_availability_watchdog', 'fn': run_playbook_availability_watchdog},
+        replace_existing=True, max_instances=1, coalesce=True,
+        next_run_time=now + timedelta(seconds=20),
+    )
     # DISABLED: Backend scraper swarms replaced by FlipFlopXtension
     # flip_next = _next_run_for("flip_opportunities", settings.flip_scan_interval_minutes, now)
     # upgrade_start = now

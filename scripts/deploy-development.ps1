@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
 
 function Write-Host {
     [CmdletBinding()]
@@ -103,7 +104,6 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     if ($unexpectedRuntimeChanges.Count -gt 0) {
         throw "DEV runtime worktree has local changes; preserving them and refusing deployment: $runtime"
     }
-    if (-not [string]::IsNullOrWhiteSpace((Invoke-Git @('branch', '--show-current') $runtime))) { throw 'DEV runtime worktree must remain detached.' }
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
     foreach ($runtimeStatePath in $changedRuntimeStatePaths) {
         $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
@@ -114,7 +114,8 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
     if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
-    if ($runtimeHead -cne $ExpectedCommit) { Invoke-Git @('checkout', '--detach', $ExpectedCommit) $runtime | Write-Host }
+    . (Join-Path $PSScriptRoot 'lib\Ensure-DetachedDevelopmentWorktree.ps1')
+    Ensure-DetachedDevelopmentWorktree -RuntimePath $runtime -ExpectedCommit $ExpectedCommit | Write-Host
 }
 
 function Ensure-Junction([string]$Target, [string]$Source) {
@@ -143,8 +144,12 @@ if (Test-Path -LiteralPath $sourceEnvBase -PathType Leaf) {
     elseif ((Get-FileHash -LiteralPath $targetEnvBase).Hash -cne (Get-FileHash -LiteralPath $sourceEnvBase).Hash) { throw 'Runtime .env differs from the primary checkout; refusing to overwrite either file.' }
 }
 
-$storefront = Join-Path (Split-Path -Parent $repo) 'FlipFlop.shop'
+$storefront = Resolve-DevStorefrontPath -RepositoryRoot $repo
 if (-not (Test-Path -LiteralPath $storefront -PathType Container) -or -not (Test-Path -LiteralPath (Join-Path $storefront '.git'))) { throw "DEV storefront checkout is missing or not a Git checkout: $storefront" }
+$storefrontOrigin = Invoke-Git @('remote', 'get-url', 'origin') $storefront
+if ($storefrontOrigin -notmatch '^(https://github\.com/galactic-git-me/FlipFlop\.shop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop\.shop(?:\.git)?)$') {
+    throw "DEV storefront origin is not the FlipFlop.shop repository: $storefrontOrigin"
+}
 $storefrontDefault = 'dev'
 if ((Invoke-Git @('branch', '--show-current') $storefront) -cne $storefrontDefault -or
     -not [string]::IsNullOrWhiteSpace((Invoke-Git @('status', '--porcelain', '--untracked-files=all') $storefront))) {
@@ -170,6 +175,7 @@ $env:STOREFRONT_POLICIES_PATH = Join-Path $repo 'flipflop-api/data/storefront-po
 $env:BUILD_ASSETS_DIR = Join-Path $repo 'builds'
 $env:FLIPFLOP_EXPECTED_SOURCE_COMMIT = $ExpectedCommit
 $env:FLIPFLOP_WORKTREE_REPO = $repo
+$env:FLIPFLOP_DEV_STOREFRONT_REPO = $storefront
 Write-Host '[DEV] Checking launcher prerequisites.'
 & $pwsh -NoProfile -ExecutionPolicy Bypass -File $launcher -AllowDetachedDev -CheckOnly
 if ($LASTEXITCODE -ne 0) { throw "DEV launcher preflight failed with exit code $LASTEXITCODE; ports were not intentionally changed." }

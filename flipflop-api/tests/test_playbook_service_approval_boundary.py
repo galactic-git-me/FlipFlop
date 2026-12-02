@@ -406,10 +406,14 @@ def test_playbook_rebuild_is_queued_as_a_background_job(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(monkeypatch):
+    class Result:
+        def scalars(self): return self
+        def all(self): return []
     class Session:
         async def __aenter__(self): return self
         async def __aexit__(self,*_args): return None
         async def commit(self): events.append(('commit',None))
+        async def execute(self,*_args,**_kwargs): return Result()
     session=Session()
     monkeypatch.setattr('app.database.AsyncSessionLocal',lambda:session)
     events=[]
@@ -426,11 +430,13 @@ async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(
     result=await playbook_service.run_playbook_rebuild(17,progress=lambda _phase:None)
 
     assert result=={'cells':24,'complete_hardware':13,'ready_for_approval':0,
-        'catalogue_sync':{'created_variants':2},'maintenance':None,'published':False}
+        'catalogue_sync':{'created_variants':2},'maintenance':None,
+        'replacement_restoration':{'restored':[],'blocked':[]},'published':False}
     assert events==[('sync',False),('commit',None),('rebuild',None),('commit',None)]
     assert refresh.await_args.args==(session,17)
     refresh.assert_awaited_once()
     assert callable(refresh.await_args.kwargs['progress'])
+    assert refresh.await_args.kwargs['defer_compatibility'] is True
     assert events.count(('commit',None))==2
 
 

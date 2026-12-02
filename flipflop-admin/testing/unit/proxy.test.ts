@@ -23,7 +23,7 @@ describe("admin session proxy", () => {
     const response = await proxy(new NextRequest("https://admin.example.test/"));
 
     expect(response.headers.get("location")).toBe(
-      "https://admin.example.test/login?reason=session_missing",
+      "https://admin.example.test/login?reason=session_missing&next=%2F",
     );
   });
 
@@ -37,7 +37,7 @@ describe("admin session proxy", () => {
 
     expect(verifyAdminToken).toHaveBeenCalledWith("expired-token");
     expect(response.headers.get("location")).toBe(
-      "https://admin.example.test/login?reason=session_invalid",
+      "https://admin.example.test/login?reason=session_invalid&next=%2F",
     );
   });
 
@@ -154,7 +154,17 @@ describe("admin session proxy", () => {
     const response = await proxy(new NextRequest("https://admin.example.test/"));
 
     expect(response.headers.get("location")).toBe(
-      "https://admin.example.test/login?reason=session_missing",
+      "https://admin.example.test/login?reason=session_missing&next=%2F",
+    );
+  });
+
+  it("preserves an internal route and its query while requiring sign-in", async () => {
+    const response = await proxy(new NextRequest(
+      "https://admin.example.test/admin/google-shopping?tab=merchant",
+    ));
+
+    expect(response.headers.get("location")).toBe(
+      "https://admin.example.test/login?reason=session_missing&next=%2Fadmin%2Fgoogle-shopping%3Ftab%3Dmerchant",
     );
   });
 
