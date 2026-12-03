@@ -13,6 +13,7 @@ class CustomerPaceTests(unittest.IsolatedAsyncioTestCase):
     def db(self):
         result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
         return SimpleNamespace(execute=AsyncMock(return_value=result))
+
     def part(self, days=1):
         url = 'https://www.overclockers.co.uk/test-cpu/PRO-AMD-02677.html'
         source = dict(url=url, source='overclockers', item_gbp='100', delivery_gbp='0',
@@ -20,7 +21,7 @@ class CustomerPaceTests(unittest.IsolatedAsyncioTestCase):
             active_listing=True, stock_status='available', stock_evidence='In stock',
             commercial_capture_verified=True, condition='new', listing_type='buy_it_now',
             postage_verified=False, postage_assumption='owner-approved-zero-fallback',
-            delivery_working_days=days, observation_id=1)
+            delivery_working_days=days, delivery_estimate_source='listing_estimate', observation_id=1)
         return dict(role='cpu', variant_id=1, listing_id=1, title='AMD Ryzen 5 9600X',
                     source_url=url, source_observation=source)
 
@@ -35,6 +36,37 @@ class CustomerPaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['fast_track'][0]['available'])
         self.assertFalse(result['standard'][0]['available'])
         self.assertTrue(result['flexible'][0]['available'])
+
+    async def test_standard_accepts_five_days_but_not_six(self):
+        policy = CellCommercialPolicy.model_validate(policy_data())
+        at_limit = await component_pace_sources({'cpu': self.part(5)}, policy, self.db())
+        over_limit = await component_pace_sources({'cpu': self.part(6)}, policy, self.db())
+        self.assertTrue(at_limit['standard'][0]['available'])
+        self.assertFalse(over_limit['standard'][0]['available'])
+
+    async def test_fast_track_requires_one_day_or_less(self):
+        policy = CellCommercialPolicy.model_validate(policy_data())
+        at_limit = await component_pace_sources({'cpu': self.part(1)}, policy, self.db())
+        over_limit = await component_pace_sources({'cpu': self.part(2)}, policy, self.db())
+        self.assertTrue(at_limit['fast_track'][0]['available'])
+        self.assertFalse(over_limit['fast_track'][0]['available'])
+
+    async def test_prime_default_is_not_listing_specific_delivery_evidence(self):
+        part = self.part(1)
+        part['source_observation']['delivery_estimate_source'] = 'prime_default'
+        result = await component_pace_sources({'cpu': part}, CellCommercialPolicy.model_validate(policy_data()), self.db())
+        self.assertFalse(result['fast_track'][0]['available'])
+        self.assertFalse(result['standard'][0]['available'])
+        self.assertTrue(result['flexible'][0]['available'])
+
+    async def test_captured_retailer_eta_labels_are_accepted(self):
+        policy = CellCommercialPolicy.model_validate(policy_data())
+        for label in ('retailer_page_displayed_estimate','retailer_page_estimate',
+                'structured_product_offer_calendar_days','structured_offer_calendar'):
+            part=self.part(1)
+            part['source_observation']['delivery_estimate_source']=label
+            result=await component_pace_sources({'cpu':part},policy,self.db())
+            self.assertTrue(result['fast_track'][0]['available'],label)
 
     async def test_unknown_stock_is_never_an_available_option(self):
         part = self.part()

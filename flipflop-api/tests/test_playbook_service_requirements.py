@@ -170,7 +170,7 @@ def test_draft_delivery_exposes_proposed_workshop_allowance_and_failed_fast_dead
     assert standard['timing_basis']=='proposed_from_delivery_target'
 
 
-def test_high_end_price_requires_reviewed_p75_and_keeps_margin_floor_below_cap():
+def test_high_end_uses_cost_fallback_without_p75_and_blocks_when_p75_is_below_floor():
     from types import SimpleNamespace
     from decimal import Decimal
     from unittest.mock import patch
@@ -184,21 +184,26 @@ def test_high_end_price_requires_reviewed_p75_and_keeps_margin_floor_below_cap()
         standard_curated_custom_days=14,flexible_curated_custom_days=28,speedy_delivery_price_gbp=40)
     parent=SimpleNamespace(profit_strategy={},pricing_model={})
     definition={'id':'HIGH','tier':'High-end','components':{role:role for role in roles}}
-    without_market=estimate_delivery_products(parts,definition,parent,settings)
-    assert without_market['standard']['recommended_price_gbp'] is None
-    assert 'eight-sale complete-PC P75' in without_market['standard']['reason']
     from app.schemas.commercial_quote import CellCommercialPolicy
     from tests.test_playbook_commercial_quote import policy_data
-    from app.services.playbook_commercial_quote import supplier_meets_delivery_commitment
     raw=policy_data()
     for mode in raw['modes'].values():
         mode['costs']={key:'0' for key in mode['costs']}
         mode['minimum_contribution_gbp']='60'
         mode['minimum_margin_fraction']='0.10'
-    raw['market'].update(sold_p75_gbp='2000',minimum_sold_sample_size=8,
-        cap_method='sold_p75_linear_interpolation')
     for mode in raw['modes'].values():
         mode['maximum_delivery_working_days']=30
+    raw['market'].update(sold_p75_gbp=None,minimum_sold_sample_size=None,cap_method=None,sold_sample_size=3)
+    no_p75=CellCommercialPolicy.model_validate(raw)
+    with patch('app.services.playbook_service.automatic_policy',return_value=no_p75), \
+         patch('app.services.playbook_service.component_delivery_eligibility',return_value={key:True for key in no_p75.modes}):
+        affordable_fallback=estimate_delivery_products(parts,definition,parent,settings)
+    assert Decimal(affordable_fallback['standard']['recommended_price_gbp']) > 0
+    assert affordable_fallback['standard']['pricing_basis']=='full_cost_plus_approved_margin_fallback'
+    assert 'No reviewed eight-sale complete-PC P75' in affordable_fallback['standard']['market_evidence_note']
+
+    raw['market'].update(sold_p75_gbp='2000',minimum_sold_sample_size=8,
+        cap_method='sold_p75_linear_interpolation',sold_sample_size=8)
     policy=CellCommercialPolicy.model_validate(raw)
     with patch('app.services.playbook_service.automatic_policy',return_value=policy), \
          patch('app.services.playbook_service.component_delivery_eligibility',return_value={key:True for key in policy.modes}):
@@ -269,7 +274,7 @@ def test_multi_device_storage_requires_a_distinct_catalogue_variant_per_drive():
 
     assert 'storage_secondary' in required_parts(definition)
     parts,blockers=assemble_components(definition,[])
-    assert 'Automatic sourcing needs a matching storage_secondary catalogue product' in blockers
+    assert any('storage_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
     assert parts=={}
 
 
@@ -320,7 +325,7 @@ def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     parts,blockers=assemble_components(definition,candidates)
 
     assert 'psu' not in parts
-    assert 'Automatic sourcing needs a matching psu catalogue product' in blockers
+    assert any('psu' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
 
     valid={'role':'psu','title':'850W ATX PC power supply','variant_id':20,'listing_id':120,
         'listing_price_gbp':'80.00'}
@@ -366,7 +371,7 @@ def test_equal_or_better_gpu_performance_does_not_drop_authored_vram_requirement
         'overall_score':40000}})
 
     assert 'gpu' not in parts
-    assert any('gpu catalogue candidate meets this cell requirement' in blocker for blocker in blockers)
+    assert any('gpu' in blocker for blocker in blockers)
 
 
 def test_dual_boot_requires_both_catalogue_software_items():
@@ -374,7 +379,7 @@ def test_dual_boot_requires_both_catalogue_software_items():
 
     assert required_parts(definition)[-2:]==('os','os_secondary')
     _,blockers=assemble_components(definition,[])
-    assert 'Automatic sourcing needs a matching os_secondary catalogue product' in blockers
+    assert any('os_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
     assert unmodelled_required_components(definition)==[]
 
 

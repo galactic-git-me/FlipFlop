@@ -331,9 +331,17 @@ async def check_freshness(db: AsyncSession, *, curated_only=False) -> int:
             CatalogueVariant.curated_for_builds.is_(True) if curated_only else True)
     )
     if newly_hidden_ids:
-        q = q.where(CatalogueVariant.id.notin_(newly_hidden_ids))
-    hidden_result = await db.execute(q)
-    for variant, listing in hidden_result.all():
+        # The session identity map already contains variants hidden above.
+        # Avoid expanding their IDs into a giant NOT IN list: a full refresh
+        # can exceed PostgreSQL/asyncpg's 32,767 bind-parameter limit.
+        hidden_result = await db.execute(q)
+        hidden_rows = hidden_result.all()
+    else:
+        hidden_rows = (await db.execute(q)).all()
+
+    for variant, listing in hidden_rows:
+        if variant.id in newly_hidden_ids:
+            continue
         last_seen = listing.last_seen_at  # datetime object
         reason=variant.reject_reason or ''
         item_cutoff=curated_cutoff if variant.curated_for_builds else cutoff

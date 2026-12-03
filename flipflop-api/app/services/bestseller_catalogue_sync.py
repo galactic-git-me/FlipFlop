@@ -291,6 +291,7 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
         catalogue_price=_observation_catalogue_price(row)
         source={'observation_id':row.id,'asin':row.asin,'cpk':key,'category':row.category,
             'rank':row.rank,'rank_current':not getattr(row,'historical_identity_only',False),
+            'rating':row.rating,'review_count':row.review_count,'sales_velocity':row.sales_velocity,
             'list_name':row.list_name,'price_gbp':str(row.price) if row.price is not None else None,
             'captured_at':row.captured_at.isoformat(),'review_status':review,'url':url}
         product_capture=None
@@ -388,7 +389,7 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
     from app.services.component_media_identity import inherit_family_media_reviews
     await inherit_family_media_reviews(db)
     return {'source_products':len(prepared), 'removed_memberships':removed,
-            'range_policy':'all-cases-top10-other-categories-with-playbook-exceptions', 'created_listings':created_listings,
+            'range_policy':'top20-all-physical-buckets-with-playbook-exceptions', 'created_listings':created_listings,
             'historical_source_identities':len(historical),
             'created_variants':created_variants,'new_products_published':0,
             'free_software_sync':free_software_sync}

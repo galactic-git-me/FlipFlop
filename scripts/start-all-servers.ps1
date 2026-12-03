@@ -308,7 +308,10 @@ $sourceCommit = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim(
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) {
     throw 'Could not determine the validated source commit for this DEV checkout.'
 }
-$sourceChanges = @(& git -C $projectRoot status --porcelain 2>$null)
+$sourceChanges = @(& git -C $projectRoot status --porcelain -- `
+    . `
+    ':(exclude)flipflop-api/data/ai_generated_builds.json' `
+    ':(exclude)flipflop-api/data/component-manual-discovery.json' 2>$null)
 if ($LASTEXITCODE -ne 0) { throw 'Could not determine whether the DEV source checkout has local changes.' }
 $sourceDirty = if ($sourceChanges.Count -gt 0) { 'true' } else { 'false' }
 $env:FLIPFLOP_SOURCE_COMMIT = $sourceCommit
