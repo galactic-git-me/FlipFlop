@@ -111,6 +111,11 @@ def manufacturer_facts(role,title):
                 'max_cooler_height_mm':180,'max_psu_length_mm':159,'psu_form_factors':['atx'],
                 'radiator_support':{'top':[240,280,360]},'installed_fans':4,
                 'incompatible_psu_models':['lian li rs']}
+    if role=='case' and 'corsair' in text and re.search(r'\b9000d\b',text):
+        return {'source_url':'https://www.corsair.com/us/en/p/pc-cases/cc-9011273-ww/9000d-rgb-airflow-super-full-tower-pc-case-cc-9011273-ww',
+                'supported_form_factors':['itx','matx','atx','e-atx','ssi-eeb'],
+                'max_gpu_length_mm':580,'max_cooler_height_mm':180,
+                'max_psu_length_mm':225,'psu_form_factors':['atx']}
     if role=='psu' and 'pure power 12' in text and '850w' in text and not re.search(r'\b12\s*m\b',text):
         return {'source_url':'https://www.bequiet.com/en/powersupply/5253',
                 'wattage':850,'length_mm':160,'form_factor':'atx',
@@ -135,6 +140,30 @@ def manufacturer_facts(role,title):
         return {'source_url':'https://www.msi.com/Graphics-Card/GeForce-RTX-5090-32G-VENTUS-3X-OC/Specification',
                 'vram_gb':32,'length_mm':325,'power_w':575,'recommended_psu_w':1000,
                 'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'msi' in text and re.search(r'\brtx\s*5050\b',text) and re.search(r'\bshadow\s*2x\s*oc\b',text):
+        return {'source_url':'https://storage-asset.msi.com/datasheet/vga/uk/GeForce-RTX-5050-8G-SHADOW-2X-OC.pdf',
+                'vram_gb':8,'length_mm':197,'power_w':130,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brtx\s*5060\s*ti\b.*\b16\s*gb\b.*\bgddr7\b.*\boc\b',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/graphics-cards/prime/prime-rtx5060ti-o16g/techspec/',
+                'vram_gb':16,'length_mm':304,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'gigabyte' in text and re.search(r'\brx\s*9070\s*xt\b',text) and re.search(r'\bgaming\s*oc\b',text):
+        return {'source_url':'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp',
+                'vram_gb':16,'length_mm':288,'recommended_psu_w':850,
+                'gpu_power_connectors':{'8pin':3},'gpu_interface':'pcie'}
+    if role=='gpu' and 'powercolor' in text and re.search(r'\bai\s*pro\s*r9700\b',text):
+        return {'source_url':'https://www.powercolor.com/product-detail258.htm',
+                'vram_gb':32,'length_mm':266.7,'recommended_psu_w':750,
+                'gpu_power_connectors':{'12v2x6':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'xfx' in text and re.search(r'\bswift\b.*\brx\s*9070\b.*\bwhite\b',text):
+        return {'source_url':'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition',
+                'vram_gb':16,'length_mm':325,'length_mm_is_estimate':True,
+                'recommended_psu_w':800,'gpu_power_connectors':{'8pin':2},'gpu_interface':'pcie'}
+    if role=='gpu' and 'sapphire' in text and re.search(r'\bpulse\b.*\brx\s*9060\s*xt\b.*\b16\s*gb\b',text):
+        return {'source_url':'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6',
+                'vram_gb':16,'length_mm':240,'recommended_psu_w':450,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
     if role=='gpu' and re.search(r'\brtx\s*6000\b',text) and re.search(r'\bada\b',text):
         return {'source_url':'https://www.pny.com/nvidia-rtx-6000-ada',
                 'vram_gb':48,'power_w':300,'length_mm':266.7,
@@ -145,9 +174,9 @@ def manufacturer_facts(role,title):
     if role=='case' and 'fractal' in text and re.search(r'\bdefine\s*7\s*xl\b',text):
         return {'source_url':'https://www.fractal-design.com/products/cases/define-series/define-7-xl/define-7-xl-black-light-tg/',
                 'supported_form_factors':['atx','matx','itx','e-atx','ssi-eeb'],
-                'max_gpu_length_mm':505,'max_cooler_height_mm':185,
+                'max_gpu_length_mm':340,'max_cooler_height_mm':185,
                 'max_psu_length_mm':250,'psu_form_factors':['atx'],'installed_fans':3,
-                'assembly_layout':'Open layout with supplied front fans installed'}
+                'assembly_layout':'Conservative storage-layout GPU clearance; manufacturer lists 340 mm storage, 530 mm open, 505 mm open with front fan'}
     if role=='cooling' and re.search(r'\bnh-u14s\s+tr5-sp6\b',text):
         return {'source_url':'https://noctua.at/en/nh-u14s-tr5-sp6/specification?tab=comp',
                 'supported_sockets':['str5','sp6'],'height_mm':165,'cooler_type':'air'}
@@ -209,11 +238,25 @@ _VERIFIED_REFERENCE_FIELDS = {
         'max_psu_length_mm','psu_form_factors','radiator_support','installed_fans'},
     'https://www.msi.com/Graphics-Card/GeForce-RTX-5090-32G-VENTUS-3X-OC/Specification': {
         'gpu_interface'},
+    'https://storage-asset.msi.com/datasheet/vga/uk/GeForce-RTX-5050-8G-SHADOW-2X-OC.pdf': {
+        'length_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/motherboards-components/graphics-cards/prime/prime-rtx5060ti-o16g/techspec/': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.powercolor.com/product-detail258.htm': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition': {
+        'length_mm','length_mm_is_estimate','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.pny.com/nvidia-rtx-6000-ada': {'gpu_interface'},
     'https://www.asus.com/motherboards-components/motherboards/workstation/pro-ws-wrx90e-sage-se/techspec/': {
         'socket','ram_type','ram_slots','form_factor','gpu_interfaces'},
     'https://www.fractal-design.com/products/cases/define-series/define-7-xl/define-7-xl-black-light-tg/': {
-        'supported_form_factors'},
+        'supported_form_factors','max_gpu_length_mm','max_cooler_height_mm','max_psu_length_mm','psu_form_factors'},
+    'https://www.corsair.com/us/en/p/pc-cases/cc-9011273-ww/9000d-rgb-airflow-super-full-tower-pc-case-cc-9011273-ww': {
+        'supported_form_factors','max_gpu_length_mm','max_cooler_height_mm','max_psu_length_mm','psu_form_factors'},
 }
 
 

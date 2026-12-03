@@ -104,6 +104,57 @@ def test_rog_crosshair_x870e_hero_fact_avoids_unneeded_wireless_extra():
     assert wireless_extra_required({'title':title,'planning_engineering':facts})==[]
 
 
+def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
+    from app.services.playbook_component_facts import manufacturer_facts, resolve_primary_engineering
+    from app.services.compatibility_llm_review import compatibility_review_input, _deterministic_pair_verdict
+    cases=[
+        ('ASUS Prime GeForce RTX 5060 Ti 16GB GDDR7 OC Edition Graphics Card (PCIe 5.0)',304,
+         'https://www.asus.com/motherboards-components/graphics-cards/prime/prime-rtx5060ti-o16g/techspec/'),
+        ('MSI GeForce RTX 5050 8G SHADOW 2X OC Graphics Card',197,
+         'https://storage-asset.msi.com/datasheet/vga/uk/GeForce-RTX-5050-8G-SHADOW-2X-OC.pdf'),
+        ('Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics Card',288,
+         'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp'),
+        ('PowerColor Radeon AI PRO R9700 32GB GDDR6 Graphics Card',266.7,
+         'https://www.powercolor.com/product-detail258.htm'),
+        ('XFX Swift AMD Radeon RX 9070 16GB OC Triple Fan Gaming Graphics Card White',325,
+         'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition'),
+        ('Sapphire PULSE AMD Radeon RX 9060 XT Gaming OC 16GB Graphics Card',240,
+         'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6'),
+    ]
+    for title,length,source in cases:
+        facts=manufacturer_facts('gpu',title)
+        verified=resolve_primary_engineering({'role':'gpu','title':title,'engineering':{}})
+        assert facts['source_url']==source
+        assert verified['length_mm']==length
+        case_title='Fractal Design Define 7 XL Black TG'
+        case_facts=manufacturer_facts('case',case_title)
+        assert case_facts['max_gpu_length_mm']==340
+        if title.startswith('XFX'):
+            assert facts['length_mm_is_estimate'] is True
+            assert case_facts['max_gpu_length_mm']-verified['length_mm']==15
+        offer={'components':[{'role':'gpu','title':title,'engineering':verified,
+                    'planning_engineering':verified,'manufacturer_facts':facts},
+                {'role':'case','title':case_title,'engineering':{},'planning_engineering':{},
+                    'manufacturer_facts':case_facts}]}
+        pair=next(row for row in compatibility_review_input(offer)['required_pair_evidence']
+            if row['pair']=='gpu_case')
+        assert _deterministic_pair_verdict('gpu_case',pair['evidence'])=='compatible'
+    assert manufacturer_facts('gpu','ASUS Prime GeForce RTX 5060 Ti 8GB GDDR7 OC Edition')=={}
+    assert resolve_primary_engineering({'role':'gpu','title':cases[0][0],'engineering':{}})['gpu_power_connectors']=={'8pin':1}
+    assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':304,'case.max_gpu_length_mm':200})=='incompatible'
+    assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':325,'case.max_gpu_length_mm':320})=='incompatible'
+    corsair_title='CORSAIR 9000D RGB AIRFLOW Super Full-Tower PC Case CC-9011273-WW'
+    corsair=manufacturer_facts('case',corsair_title)
+    assert corsair['max_gpu_length_mm']==580
+    assert corsair['supported_form_factors']==['itx','matx','atx','e-atx','ssi-eeb']
+    offer={'components':[{'role':'gpu','title':cases[3][0],
+                'manufacturer_facts':manufacturer_facts('gpu',cases[3][0])},
+            {'role':'case','title':corsair_title,'manufacturer_facts':corsair}]}
+    pair=next(row for row in compatibility_review_input(offer)['required_pair_evidence']
+        if row['pair']=='gpu_case')
+    assert _deterministic_pair_verdict('gpu_case',pair['evidence'])=='compatible'
+
+
 def test_ram_assembly_prefers_smallest_authored_capacity_before_stock_priority():
     from app.services.playbook_service import assemble_components
     from datetime import datetime, timezone
