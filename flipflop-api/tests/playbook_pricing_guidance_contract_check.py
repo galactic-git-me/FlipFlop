@@ -24,8 +24,11 @@ def checks():
         part['listing_price_gbp']=None
         part['suggested_supplier_offer']={'item_gbp':None}
         linked_prices[part['listing_id']]='100.00'
+    linked[0]['quantity']=4
+    linked[0]['suggested_supplier_offer']=None
     linked_estimate=estimate(dict(components=linked),definition,parent,settings,linked_prices)
     assert linked_estimate['estimated_price_gbp']
+    assert float(linked_estimate['known_parts_subtotal_gbp']) == 100*(len(linked)+3)
     assert any('recorded linked-listing prices as estimates only' in note
         for note in linked_estimate['assumptions'])
     assert any(f'{len(linked)} component cost(s)' in note

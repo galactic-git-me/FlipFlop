@@ -64,17 +64,22 @@ def estimate(offer, definition, parent, settings, linked_listing_prices=None):
     linked_listing_estimates = 0
     for role, part in parts.items():
         supplier = part.get('suggested_supplier_offer') or {}
-        item = amount(supplier.get('item_gbp'))
-        if item is None:
+        quantity = max(1, int(part.get('quantity') or 1))
+        unit_supplier_price = amount(supplier.get('item_gbp'))
+        if unit_supplier_price is not None:
+            item = unit_supplier_price * quantity
+        else:
+            # Proposal/listing snapshots may already contain the extended
+            # quantity total. Only the raw linked Listing.price below is a
+            # per-unit fallback that must be multiplied here.
             item = amount(part.get('listing_price_gbp'))
-        if item is None and linked_listing_prices:
-            item = amount(linked_listing_prices.get(part.get('listing_id')))
-            if item is not None:
-                linked_listing_estimates += 1
+            if item is None and linked_listing_prices:
+                unit_linked_price = amount(linked_listing_prices.get(part.get('listing_id')))
+                item = unit_linked_price * quantity if unit_linked_price is not None and unit_linked_price > 0 else None
+                if item is not None:
+                    linked_listing_estimates += 1
         postage, postage_verified = buying_postage(part, supplier)
         if supplier:
-            quantity=part.get('quantity') or 1
-            item=item*quantity if item is not None else None
             postage=postage*quantity if postage is not None else None
         if item is None:
             gaps.append(f'{role}: no recorded item price')
