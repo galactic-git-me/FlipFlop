@@ -221,7 +221,8 @@ async def operational_book(db, history_limit=3):
         parent = parent_by_name.get(row['segment']) if row else None
         if parent and row:
             guidance = estimate(cell.get('offer'), row, parent, pricing_settings, linked_listing_prices)
-            cell['pricing_guidance'] = await cached_advice(db, parent, row, cell.get('offer'), guidance)
+            cell['pricing_guidance'] = await cached_advice(
+                db, parent, row, cell.get('offer'), guidance, linked_listing_prices)
     # Approval tasks come from current product state, not an old quote snapshot.
     media_ids={part['variant_id'] for cell in projected for key in ('offer','approved_offer')
         for part in (cell.get(key) or {}).get('components',[]) if part.get('variant_id')}

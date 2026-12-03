@@ -33,6 +33,24 @@ def money(value):
     return str(value.quantize(Decimal('.01'), rounding=ROUND_CEILING)) if value is not None else None
 
 
+def recorded_component_item_cost(part, linked_listing_prices=None):
+    """Resolve estimate-only item cost using the same precedence as estimate()."""
+    supplier = part.get('suggested_supplier_offer') or {}
+    quantity = max(1, int(part.get('quantity') or 1))
+    supplier_price = amount(supplier.get('item_gbp'))
+    if supplier_price is not None:
+        return supplier_price * quantity, False
+    snapshot_price = amount(part.get('listing_price_gbp'))
+    if snapshot_price is not None:
+        return snapshot_price, False
+    listing_id = part.get('listing_id')
+    if linked_listing_prices and str(listing_id or '').isdigit():
+        linked_price = amount(linked_listing_prices.get(int(listing_id)))
+        if linked_price is not None and linked_price > 0:
+            return linked_price * quantity, True
+    return None, False
+
+
 RATES = SimpleNamespace(vat_rate=Decimal('0'), payment_rate=Decimal('.0315'),
                         warranty_rate=Decimal('.05'), returns_rate=Decimal('.02'))
 
@@ -65,19 +83,9 @@ def estimate(offer, definition, parent, settings, linked_listing_prices=None):
     for role, part in parts.items():
         supplier = part.get('suggested_supplier_offer') or {}
         quantity = max(1, int(part.get('quantity') or 1))
-        unit_supplier_price = amount(supplier.get('item_gbp'))
-        if unit_supplier_price is not None:
-            item = unit_supplier_price * quantity
-        else:
-            # Proposal/listing snapshots may already contain the extended
-            # quantity total. Only the raw linked Listing.price below is a
-            # per-unit fallback that must be multiplied here.
-            item = amount(part.get('listing_price_gbp'))
-            if item is None and linked_listing_prices:
-                unit_linked_price = amount(linked_listing_prices.get(part.get('listing_id')))
-                item = unit_linked_price * quantity if unit_linked_price is not None and unit_linked_price > 0 else None
-                if item is not None:
-                    linked_listing_estimates += 1
+        item, used_linked_listing_price = recorded_component_item_cost(part, linked_listing_prices)
+        if used_linked_listing_price:
+            linked_listing_estimates += 1
         postage, postage_verified = buying_postage(part, supplier)
         if supplier:
             postage=postage*quantity if postage is not None else None
@@ -147,7 +155,7 @@ async def _sold_index(db):
     return db.info['simple_playbook_component_sales']
 
 
-async def cached_advice(db, parent, definition, offer, guidance):
+async def cached_advice(db, parent, definition, offer, guidance, linked_listing_prices=None):
     """Use stored sold records immediately; pending approval does not hide a suggestion."""
     if not guidance.get('estimated_price_gbp'):
         return guidance
@@ -198,12 +206,14 @@ async def cached_advice(db, parent, definition, offer, guidance):
             for role, part in parts.items():
                 if role.startswith('os') or role in covered:
                     continue
+                item_cost, _ = recorded_component_item_cost(part, linked_listing_prices)
+                subtotal += item_cost or Decimal(0)
                 supplier = part.get('suggested_supplier_offer') or {}
-                subtotal += (amount(supplier.get('item_gbp', part.get('listing_price_gbp'))) or Decimal(0))
                 postage, _ = buying_postage(part, supplier)
                 subtotal += postage or Decimal(0)
             other = Decimal(guidance['fixed_cost_gbp']) - Decimal(guidance['known_parts_subtotal_gbp'])
-            software = sum((amount(part.get('listing_price_gbp')) or Decimal(0)) for role, part in parts.items() if role.startswith('os'))
+            software = sum((recorded_component_item_cost(part, linked_listing_prices)[0] or Decimal(0))
+                           for role, part in parts.items() if role.startswith('os'))
             target = cost_plus_fifteen(subtotal + other + software)
             basis = ('component_sold_prices_plus_15_percent' if len(context)==len(hardware_roles)
                      else 'component_sold_prices_with_cost_fallback')
