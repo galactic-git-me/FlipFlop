@@ -116,7 +116,7 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
          'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp'),
         ('PowerColor Radeon AI PRO R9700 32GB GDDR6 Graphics Card',266.7,
          'https://www.powercolor.com/product-detail258.htm'),
-        ('XFX Swift AMD Radeon RX 9070 16GB OC Triple Fan Gaming Graphics Card White',290,
+        ('XFX Swift AMD Radeon RX 9070 16GB OC Triple Fan Gaming Graphics Card White',325,
          'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition'),
         ('Sapphire PULSE AMD Radeon RX 9060 XT Gaming OC 16GB Graphics Card',240,
          'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6'),
@@ -131,7 +131,7 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
         assert case_facts['max_gpu_length_mm']==340
         if title.startswith('XFX'):
             assert facts['length_mm_is_estimate'] is True
-            assert case_facts['max_gpu_length_mm']-verified['length_mm']>=50
+            assert case_facts['max_gpu_length_mm']-verified['length_mm']==15
         offer={'components':[{'role':'gpu','title':title,'engineering':verified,
                     'planning_engineering':verified,'manufacturer_facts':facts},
                 {'role':'case','title':case_title,'engineering':{},'planning_engineering':{},
@@ -142,6 +142,7 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
     assert manufacturer_facts('gpu','ASUS Prime GeForce RTX 5060 Ti 8GB GDDR7 OC Edition')=={}
     assert resolve_primary_engineering({'role':'gpu','title':cases[0][0],'engineering':{}})['gpu_power_connectors']=={'8pin':1}
     assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':304,'case.max_gpu_length_mm':200})=='incompatible'
+    assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':325,'case.max_gpu_length_mm':320})=='incompatible'
     corsair_title='CORSAIR 9000D RGB AIRFLOW Super Full-Tower PC Case CC-9011273-WW'
     corsair=manufacturer_facts('case',corsair_title)
     assert corsair['max_gpu_length_mm']==580

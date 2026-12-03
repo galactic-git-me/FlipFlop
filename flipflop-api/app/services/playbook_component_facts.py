@@ -158,7 +158,7 @@ def manufacturer_facts(role,title):
                 'gpu_power_connectors':{'12v2x6':1},'gpu_interface':'pcie'}
     if role=='gpu' and 'xfx' in text and re.search(r'\bswift\b.*\brx\s*9070\b.*\bwhite\b',text):
         return {'source_url':'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition',
-                'vram_gb':16,'length_mm':290,'length_mm_is_estimate':True,
+                'vram_gb':16,'length_mm':325,'length_mm_is_estimate':True,
                 'recommended_psu_w':800,'gpu_power_connectors':{'8pin':2},'gpu_interface':'pcie'}
     if role=='gpu' and 'sapphire' in text and re.search(r'\bpulse\b.*\brx\s*9060\s*xt\b.*\b16\s*gb\b',text):
         return {'source_url':'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6',
