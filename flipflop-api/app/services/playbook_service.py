@@ -1755,15 +1755,6 @@ def estimate_delivery_products(parts, definition, parent, settings, *, pace_sour
             continue
         economics=mode_economics(policy,policy.modes[mode],landed)
         price=economics['price'];profit=economics['contribution']
-        if (definition.get('tier')=='High-end' and mode=='standard'
-                and (policy.market is None or policy.market.sold_p75_gbp is None
-                    or policy.market.sold_sample_size < 8)):
-            outputs[mode]={'available':False,'recommended_price_gbp':None,
-                'estimated_profit_gbp':None,
-                'reason':'A reviewed eight-sale complete-PC P75 is required before setting a High-end Standard price.'}
-            continue
-        market_cap=(policy.market.sold_p75_gbp if policy.market and policy.market.sold_p75_gbp is not None
-                    else policy.market.sold_median_gbp if policy.market else None)
         if definition.get('tier') == 'High-end' and mode == 'standard' and (
                 policy.market is not None and policy.market.sold_p75_gbp is not None
                 and price > policy.market.sold_p75_gbp):

@@ -170,7 +170,7 @@ def test_draft_delivery_exposes_proposed_workshop_allowance_and_failed_fast_dead
     assert standard['timing_basis']=='proposed_from_delivery_target'
 
 
-def test_high_end_price_requires_reviewed_p75_and_keeps_margin_floor_below_cap():
+def test_high_end_uses_cost_fallback_without_p75_and_blocks_when_p75_is_below_floor():
     from types import SimpleNamespace
     from decimal import Decimal
     from unittest.mock import patch
@@ -184,21 +184,26 @@ def test_high_end_price_requires_reviewed_p75_and_keeps_margin_floor_below_cap()
         standard_curated_custom_days=14,flexible_curated_custom_days=28,speedy_delivery_price_gbp=40)
     parent=SimpleNamespace(profit_strategy={},pricing_model={})
     definition={'id':'HIGH','tier':'High-end','components':{role:role for role in roles}}
-    without_market=estimate_delivery_products(parts,definition,parent,settings)
-    assert without_market['standard']['recommended_price_gbp'] is None
-    assert 'eight-sale complete-PC P75' in without_market['standard']['reason']
     from app.schemas.commercial_quote import CellCommercialPolicy
     from tests.test_playbook_commercial_quote import policy_data
-    from app.services.playbook_commercial_quote import supplier_meets_delivery_commitment
     raw=policy_data()
     for mode in raw['modes'].values():
         mode['costs']={key:'0' for key in mode['costs']}
         mode['minimum_contribution_gbp']='60'
         mode['minimum_margin_fraction']='0.10'
-    raw['market'].update(sold_p75_gbp='2000',minimum_sold_sample_size=8,
-        cap_method='sold_p75_linear_interpolation')
     for mode in raw['modes'].values():
         mode['maximum_delivery_working_days']=30
+    raw['market'].update(sold_p75_gbp=None,minimum_sold_sample_size=None,cap_method=None,sold_sample_size=3)
+    no_p75=CellCommercialPolicy.model_validate(raw)
+    with patch('app.services.playbook_service.automatic_policy',return_value=no_p75), \
+         patch('app.services.playbook_service.component_delivery_eligibility',return_value={key:True for key in no_p75.modes}):
+        affordable_fallback=estimate_delivery_products(parts,definition,parent,settings)
+    assert Decimal(affordable_fallback['standard']['recommended_price_gbp']) > 0
+    assert affordable_fallback['standard']['pricing_basis']=='full_cost_plus_approved_margin_fallback'
+    assert 'No reviewed eight-sale complete-PC P75' in affordable_fallback['standard']['market_evidence_note']
+
+    raw['market'].update(sold_p75_gbp='2000',minimum_sold_sample_size=8,
+        cap_method='sold_p75_linear_interpolation',sold_sample_size=8)
     policy=CellCommercialPolicy.model_validate(raw)
     with patch('app.services.playbook_service.automatic_policy',return_value=policy), \
          patch('app.services.playbook_service.component_delivery_eligibility',return_value={key:True for key in policy.modes}):
