@@ -113,9 +113,13 @@ jobs:
           FLIPFLOP_DEV_STOREFRONT_REPO: ${{ vars.FLIPFLOP_DEV_STOREFRONT_REPO }}
           FLIPFLOP_WORKTREE_REPO: ${{ vars.FLIPFLOP_WORKTREE_REPO }}
         run: |
+          $repository = $env:FLIPFLOP_WORKTREE_REPO
+          if ([string]::IsNullOrWhiteSpace($repository)) {
+            $repository = Join-Path $env:USERPROFILE 'CODING\FlipFlop'
+          }
           $storefrontRepository = $env:FLIPFLOP_DEV_STOREFRONT_REPO
           if ([string]::IsNullOrWhiteSpace($storefrontRepository)) {
-            $storefrontRepository = Join-Path (Split-Path -Parent $env:FLIPFLOP_WORKTREE_REPO) 'FlipFlop.shop'
+            $storefrontRepository = Join-Path (Split-Path -Parent $repository) 'FlipFlop.shop'
           }
           $expectedStorefrontCommit = (& git -C $storefrontRepository rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $expectedStorefrontCommit -notmatch '^[0-9a-f]{40}$') {
