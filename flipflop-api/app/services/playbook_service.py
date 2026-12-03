@@ -1988,12 +1988,15 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                 product_cpk=amazon_cpk
         requirement_source=raw.get('playbook_requirement_source') or {}
         requirement_discovery=raw.get('playbook_requirement_discovery') or {}
-        captured_requirement_source=bool(requirement_source or requirement_discovery)
+        discovered_bestseller=requirement_discovery.get('source')=='amazon_bestseller'
+        bestseller_asin=bestseller.get('asin') or (requirement_discovery.get('asin') if discovered_bestseller else None)
+        bestseller_rank=bestseller.get('rank') or (requirement_discovery.get('rank') if discovered_bestseller else None)
+        captured_requirement_source=bool(requirement_source or discovered_bestseller)
         draft_requirement_candidate=bool(
             variant.status=='pending_review' and captured_requirement_source
             and listing.listing_type=='buy_it_now'
-            and amazon_asin(listing.url)==str(bestseller.get('asin') or '').upper()
-            and bestseller.get('rank')
+            and amazon_asin(listing.url)==str(bestseller_asin or '').upper()
+            and bestseller_rank
             and source_price_verified and isinstance(source,dict)
             and source.get('fresh') is True
             and source.get('commercial_capture_verified') is True
@@ -2041,7 +2044,7 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                         ((variant.asset_media_review or {}).get('image_urls') or [])) <= 4
                 ) else
                 'An active final model matching the chosen 3D reference photos is required'),
-            'rank':bestseller.get('rank'),'asin':bestseller.get('asin'),
+            'rank':bestseller_rank,'asin':bestseller_asin,
             # The durable listing identity is the canonical source for all
             # active catalogue products. Bestseller and authored requirement
             # CPK values remain fallbacks for rows awaiting reconciliation.
