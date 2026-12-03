@@ -80,6 +80,25 @@ def test_product_input_uses_original_photos_when_channel_derivatives_are_selecte
     assert attrs["additionalImageLinks"] == ["https://cdn.theflipflop.shop/build-2.jpg"]
 
 
+def test_product_input_caps_original_photo_fallback_at_merchant_limit(build, merchant_settings):
+    build.photos = [
+        {"kind": "photo", "url": f"https://cdn.theflipflop.shop/photo-{index}.jpg"}
+        for index in range(12)
+    ]
+
+    payload, _ = product_input_for_build(
+        build,
+        42,
+        merchant_settings,
+        ["https://www.theflipflop.shop/api/uploads/channel-images/missing/marketplace-v1.jpg"],
+    )
+
+    attrs = payload["productAttributes"]
+    images = [attrs["imageLink"], *attrs.get("additionalImageLinks", [])]
+    assert len(images) == 10
+    assert images[0] == "https://cdn.theflipflop.shop/hero-2.jpg"
+
+
 @pytest.mark.parametrize("description", [
     "<p>Condition: New (other) — opened packaging / tested only</p>"
     "<p>Newly assembled and fully tested custom gaming PC.</p>",

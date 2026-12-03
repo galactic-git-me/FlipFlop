@@ -143,7 +143,7 @@ def product_input_for_build(
     if not chosen_images:
         chosen_images = list(dict.fromkeys(
             url for url in (([hero] if hero else []) + photos) if not is_channel_derivative(url)
-        ))
+        ))[:10]
     if not chosen_images or len(chosen_images) > 10 or not all(_public_https_url(url) for url in chosen_images):
         raise GoogleMerchantError("At least one publicly reachable HTTPS product image is required; local/private image URLs cannot be sent to Google.")
 
