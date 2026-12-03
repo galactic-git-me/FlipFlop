@@ -213,6 +213,7 @@ class PaceQuoteChecks(unittest.TestCase):
         self.assertEqual(assessed["modes"]["flexible"]["expected_delivery_working_days"], 6)
 
     def test_mode_specific_current_supplier_sources_price_all_three_paces(self):
+        now = datetime.now(timezone.utc)
         costs = SimpleNamespace(model_dump=lambda: {"packaging": "0"})
         modes = {
             "fast_track": SimpleNamespace(maximum_delivery_working_days=5,
@@ -238,7 +239,7 @@ class PaceQuoteChecks(unittest.TestCase):
                 "source": "retailer", "item_gbp": str(price), "delivery_gbp": "5",
                 "postage_verified": True, "delivery_working_days": days,
                 "listing_type": listing_type,
-                "delivery_estimate_source": "retailer_page_displayed_estimate", "observed_at": "2026-11-17T00:00:00+00:00"}
+                "delivery_estimate_source": "retailer_page_displayed_estimate", "observed_at": now.isoformat()}
             if listing_type == "auction":
                 result["listing_ends_at"] = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
             return result

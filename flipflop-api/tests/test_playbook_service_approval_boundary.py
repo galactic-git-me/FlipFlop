@@ -244,7 +244,7 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     def source(days):
         return {"fresh": True, "commercial_capture_verified": True, "active_listing": True,
             "stock_status": "available", "stock_evidence": "In stock", "condition": "new", "postage_verified": True,
-            "delivery_working_days": days}
+            "delivery_working_days": days, "delivery_gbp": "0.00"}
 
     candidates = [
         {"role": "cpu", "title": "AMD Ryzen 5 5600 Processor", "variant_id": 10, "listing_id": 110,
