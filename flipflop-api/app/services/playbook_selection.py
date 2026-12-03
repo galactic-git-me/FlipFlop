@@ -39,9 +39,20 @@ def bestseller_candidate_allowed(*, asin, linked_asin, rank, rank_current, range
         rank=int(rank) if rank is not None and not isinstance(rank,bool) else None
     except (TypeError,ValueError):
         rank=None
+    range_reason=range_reason if isinstance(range_reason,dict) else {}
     current_top_twenty=bool(rank_current and rank is not None and 1<=rank<=20)
-    exception=isinstance(range_reason,dict) and range_reason.get('kind')=='playbook_requirement'
-    return bool(asin and linked_asin==asin and (current_top_twenty or exception))
+    bucket=range_reason.get('bucket')
+    try:
+        bucket_rank=int(range_reason.get('rank'))
+    except (TypeError,ValueError):
+        bucket_rank=None
+    current_bucket_member=bool(rank_current and rank is not None
+        and range_reason.get('kind')=='bestseller'
+        and isinstance(bucket,str) and bucket.strip()
+        and bucket_rank==rank)
+    exception=range_reason.get('kind')=='playbook_requirement'
+    return bool(asin and linked_asin==asin
+        and (current_top_twenty or current_bucket_member or exception))
 
 
 def _money(value):

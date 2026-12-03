@@ -284,7 +284,7 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
 
 
 @pytest.mark.asyncio
-async def test_build_offer_blocks_os_without_independently_verified_customer_distribution(monkeypatch):
+async def test_unverified_windows_remains_an_os_choice_without_blocking_build_publication(monkeypatch):
     roles = ("cpu", "gpu", "os")
     parts = {
         role: {
@@ -339,7 +339,9 @@ async def test_build_offer_blocks_os_without_independently_verified_customer_dis
         SimpleNamespace(), [], benchmark_index={})
 
     assert offer["purchasable"] is False
-    assert any("software distribution entitlement" in blocker for blocker in offer["blockers"]), offer["blockers"]
+    os_choice = next(part for part in offer["components"] if part["role"] == "os")
+    assert os_choice["software_customer_offering_enabled"] is False
+    assert not any("software distribution entitlement" in blocker for blocker in offer["blockers"]), offer["blockers"]
 
 
 @pytest.mark.asyncio

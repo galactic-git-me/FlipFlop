@@ -70,11 +70,15 @@ def test_segment_topics_reflect_authored_workload_without_sku_claims():
 
 def test_bestseller_admission_requires_exact_asin_and_current_top_twenty_rank():
     assert bestseller_candidate_allowed(asin='B000000001',linked_asin='b000000001',
-        rank=20,rank_current=True,range_reason={'kind':'bestseller'})
+        rank=20,rank_current=True,range_reason={'kind':'bestseller','bucket':'cpu','rank':20})
     assert not bestseller_candidate_allowed(asin='B000000001',linked_asin='B000000002',
         rank=1,rank_current=True,range_reason={'kind':'bestseller'})
+    assert bestseller_candidate_allowed(asin='B000000001',linked_asin='B000000001',
+        rank=21,rank_current=True,range_reason={'kind':'bestseller','bucket':'storage_sata','rank':21})
     assert not bestseller_candidate_allowed(asin='B000000001',linked_asin='B000000001',
-        rank=21,rank_current=True,range_reason={'kind':'bestseller'})
+        rank=21,rank_current=False,range_reason={'kind':'bestseller','bucket':'storage_sata','rank':21})
+    assert not bestseller_candidate_allowed(asin='B000000001',linked_asin='B000000001',
+        rank=21,rank_current=True,range_reason={'kind':'bestseller','bucket':'storage_sata','rank':20})
 
 
 def test_authored_out_of_range_exception_still_requires_exact_asin_link():

@@ -86,6 +86,8 @@ Made-by-you customers declare Budget, Mid-range, or High-end in the custom studi
 
 An exact captured Windows key listing supplies its captured cost and listing-availability evidence. The Playbook does not decide activation eligibility or resale rights; those legal decisions belong to the owner.
 
+Windows remains an OS choice on a Playbook build. Distribution-rights review is recorded for the exact supplier offer, but it is not a prerequisite for publishing the hardware build; publication and customer purchase readiness continue to use their other source, compatibility, cost, delivery, and media checks.
+
 **Approved simplification, 21 October 2026:** Curated is the only component catalogue. Curated-for-you starts with a Playbook recommendation; Made-by-you starts with an empty 3D build and chooses from the same products. There is no separate Custom catalogue, independent component membership or Custom price list. Legacy API paths/columns remain only for compatibility and historical records.
 
 The physical range contains the twenty highest-ranked eligible Amazon UK products in each of CPU, motherboard, GPU, desktop RAM, NVMe SSD, SATA SSD, PSU and CPU cooler, and the twenty highest-ranked eligible actual PC cases in the captured Amazon UK Best Sellers list. Every hardware role, including cases, has its own twenty-product quota. Accessories, spare parts and category mismatches are excluded before counting. NVMe and SATA have independent quotas; an ambiguous M.2 description does not establish its interface. Software/licences retain their separate approved sourcing rules and do not require physical-product photo approval.

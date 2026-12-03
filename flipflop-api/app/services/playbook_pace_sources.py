@@ -11,7 +11,7 @@ _EXPLICIT_LISTING_ARRIVAL_ESTIMATES={'listing_estimate','retailer_page_displayed
     'retailer_page_estimate','structured_product_offer_calendar_days','structured_offer_calendar',
     # Official free software downloads are available immediately; this delivery
     # classification does not grant customer distribution entitlement.
-    'official_software_download'}
+    'official_software_download','digital_delivery'}
 
 
 def _arrival_precedence(source):

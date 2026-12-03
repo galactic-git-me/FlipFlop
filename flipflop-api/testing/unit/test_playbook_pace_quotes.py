@@ -7,11 +7,11 @@ import unittest
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
-from app.services.playbook_pace_sources import component_pace_sources
+from app.services.playbook_pace_sources import _arrival_precedence, component_pace_sources
 
 from app.services.playbook_service import _parts_for_delivery_pace, estimate_delivery_products
 from app.schemas.commercial_quote import CellCommercialPolicy
-from app.services.commerce_pricing import Condition, SupplierOffer
+from app.services.commerce_pricing import Condition, FulfilmentMode, SupplierOffer, supplier_allowed
 from app.services.playbook_commercial_quote import PartEvidence, quote_delivery_modes
 from app.services.commercial_pilot_policy import DELIVERY_CEILINGS
 from app.services.commercial_quote_evidence import assess_stored_cell
@@ -21,6 +21,16 @@ from decimal import Decimal
 
 
 class PaceQuoteChecks(unittest.TestCase):
+    def test_captured_zero_day_digital_license_is_a_valid_arrival_estimate(self):
+        now = datetime.now(timezone.utc).isoformat()
+        source = {"delivery_working_days": 0, "delivery_estimate_source": "digital_delivery",
+            "observed_at": now}
+        self.assertTrue(_arrival_precedence(source)[0])
+        offer = SupplierOffer("Gamers Outlet", "software", Condition.NEW, Decimal("3.47"),
+            Decimal("0"), Decimal("0"), Decimal("0"), now, True, True, 0)
+        self.assertTrue(supplier_allowed(FulfilmentMode.PRIORITY, offer))
+        self.assertTrue(supplier_allowed(FulfilmentMode.STANDARD, offer))
+
     def test_newer_listing_observation_is_not_replaced_by_older_page_eta(self):
         url = "https://www.overclockers.co.uk/exact-cpu/PRO-AMD-02677.html"
         page = {"url": url, "identity_source": "exact_retailer_product_page",

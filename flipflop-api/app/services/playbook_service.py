@@ -2368,9 +2368,10 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             wireless_missing_bom=['wireless_adapter: no linked catalogue listing is available']
             blockers.append('Link a Wi-Fi/Bluetooth adapter listing; motherboard connectivity is missing or unverified for '
                 +' and '.join(missing_radios))
+    # Windows remains an OS choice in the Playbook. Distribution entitlement
+    # describes whether the exact licence may be offered to a customer; it does
+    # not determine whether the hardware build itself can be published.
     for role,part in parts.items():
-        if role.startswith('os') and part.get('software_customer_offering_enabled') is not True:
-            blockers.append('os: independently verified software distribution entitlement is required before customer publication')
         if not role.startswith('os') and role!='wireless_adapter' and not part.get('photo_ready'):
             blockers.append(f"{role}: approve the product photos in the Playbook")
         if not role.startswith('os') and not part.get('media_ready'):
