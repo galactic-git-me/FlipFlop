@@ -158,7 +158,6 @@ function Stop-DevelopmentProcesses([int[]]$Ports, [int]$ManagedAdminPort) {
         $listeners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
         foreach ($ownerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
             if ($ownerPid -and $ownerPid -ne 0) {
-                $processToStop = $ownerPid
                 if ($port -eq 4312 -and $ManagedAdminPort -ne 4312) {
                     # The previous DEV admin instance can still own Next's
                     # shared .next lock after DEV moves to another port. Only
@@ -166,7 +165,6 @@ function Stop-DevelopmentProcesses([int[]]$Ports, [int]$ManagedAdminPort) {
                     # this launcher's per-run admin log. Keep the separate
                     # always-on production admin service untouched.
                     $managedDevAdmin = $false
-                    $managedDevAdminLauncherPid = 0
                     $ancestor = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerPid" -ErrorAction SilentlyContinue
                     for ($depth = 0; $ancestor -and $depth -lt 12; $depth++) {
                         $commandLine = [string]$ancestor.CommandLine
@@ -175,7 +173,6 @@ function Stop-DevelopmentProcesses([int[]]$Ports, [int]$ManagedAdminPort) {
                             $commandLine -match 'admin-\d{8}-\d{6}-\d+\.log' -and
                             $commandLine -match '(?:-p\s+4312|--port\s+4312)') {
                             $managedDevAdmin = $true
-                            $managedDevAdminLauncherPid = [int]$ancestor.ProcessId
                             break
                         }
                         $parentId = [int]$ancestor.ParentProcessId
@@ -185,9 +182,8 @@ function Stop-DevelopmentProcesses([int[]]$Ports, [int]$ManagedAdminPort) {
                     if (-not $managedDevAdmin) {
                         throw "Refusing to stop PID $ownerPid on legacy admin port 4312; it is not identified by this DEV launcher's admin log."
                     }
-                    $processToStop = $managedDevAdminLauncherPid
                 }
-                Stop-FlipFlopProcessTree -ProcessId $processToStop
+                Stop-FlipFlopProcessTree -ProcessId $ownerPid
                 Write-Host "  [OK] Stopped FlipFlop process tree on DEV port $port" -ForegroundColor Green
             }
         }
