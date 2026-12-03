@@ -1114,13 +1114,31 @@ def _selected_fit_passes(checks, selected_roles, complete):
         for check in checks)
 
 
+def _pending_requirement_candidate_matches(candidate, definition):
+    """Admit only exact, evidence-backed bestseller gap fills into pending drafts."""
+    if not candidate.get('draft_requirement_candidate'):
+        return False
+    role=candidate.get('role')
+    components=definition.get('components') or {}
+    specification=components.get(role)
+    if role=='storage_secondary':
+        drives=[item.strip() for item in str(components.get('storage') or '').split('+') if item.strip()]
+        specification=drives[1] if len(drives)>1 else components.get(role)
+    if not specification:
+        return False
+    from app.services.playbook_requirement_catalogue import matches_requirement
+    return matches_requirement(role,candidate.get('title') or '',str(specification))
+
+
 def assemble_components(definition, candidates, *, delivery_mode=None, performance_baselines=None,
         fit_check=None, search_limit=100000):
     """Assemble a draft, searching reviewed alternatives when a fit predicate is supplied."""
     pools={role:[] for role in (*HARDWARE_ROLES,'storage_secondary','os','os_secondary')}
     storage_items=[item.strip() for item in str(definition.get('components',{}).get('storage') or '').split('+') if item.strip()]
     for candidate in candidates:
-        if candidate.get('catalogue_approved') is False and not candidate.get('draft_software_candidate'):
+        pending_requirement=_pending_requirement_candidate_matches(candidate,definition)
+        if (candidate.get('catalogue_approved') is False
+                and not candidate.get('draft_software_candidate') and not pending_requirement):
             continue
         role=candidate['role']
         if not _plausible_role_candidate(role,candidate.get('title')):
@@ -1969,6 +1987,25 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                 # it can populate or update this canonical identity.
                 product_cpk=amazon_cpk
         requirement_source=raw.get('playbook_requirement_source') or {}
+        requirement_discovery=raw.get('playbook_requirement_discovery') or {}
+        captured_requirement_source=bool(requirement_source or requirement_discovery)
+        draft_requirement_candidate=bool(
+            variant.status=='pending_review' and captured_requirement_source
+            and listing.listing_type=='buy_it_now'
+            and amazon_asin(listing.url)==str(bestseller.get('asin') or '').upper()
+            and bestseller.get('rank')
+            and source_price_verified and isinstance(source,dict)
+            and source.get('fresh') is True
+            and source.get('commercial_capture_verified') is True
+            and source.get('active_listing') is True
+            and source.get('stock_status') in {'available','in_stock'}
+            and bool(source.get('stock_evidence'))
+            and source.get('condition')=='new'
+            and source.get('postage_verified') is True)
+        source_item=_decimal(source.get('item_gbp')) if isinstance(source,dict) else None
+        source_price_basis=('fresh_supplier_capture' if source_price_verified else
+            'linked_supplier_observation_snapshot' if source_item is not None and source_item>0 else
+            'linked_catalogue_price_snapshot' if item is not None else 'missing')
         candidates.append({'role':role,'variant_id':variant.id,'slot_id':slot.id,'listing_id':listing.id,
             'title':listing.title,'external_listing_id':listing.external_id,
             'source_url':(source or {}).get('url') or listing.url,
@@ -1976,6 +2013,8 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
             'images':media_urls(listing.image_urls or []),
             'listing_price_gbp':_money(item) if item is not None else None,
             'source_price_verified':source_price_verified,
+            'source_price_basis':source_price_basis,
+            'draft_requirement_candidate':draft_requirement_candidate,
             'display_price':_money(variant.display_price) if variant.display_price is not None else None,
             'supplier_postage_gbp':_money(postage if postage is not None else Decimal('0.00')),
             'supplier_postage_assumption':('captured' if source and source.get('postage_verified')
