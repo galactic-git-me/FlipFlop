@@ -772,5 +772,59 @@
     "reason": "no_exact_official_pdf",
     "component": "ASUS PRIME X870-P WIFI AMD ATX motherboard, 14+2+1(80A) power stages,PCIe 5.0 x16 slot with full support for next-gen graphic",
     "retry_after": "2026-12-27T19:46:50.287459"
+  },
+  "0797d31df56bd4ab5f821d8073b7cc9801795aec427f3ef9b9e65b5dc99dd8b0": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Lian Li A3 mATX Gaming PC Case, Wood Front Panel, High Airflow, Black | Compact micro ATX computer case with SFX/ATX PSU comp",
+    "retry_after": "2027-01-02T12:29:21.407629"
+  },
+  "7088c5bfa8ec8b941ba8784689e9ddf86d9bae626967c88a25d9d5545e4b9676": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS Prime GeForce RTX\u2122 5070 GDDR7 12GB OC Edition \u2013 Graphics Card (PCIe 5.0, HDMI, Display 2.1, 2.5 Slot, Axial Fans, SFF-Re",
+    "retry_after": "2027-01-02T12:29:21.407629"
+  },
+  "e52edbdb310276c7f3c52eddb0bd5659ed5d934f5984eb55a304af445581a718": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS Prime GeForce RTX 5060 Ti 16GB GDDR7 OC Edition Graphics Card (PCIe 5.0, 16GB GDDR7, HDMI/DP 2.1, 2.5 slot, Axial tech f",
+    "retry_after": "2027-01-02T12:29:21.407629"
+  },
+  "4c0c97c539027dd2ddf1d109e024ccfaddf0983b38718d88b39b4f0b3e309be2": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI A520M-A PRO Motherboard mATX - AMD Ryzen 3000, AM4, DDR4, PCIe3, M.2",
+    "retry_after": "2027-01-02T13:01:37.575338"
+  },
+  "941f4a4710cc1fdfe79a3a10a2920430f0811e538d69b803e2cf6379f2c78431": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard, 16+2+1(80A) power stages, DDR5, PCIe 5.0 w/ full support for next-gen GPU",
+    "retry_after": "2027-01-02T13:01:37.575338"
+  },
+  "49bc8bc499c8f7c795913dce12a7ae428c3633b7ff92cd325b1d1b5c8ff4f8cd": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS TUF GAMING B850-PLUS WIFI AMD ATX motherboard, 14+2+1 80A DrMOS power stages, DDR5, PCIe 5.0 Ready, 3xM.2 slots, Wi-Fi 7",
+    "retry_after": "2027-01-02T13:01:37.575338"
+  },
+  "9a95b3db8858f42aa7efaa481c2928d5f378dac923956fec0c0efae7859d15d9": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI MAG B850 TOMAHAWK MAX WIFI Motherboard, ATX - Ryzen 9000/8000/7000, AM5",
+    "retry_after": "2027-01-02T13:16:05.627262"
+  },
+  "110eeeb69813d77a36886415ee2640e26b231afc6256ea6f1360fccddcacd7ef": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Corsair SF750 (2024) Fully Modular SFX Low Noise 80 Plus Platinum Power Supply \u2013 ATX 3.1 Compliant \u2013 PCIe 5.1 Ready \u2013 Small F",
+    "retry_after": "2027-01-02T13:16:05.627262"
+  },
+  "f6de6d6345d8cf9285080cdb011904866eaaa96afd7632075c8445154ac464e7": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR RM850e (2025) Fully Modular Low-Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybenetics",
+    "retry_after": "2027-01-02T13:16:05.627262"
   }
 }

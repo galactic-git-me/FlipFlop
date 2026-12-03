@@ -160,11 +160,6 @@ if ((Invoke-Git @('rev-parse', 'HEAD') $storefront) -cne (Invoke-Git @('rev-pars
 Write-Host "[DEV] Runtime source and storefront prerequisites are ready for commit $ExpectedCommit."
 
 $launcher = Join-Path $runtime 'scripts\start-all-servers.ps1'
-$logs = Join-Path $runtime '.run-logs'
-New-Item -ItemType Directory -Path $logs -Force | Out-Null
-$runId = "dev-deploy-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
-$stdout = Join-Path $logs "$runId.out.log"
-$stderr = Join-Path $logs "$runId.err.log"
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 if (-not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath $pwsh)) { throw 'DEV launcher or PowerShell executable is unavailable.' }
 
@@ -180,13 +175,13 @@ Write-Host '[DEV] Checking launcher prerequisites.'
 & $pwsh -NoProfile -ExecutionPolicy Bypass -File $launcher -AllowDetachedDev -CheckOnly
 if ($LASTEXITCODE -ne 0) { throw "DEV launcher preflight failed with exit code $LASTEXITCODE; ports were not intentionally changed." }
 
-Write-Host "[DEV] Starting shared DEV services for commit $ExpectedCommit."
-$process = Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher, '-AllowDetachedDev') `
-    -WorkingDirectory $runtime -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+$taskStarter = Join-Path $PSScriptRoot 'lib\Start-DevelopmentServerTask.ps1'
+. $taskStarter
+Write-Host "[DEV] Starting shared DEV services for commit $ExpectedCommit outside the GitHub Actions process tree."
+Start-DevelopmentServerTask -RuntimePath $runtime -RepositoryRoot $repo -StorefrontRepository $storefront
 $deadline = [DateTime]::UtcNow.AddMinutes(12)
 $verified = $false
 do {
-    if ($process.HasExited) { throw "DEV launcher exited with code $($process.ExitCode). See $stdout and $stderr." }
     try {
         $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
         $admin = Invoke-RestMethod -Uri 'http://127.0.0.1:4312/build-info' -TimeoutSec 5
@@ -195,7 +190,7 @@ do {
     } catch { }
     Start-Sleep -Seconds 5
 } while ([DateTime]::UtcNow -lt $deadline)
-if (-not $verified) { throw "DEV runtime did not report API/admin source $ExpectedCommit and a healthy storefront before timeout. See $stdout and $stderr." }
+if (-not $verified) { throw "DEV runtime did not report API/admin source $ExpectedCommit and a healthy storefront before timeout. Inspect Task Scheduler task 'FlipFlop Development Servers' and the runtime .run-logs." }
 & node (Join-Path $storefront 'scripts/verify-storefront-readiness.mjs') 'http://127.0.0.1:4313' 'http://127.0.0.1:4311' (Invoke-Git @('rev-parse', 'HEAD') $storefront) $ExpectedCommit
 if ($LASTEXITCODE -ne 0) { throw 'DEV storefront policy/product/media verification failed.' }
 Write-Host "[DEV] Deployment verified: API and admin report $ExpectedCommit; storefront responds on port 4313."

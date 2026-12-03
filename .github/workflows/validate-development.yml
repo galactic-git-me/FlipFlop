@@ -105,8 +105,44 @@ jobs:
           Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Deploying validated commit $env:EXPECTED_COMMIT to the Prometheus DEV host."
           & ./scripts/deploy-development.ps1 -ExpectedCommit $env:EXPECTED_COMMIT -RepositoryRoot $env:FLIPFLOP_WORKTREE_REPO
           if ($LASTEXITCODE -ne 0) { throw "DEV deployment failed with exit code $LASTEXITCODE." }
+      - name: Verify DEV remains live after runner cleanup
+        id: runtime-persistence
+        shell: pwsh
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+          FLIPFLOP_DEV_STOREFRONT_REPO: ${{ vars.FLIPFLOP_DEV_STOREFRONT_REPO }}
+          FLIPFLOP_WORKTREE_REPO: ${{ vars.FLIPFLOP_WORKTREE_REPO }}
+        run: |
+          $repository = $env:FLIPFLOP_WORKTREE_REPO
+          if ([string]::IsNullOrWhiteSpace($repository)) {
+            $repository = Join-Path $env:USERPROFILE 'CODING\FlipFlop'
+          }
+          $storefrontRepository = $env:FLIPFLOP_DEV_STOREFRONT_REPO
+          if ([string]::IsNullOrWhiteSpace($storefrontRepository)) {
+            $storefrontRepository = Join-Path (Split-Path -Parent $repository) 'FlipFlop.shop'
+          }
+          $expectedStorefrontCommit = (& git -C $storefrontRepository rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $expectedStorefrontCommit -notmatch '^[0-9a-f]{40}$') {
+            throw 'Could not determine the validated DEV storefront source commit.'
+          }
+          $deadline = [DateTime]::UtcNow.AddMinutes(2)
+          do {
+            try {
+              $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
+              $admin = Invoke-RestMethod -Uri 'http://127.0.0.1:4312/build-info' -TimeoutSec 5
+              $store = Invoke-RestMethod -Uri 'http://127.0.0.1:4313/build-info' -TimeoutSec 5
+              if ($api.status -eq 'ok' -and $api.source_commit -ceq $env:EXPECTED_COMMIT -and
+                  $admin.source_commit -ceq $env:EXPECTED_COMMIT -and
+                  $store.source_commit -ceq $expectedStorefrontCommit) {
+                Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Services remained healthy on exact source commits after the deploy step ended."
+                exit 0
+              }
+            } catch { }
+            Start-Sleep -Seconds 5
+          } while ([DateTime]::UtcNow -lt $deadline)
+          throw "DEV services did not survive runner cleanup on expected source $env:EXPECTED_COMMIT."
       - name: Label the merged DEV pull request
-        if: steps.deploy.outcome == 'success'
+        if: steps.runtime-persistence.outcome == 'success'
         uses: actions/github-script@v7
         env:
           SOURCE_SHA: ${{ github.sha }}
@@ -152,7 +188,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           CHECK_RUN_ID: ${{ steps.deployment-check.outputs.check_run_id }}
-          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          DEPLOY_OUTCOME: ${{ steps.runtime-persistence.outcome }}
           SOURCE_SHA: ${{ github.sha }}
         with:
           script: |
