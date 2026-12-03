@@ -247,7 +247,7 @@ class PaceQuoteChecks(unittest.TestCase):
             "fast_track": [{"role": "cpu", "variant_id": 12, "available": True,
                 "sources": [source(100, 1)]}],
             "standard": [{"role": "cpu", "variant_id": 12, "available": True,
-                "sources": [source(90, 6)]}],
+                "sources": [source(90, 5)]}],
             # Flex may use the cheapest retailer fallback even when it is not
             # cheaper than Standard; auction savings are an option, not a gate.
             "flexible": [{"role": "cpu", "variant_id": 12, "available": True,
@@ -277,7 +277,7 @@ class PaceQuoteChecks(unittest.TestCase):
         self.assertTrue(result["fast_track"]["available"])
         self.assertEqual(result["fast_track"]["supplier_arrival_working_days"], 1)
         self.assertTrue(result["standard"]["available"])
-        self.assertEqual(result["standard"]["supplier_arrival_working_days"], 6)
+        self.assertEqual(result["standard"]["supplier_arrival_working_days"], 5)
         self.assertTrue(result["flexible"]["available"])
         self.assertEqual(result["flexible"]["supplier_arrival_working_days"], 10)
         self.assertEqual(len(result["flexible"]["auction_options"]), 1)
