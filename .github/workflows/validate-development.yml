@@ -100,6 +100,8 @@ jobs:
         env:
           FLIPFLOP_WORKTREE_REPO: ${{ vars.FLIPFLOP_WORKTREE_REPO }}
           FLIPFLOP_DEV_STOREFRONT_REPO: ${{ vars.FLIPFLOP_DEV_STOREFRONT_REPO }}
+          FLIPFLOP_DEV_ADMIN_PORT: ${{ vars.FLIPFLOP_DEV_ADMIN_PORT }}
+          FLIPFLOP_DEV_STOREFRONT_PORT: ${{ vars.FLIPFLOP_DEV_STOREFRONT_PORT }}
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Deploying validated commit $env:EXPECTED_COMMIT to the Prometheus DEV host."
@@ -112,6 +114,8 @@ jobs:
           EXPECTED_COMMIT: ${{ github.sha }}
           FLIPFLOP_DEV_STOREFRONT_REPO: ${{ vars.FLIPFLOP_DEV_STOREFRONT_REPO }}
           FLIPFLOP_WORKTREE_REPO: ${{ vars.FLIPFLOP_WORKTREE_REPO }}
+          FLIPFLOP_DEV_ADMIN_PORT: ${{ vars.FLIPFLOP_DEV_ADMIN_PORT }}
+          FLIPFLOP_DEV_STOREFRONT_PORT: ${{ vars.FLIPFLOP_DEV_STOREFRONT_PORT }}
         run: |
           $repository = $env:FLIPFLOP_WORKTREE_REPO
           if ([string]::IsNullOrWhiteSpace($repository)) {
@@ -121,6 +125,10 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($storefrontRepository)) {
             $storefrontRepository = Join-Path (Split-Path -Parent $repository) 'FlipFlop.shop'
           }
+          . (Join-Path $env:GITHUB_WORKSPACE 'scripts/lib/Resolve-DevServerPorts.ps1')
+          $ports = Resolve-DevServerPorts
+          $adminPort = $ports.Admin
+          $storefrontPort = $ports.Storefront
           $expectedStorefrontCommit = (& git -C $storefrontRepository rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $expectedStorefrontCommit -notmatch '^[0-9a-f]{40}$') {
             throw 'Could not determine the validated DEV storefront source commit.'
@@ -129,8 +137,8 @@ jobs:
           do {
             try {
               $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
-              $admin = Invoke-RestMethod -Uri 'http://127.0.0.1:4312/build-info' -TimeoutSec 5
-              $store = Invoke-RestMethod -Uri 'http://127.0.0.1:4313/build-info' -TimeoutSec 5
+              $admin = Invoke-RestMethod -Uri "http://127.0.0.1:$adminPort/build-info" -TimeoutSec 5
+              $store = Invoke-RestMethod -Uri "http://127.0.0.1:$storefrontPort/build-info" -TimeoutSec 5
               if ($api.status -eq 'ok' -and $api.source_commit -ceq $env:EXPECTED_COMMIT -and
                   $admin.source_commit -ceq $env:EXPECTED_COMMIT -and
                   $store.source_commit -ceq $expectedStorefrontCommit) {
