@@ -80,18 +80,24 @@ def test_product_input_uses_original_photos_when_channel_derivatives_are_selecte
     assert attrs["additionalImageLinks"] == ["https://cdn.theflipflop.shop/build-2.jpg"]
 
 
-def test_product_input_rewrites_stale_condition_paragraph_to_saved_condition(build, merchant_settings):
-    build.generated_description = (
-        "<p>Condition: New (other) — opened packaging / tested only</p>"
-        "<p>Newly assembled and fully tested custom gaming PC.</p>"
-    )
+@pytest.mark.parametrize("description", [
+    "<p>Condition: New (other) — opened packaging / tested only</p>"
+    "<p>Newly assembled and fully tested custom gaming PC.</p>",
+    "Condition: New (other) — opened packaging / tested only. "
+    "Newly assembled and fully tested custom gaming PC.",
+])
+def test_product_input_rewrites_stale_condition_label_and_keeps_details(
+    build, merchant_settings, description
+):
+    build.generated_description = description
 
     payload, _ = product_input_for_build(build, 42, merchant_settings)
 
     assert payload["productAttributes"]["condition"] == "USED"
     assert payload["productAttributes"]["description"].startswith(
-        "Condition: Used. Newly assembled and fully tested"
+        "Condition: Used — opened packaging / tested only"
     )
+    assert "Newly assembled and fully tested" in payload["productAttributes"]["description"]
 
 
 def test_product_input_rejects_sold_build(build, merchant_settings):

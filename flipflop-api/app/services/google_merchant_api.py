@@ -113,16 +113,16 @@ def product_input_for_build(
         )
 
     raw_description = str(getattr(build, "generated_description", None) or "")
-    # Generated build copy can start with a stale condition paragraph (for
+    # Generated build copy can start with a stale condition label (for
     # example, "New (other)") even when the saved marketplace condition is
-    # USED. Keep the submitted description aligned with the structured value.
-    condition_paragraph = re.compile(
-        r"^\s*<(p|div|li)\b[^>]*>\s*Condition:.*?</\1>\s*",
-        re.IGNORECASE | re.DOTALL,
+    # USED. Align only the label and retain its explanatory condition details.
+    condition_label = re.compile(
+        r"^(\s*(?:<(?:p|div|li)\b[^>]*>\s*)?Condition:\s*)"
+        r"(?:new(?:\s*\([^)]*\))?|used(?:\s*\([^)]*\))?|refurbished)"
+        r"(?=\s|—|–|</)",
+        re.IGNORECASE,
     )
-    raw_description = condition_paragraph.sub(
-        f"<p>Condition: {condition.title()}.</p> ", raw_description, count=1
-    )
+    raw_description = condition_label.sub(rf"\g<1>{condition.title()}", raw_description, count=1)
     description = _plain_text(raw_description)
     if not title or not description:
         raise GoogleMerchantError("A listing title and description are required.")
