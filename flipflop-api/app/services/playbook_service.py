@@ -397,13 +397,20 @@ async def apply_configured_cell_budget_gate(db, definition, parent, offer):
     return offer
 
 
-def _candidate_source_prices(_catalogue_price, source):
-    """Use captured prices for planning; freshness remains visible for procurement."""
+def _candidate_source_prices(catalogue_price, source):
+    """Prefer a fresh exact-source quote; retain linked listing price for estimates only."""
     current = _decimal(source.get('item_gbp')) if source else None
     verified = bool(source and source.get('fresh') and source.get('commercial_capture_verified')
         and current is not None and (current > 0 or source.get('evidence_kind')=='official_free_software'
             and current==0))
-    item = current if verified else None
+    # A previous exact-source capture is preferable to an untracked catalogue
+    # snapshot for estimates. Listing.price is the final fallback. Neither
+    # stale source observations nor Listing.price unlock procurement gates.
+    previous = (_decimal(source.get('item_gbp')) if source
+        and source.get('commercial_capture_verified') else None)
+    snapshot = _decimal(catalogue_price)
+    item = current if verified else (previous if previous is not None and previous > 0
+        else snapshot if snapshot is not None and snapshot > 0 else None)
     postage = (_decimal(source.get('delivery_gbp'))
         if verified and source and source.get('postage_verified') else None)
     return item, postage, verified
@@ -1894,9 +1901,8 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
             if source is None and raw.get('playbook_requirement_source'):
                 source={**raw['playbook_requirement_source'],'source':listing.source_name,
                     'fresh':False,'commercial_capture_verified':False}
-        # Price and postage must come from the same current exact-product
-        # observation. Bestseller catalogue prices are a ranking snapshot,
-        # not a substitute for the latest supplier quote.
+        # Fresh source price/postage is authoritative for procurement. When
+        # absent, the linked listing's own price remains estimate-only.
         item,postage,source_price_verified=_candidate_source_prices(listing.price,source)
         invalidate_conflicting_product_engineering(listing,role)
         engineering=engineering_specs(listing.raw_specs)

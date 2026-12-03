@@ -1,4 +1,4 @@
-"""Simple draft prices: whole-PC sales, component sales, then cost plus 10%.
+"""Simple draft prices: whole-PC sales, component sales, then cost plus 15%.
 
 Uses already captured data only. No provider calls, LLM, rights-review workflow,
 minimum sample gate or physical workload acceptance is needed for a suggestion.
@@ -42,14 +42,14 @@ def economics(fixed, price):
     return _economics(RATES, fixed, price)
 
 
-def cost_plus_ten(fixed):
-    """10% profit on total cost, including price-dependent fees/reserves."""
-    factor = Decimal('1.10')
+def cost_plus_fifteen(fixed):
+    """15% profit on total cost, including price-dependent fees/reserves."""
+    factor = Decimal('1.15')
     rates = RATES.payment_rate + RATES.warranty_rate + RATES.returns_rate
     price = Decimal(money(fixed * factor / (1 - rates * factor)))
     while True:
         _, _, cost, profit = economics(fixed, price)
-        if profit >= cost * Decimal('.10'):
+        if profit >= cost * Decimal('.15'):
             return price
         price += Decimal('.01')
 
@@ -86,29 +86,30 @@ def estimate(offer, definition, parent, settings):
               'estimated_price_gbp': None, 'estimated_profit_gbp': None,
               'known_parts_subtotal_gbp': money(known), 'gaps': gaps,
               'cost_allowances_gbp': {key: money(value) for key, value in allowances.items()},
-              'price_basis': 'cost_plus_10_percent', 'cost_plus_10_floor_gbp': None,
+              'price_basis': 'cost_plus_15_percent', 'cost_plus_15_floor_gbp': None,
               'fixed_cost_gbp': money(fixed),
-              'assumptions': ['Fallback profit is 10% of total cost (markup), not a 10% sales margin.',
+              'assumptions': ['Fallback profit is 15% of total cost (markup), not a 15% sales margin.',
                               'Unknown buying postage defaults to £0.00; selling-build delivery defaults to £15.00.',
+                              'Linked listing and historical source prices are estimates unless the exact supplier quote is fresh; purchase and publication gates still require current source and stock evidence.',
                               'Includes operating allowances and payment/warranty/returns rates; VAT assumes current non-registration.',
                               *postage_defaults],
               'market_advice': {'status': 'unavailable', 'summary': 'Checking stored sold-price evidence.'}}
     if not parts or gaps:
         result['market_advice']['summary'] = 'Some component identities or costs are missing.'
         return result
-    price = cost_plus_ten(fixed)
-    result['cost_plus_10_floor_gbp'] = money(price)
-    return _set_price(result, price, 'cost_plus_10_percent')
+    price = cost_plus_fifteen(fixed)
+    result['cost_plus_15_floor_gbp'] = money(price)
+    return _set_price(result, price, 'cost_plus_15_percent')
 
 
 def _set_price(result, price, basis):
     net, charges, cost, profit = economics(Decimal(result['fixed_cost_gbp']), price)
     result.update(status='estimated', estimated_price_gbp=money(price),
                   estimated_profit_gbp=money(profit), price_basis=basis)
-    result['profit_check'] = {'status': 'estimate', 'passes_on_recorded_costs': profit >= cost * Decimal('.10'),
-        'actual_costs_verified': False, 'minimum_margin_fraction': str(Decimal(1)/11),
+    result['profit_check'] = {'status': 'estimate', 'passes_on_recorded_costs': profit >= cost * Decimal('.15'),
+        'actual_costs_verified': False, 'minimum_margin_fraction': str(Decimal(3)/23),
         'margin_fraction': str(profit/net), 'profit_gbp': money(profit),
-        'total_cost_gbp': money(cost), 'basis': 'Suggested price covers recorded full cost plus 10% profit on cost.',
+        'total_cost_gbp': money(cost), 'basis': 'Suggested price covers recorded full cost plus 15% profit on cost.',
         'markup_fraction': str(profit/cost) if cost else None,
         'charges_gbp': {key: money(value) for key, value in charges.items()}}
     return result
@@ -155,9 +156,9 @@ async def cached_advice(db, parent, definition, offer, guidance):
                 whole.setdefault(row.get('id') or row['url'], {**row, 'total_gbp': money(price)})
     comparisons = list(whole.values())
     context = []
-    floor = Decimal(guidance['cost_plus_10_floor_gbp'])
+    floor = Decimal(guidance['cost_plus_15_floor_gbp'])
     target = None
-    basis = 'cost_plus_10_percent'
+    basis = 'cost_plus_15_percent'
     if comparisons:
         target = Decimal(money(median(Decimal(row['total_gbp']) for row in comparisons)))
         basis = 'complete_pc_sold_median'
@@ -190,17 +191,17 @@ async def cached_advice(db, parent, definition, offer, guidance):
                 subtotal += postage or Decimal(0)
             other = Decimal(guidance['fixed_cost_gbp']) - Decimal(guidance['known_parts_subtotal_gbp'])
             software = sum((amount(part.get('listing_price_gbp')) or Decimal(0)) for role, part in parts.items() if role.startswith('os'))
-            target = cost_plus_ten(subtotal + other + software)
-            basis = ('component_sold_prices_plus_10_percent' if len(context)==len(hardware_roles)
+            target = cost_plus_fifteen(subtotal + other + software)
+            basis = ('component_sold_prices_plus_15_percent' if len(context)==len(hardware_roles)
                      else 'component_sold_prices_with_cost_fallback')
             summary = (f'Component sold-price medians cover {len(context)}/{len(hardware_roles)} hardware roles. '
                        'Remaining roles use recorded supplier costs; software and operating costs added.')
         else:
-            summary = f'Component sold prices cover {len(context)}/{len(hardware_roles)} hardware roles. Using recorded full cost plus 10% profit.'
+            summary = f'Component sold prices cover {len(context)}/{len(hardware_roles)} hardware roles. Using recorded full cost plus 15% profit.'
     guidance['component_sold_context'] = context
     if target is not None and target < floor:
-        summary += f' Market-based £{money(target)} is below the cost-plus-10 floor £{money(floor)}; suggesting the floor.'
-        basis = 'cost_plus_10_percent_market_below_cost'
+        summary += f' Market-based £{money(target)} is below the cost-plus-15 floor £{money(floor)}; suggesting the floor.'
+        basis = 'cost_plus_15_percent_market_below_cost'
     price = max(target or floor, floor)
     _set_price(guidance, price, basis)
     guidance['market_advice'] = {'status': 'ready', 'summary': summary, 'position': basis,
