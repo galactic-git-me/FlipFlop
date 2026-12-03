@@ -3,7 +3,15 @@ param(
     [string]$RepositoryRoot,
 
     [Parameter(Mandatory = $true)]
-    [string]$StorefrontRepository
+    [string]$StorefrontRepository,
+
+    [Parameter(Mandatory = $true)]
+    [ValidateRange(1024, 65535)]
+    [int]$AdminPort,
+
+    [Parameter(Mandatory = $true)]
+    [ValidateRange(1024, 65535)]
+    [int]$StorefrontPort
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +29,8 @@ $env:BUILD_ASSETS_DIR = Join-Path $repositoryRoot 'builds'
 $env:FLIPFLOP_EXPECTED_SOURCE_COMMIT = $expectedCommit
 $env:FLIPFLOP_WORKTREE_REPO = $repositoryRoot
 $env:FLIPFLOP_DEV_STOREFRONT_REPO = $storefrontRepository
+$env:FLIPFLOP_DEV_ADMIN_PORT = [string]$AdminPort
+$env:FLIPFLOP_DEV_STOREFRONT_PORT = [string]$StorefrontPort
 
 $launcher = Join-Path $runtimeRoot 'scripts/start-all-servers.ps1'
 & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass `

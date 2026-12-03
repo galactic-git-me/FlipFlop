@@ -3,7 +3,9 @@ function Start-DevelopmentServerTask {
     param(
         [Parameter(Mandatory = $true)][string]$RuntimePath,
         [Parameter(Mandatory = $true)][string]$RepositoryRoot,
-        [Parameter(Mandatory = $true)][string]$StorefrontRepository
+        [Parameter(Mandatory = $true)][string]$StorefrontRepository,
+        [Parameter(Mandatory = $true)][ValidateRange(1024, 65535)][int]$AdminPort,
+        [Parameter(Mandatory = $true)][ValidateRange(1024, 65535)][int]$StorefrontPort
     )
 
     $taskName = 'FlipFlop Development Servers'
@@ -16,8 +18,10 @@ function Start-DevelopmentServerTask {
         if (-not (Test-Path -LiteralPath $path)) { throw "DEV scheduled task prerequisite is missing: $path" }
     }
 
-    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository "{2}"' -f `
-        $taskScript, $repositoryRoot, $storefrontRepository
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository "{2}" -AdminPort {3} -StorefrontPort {4}' -f `
+        $taskScript, $repositoryRoot, $storefrontRepository, $AdminPort, $StorefrontPort
+    $legacyArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository "C:\CodexWorktrees\FlipFlopRelease\FlipFlop.shop-dev-branch-runtime"' -f `
+        $taskScript, $repositoryRoot
     $action = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $runtimePath
     $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) `
         -LogonType Interactive -RunLevel Limited
@@ -36,11 +40,22 @@ function Start-DevelopmentServerTask {
             throw "Could not verify the registered account for scheduled task '$taskName'."
         }
         $expectedUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        if ($actualAction.Execute -cne $powerShell -or $actualAction.Arguments -cne $arguments -or
-            $actualAction.WorkingDirectory -cne $runtimePath -or $actualUserSid -cne $expectedUserSid -or
-            [string]$existing.Principal.LogonType -cne 'Interactive' -or
-            [string]$existing.Principal.RunLevel -cne 'Limited') {
+        # Correct the one known previous DEV task action only after validating
+        # its executable, exact script, repo root and user. Other drift is kept intact.
+        $sameIdentity = $actualAction.Execute -ceq $powerShell -and
+            $actualAction.WorkingDirectory -ceq $runtimePath -and
+            $actualUserSid -ceq $expectedUserSid -and
+            [string]$existing.Principal.LogonType -ceq 'Interactive' -and
+            [string]$existing.Principal.RunLevel -ceq 'Limited'
+        if (-not $sameIdentity) {
             throw "Scheduled task '$taskName' exists with a different action or user; refusing to overwrite it."
+        }
+        if ($actualAction.Arguments -cne $arguments) {
+            if ($actualAction.Arguments -cne $legacyArguments) {
+                throw "Scheduled task '$taskName' has unexpected arguments; refusing to overwrite it."
+            }
+            Set-ScheduledTask -TaskName $taskName -Action $action | Out-Null
+            Write-Host "Updated the verified legacy DEV task '$taskName' to pass its storefront ports explicitly."
         }
     } else {
         Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -Principal $principal `
