@@ -238,7 +238,7 @@ class PaceQuoteChecks(unittest.TestCase):
                 "source": "retailer", "item_gbp": str(price), "delivery_gbp": "5",
                 "postage_verified": True, "delivery_working_days": days,
                 "listing_type": listing_type,
-                "delivery_estimate_source": "captured supplier ETA", "observed_at": "2026-11-17T00:00:00+00:00"}
+                "delivery_estimate_source": "retailer_page_displayed_estimate", "observed_at": "2026-11-17T00:00:00+00:00"}
             if listing_type == "auction":
                 result["listing_ends_at"] = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
             return result
