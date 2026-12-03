@@ -2,8 +2,15 @@
 import re
 
 
-def manufacturer_facts(role,title):
+def manufacturer_facts(role,title,product_identifier=None):
     text=title.casefold()
+    # This Amazon capture has a generic title, but its ASIN maps to an exact
+    # Gigabyte SKU. Keep the identity binding explicit so another Gigabyte
+    # listing cannot inherit these dimensions or power facts.
+    if role=='gpu' and str(product_identifier or '').upper()=='B0DS54QPDR':
+        return {'source_url':'https://www.gigabyte.com/Graphics-Card/GV-N3050WF2OCV2-6GD/sp',
+                'gpu_interface':'pcie','vram_gb':6,'length_mm':191,'height_mm':111,'width_mm':36,
+                'recommended_psu_w':300}
     if role=='motherboard' and re.search(r'\bmsi\s+b850\s+gaming\s+plus\s+wifi\s*6e\b',text):
         return {'source_url':'https://www.msi.com/Motherboard/B850-GAMING-PLUS-WIFI6E/Specification',
                 'socket':'am5','ram_type':'ddr5','ram_slots':4,'max_ram_gb':256,
@@ -324,6 +331,8 @@ _VERIFIED_REFERENCE_FIELDS = {
         'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp': {
         'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.gigabyte.com/Graphics-Card/GV-N3050WF2OCV2-6GD/sp': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_interface','vram_gb'},
     'https://www.powercolor.com/product-detail258.htm': {
         'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition': {
@@ -387,7 +396,7 @@ def resolve_primary_engineering(part):
     supersede automated retailer extraction, with the discrepancy recorded.
     Missing fields stay missing; other planning references remain advisory.
     """
-    facts=manufacturer_facts(part['role'],part['title'])
+    facts=manufacturer_facts(part['role'],part['title'],part.get('asin'))
     fields=_VERIFIED_REFERENCE_FIELDS.get(facts.get('source_url'),set())
     values={key:facts[key] for key in fields if key in facts}
     current=dict(part.get('engineering') or {})
