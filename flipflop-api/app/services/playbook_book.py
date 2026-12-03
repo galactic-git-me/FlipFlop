@@ -228,7 +228,7 @@ async def operational_book(db, history_limit=3):
         for part in (cell.get(key) or {}).get('components',[]) if part.get('variant_id')}
     variants=(await db.execute(select(CatalogueVariant).where(CatalogueVariant.id.in_(media_ids)))).scalars().all() if media_ids else []
     from app.services.shared_variant_assets import final_assets_by_variant, approved_model_photos
-    ready=await final_assets_by_variant(db,variants)
+    ready=await final_assets_by_variant(db,variants,allow_pending_review=True)
     by_id={variant.id:variant for variant in variants}
     for cell in projected:
         for key in ('offer','approved_offer'):
