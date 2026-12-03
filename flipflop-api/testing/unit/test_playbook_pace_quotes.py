@@ -257,7 +257,7 @@ class PaceQuoteChecks(unittest.TestCase):
             "item_gbp": "0", "delivery_gbp": "0", "postage_verified": True,
             "delivery_working_days": 0, "listing_type": "software_download",
             "delivery_estimate_source": "official_software_download",
-            "observed_at": "2026-11-17T00:00:00+00:00"}
+            "observed_at": now.isoformat()}
         for mode in pace_sources:
             pace_sources[mode].append({"role": "os_secondary", "variant_id": 77,
                 "available": True, "sources": [free_os]})
