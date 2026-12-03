@@ -17,6 +17,22 @@ def checks():
     full=estimate(offer,definition,parent,settings)
     assert full['estimated_price_gbp'] and not full['purchasable']
     assert offer==original
+    linked=deepcopy(parts)
+    linked_prices={}
+    for i,part in enumerate(linked):
+        part['listing_id']=1000+i
+        part['listing_price_gbp']=None
+        part['suggested_supplier_offer']={'item_gbp':None}
+        linked_prices[part['listing_id']]='100.00'
+    linked[0]['quantity']=4
+    linked[0]['suggested_supplier_offer']=None
+    linked_estimate=estimate(dict(components=linked),definition,parent,settings,linked_prices)
+    assert linked_estimate['estimated_price_gbp']
+    assert float(linked_estimate['known_parts_subtotal_gbp']) == 100*(len(linked)+3)
+    assert any('recorded linked-listing prices as estimates only' in note
+        for note in linked_estimate['assumptions'])
+    assert any(f'{len(linked)} component cost(s)' in note
+        for note in linked_estimate['assumptions'])
     parts[0]['supplier_postage_gbp']=None
     partial=estimate(offer,definition,parent,settings)
     assert partial['estimated_price_gbp'] and any('postage excluded' in g for g in partial['gaps'])
