@@ -292,6 +292,22 @@ def test_multi_device_assembly_never_uses_one_listing_for_both_drives():
     assert parts['storage_secondary']['variant_id']==22
 
 
+def test_pending_catalogue_candidates_are_admitted_only_for_the_exact_authored_requirement():
+    from app.services.playbook_service import _pending_requirement_candidate_matches
+
+    definition={'components':{'cpu':'Intel Core Ultra 7 270K Plus'}}
+    exact={'role':'cpu','title':'Intel Core Ultra 7 270K Plus Desktop Processor',
+        'draft_requirement_candidate':True,'catalogue_approved':False}
+    wrong_model={**exact,'title':'AMD Ryzen Threadripper PRO 7975WX'}
+    wrong_role={**exact,'role':'gpu'}
+    unpinned={**exact,'draft_requirement_candidate':False}
+
+    assert _pending_requirement_candidate_matches(exact,definition)
+    assert not _pending_requirement_candidate_matches(wrong_model,definition)
+    assert not _pending_requirement_candidate_matches(wrong_role,definition)
+    assert not _pending_requirement_candidate_matches(unpinned,definition)
+
+
 def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     definition={'components':{'gpu':'Integrated'}}
     roles=('cpu','motherboard','ram','storage','psu','cooling','case')
