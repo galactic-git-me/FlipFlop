@@ -91,7 +91,10 @@ async def test_generation_api_accepts_job_and_schedules_background_generation(mo
 
 
 @pytest.mark.asyncio
-async def test_generation_api_recovers_missing_draft_file_in_new_review_batch(monkeypatch):
+@pytest.mark.parametrize("comparison_draft", [False, True])
+async def test_generation_api_recovers_missing_draft_file_in_new_review_batch(
+    monkeypatch, comparison_draft
+):
     variant = SimpleNamespace(
         id=12,
         listing_id=34,
@@ -117,7 +120,8 @@ async def test_generation_api_recovers_missing_draft_file_in_new_review_batch(mo
     background_tasks = BackgroundTasks()
 
     result = await assets_admin.generate_variant_asset(
-        12, assets_admin.VariantMeshyGenerate(), background_tasks, SimpleNamespace(email="admin"), db
+        12, assets_admin.VariantMeshyGenerate(comparison_draft=comparison_draft), background_tasks,
+        SimpleNamespace(email="admin"), db
     )
 
     assert result["status"] == "accepted"
@@ -126,6 +130,13 @@ async def test_generation_api_recovers_missing_draft_file_in_new_review_batch(mo
     assert background_tasks.tasks[0].args[3] == result["review_batch_id"]
     assert latest.review_batch_id == "old-review-batch"
     db.commit.assert_awaited_once()
+
+
+def test_dev_model_availability_uses_the_api_mounted_media_directory():
+    from app import main
+
+    mounted_directory = main._app_dir / "data" / "3d-media"
+    assert assets_admin._DEV_MEDIA_ROOT.resolve() == mounted_directory.resolve()
 
 
 @pytest.mark.asyncio

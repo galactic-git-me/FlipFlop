@@ -49,10 +49,11 @@ router = APIRouter(prefix="/assets-3d", tags=["assets-3d"], dependencies=[Depend
 public_router = APIRouter(prefix="/assets-3d", tags=["assets-3d"])
 logger = logging.getLogger(__name__)
 
-_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+_APP_ROOT = Path(__file__).resolve().parents[2]
+_WORKSPACE_ROOT = _APP_ROOT.parent
 _REFERENCE_ROOT = _WORKSPACE_ROOT / "assets" / "3d-reference-images" / "catalogue"
 _APP_ENV = get_settings().app_env.strip().lower()
-_DEV_MEDIA_ROOT = _WORKSPACE_ROOT / "flipflop-api" / "data" / "3d-media"
+_DEV_MEDIA_ROOT = _APP_ROOT / "data" / "3d-media"
 _PUBLIC_MEDIA_ROOT = (
     _DEV_MEDIA_ROOT
     if _APP_ENV == "dev"
@@ -900,7 +901,7 @@ async def generate_variant_asset(
             raise HTTPException(status_code=409, detail="A model already exists for this component; review or publish it before generating another")
         if latest.is_active or latest.status == Component3DAssetStatus.FINAL:
             raise HTTPException(status_code=409, detail="A published model cannot be replaced with a comparison draft")
-    elif body.comparison_draft:
+    elif body.comparison_draft and not missing_model_recovery:
         raise HTTPException(status_code=409, detail="A comparison draft requires an existing unpublished model")
     prior_version = (await db.execute(select(Component3DAsset.version).where(
         media_asset_filter(media_category, family_key, siblings),
