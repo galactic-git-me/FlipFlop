@@ -153,36 +153,11 @@ function Stop-FlipFlopProcessTree([int]$ProcessId) {
     & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
 }
 
-function Stop-DevelopmentProcesses([int[]]$Ports, [int]$ManagedAdminPort) {
+function Stop-DevelopmentProcesses([int[]]$Ports) {
     foreach ($port in $Ports) {
         $listeners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
         foreach ($ownerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
             if ($ownerPid -and $ownerPid -ne 0) {
-                if ($port -eq 4312 -and $ManagedAdminPort -ne 4312) {
-                    # The previous DEV admin instance can still own Next's
-                    # shared .next lock after DEV moves to another port. Only
-                    # stop it when its process ancestry proves it came from
-                    # this launcher's per-run admin log. Keep the separate
-                    # always-on production admin service untouched.
-                    $managedDevAdmin = $false
-                    $ancestor = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerPid" -ErrorAction SilentlyContinue
-                    for ($depth = 0; $ancestor -and $depth -lt 12; $depth++) {
-                        $commandLine = [string]$ancestor.CommandLine
-                        if ($ancestor.Name -eq 'cmd.exe' -and
-                            $commandLine -match [regex]::Escape($logsDir) -and
-                            $commandLine -match 'admin-\d{8}-\d{6}-\d+\.log' -and
-                            $commandLine -match '(?:-p\s+4312|--port\s+4312)') {
-                            $managedDevAdmin = $true
-                            break
-                        }
-                        $parentId = [int]$ancestor.ParentProcessId
-                        if (-not $parentId -or $parentId -eq $ancestor.ProcessId) { break }
-                        $ancestor = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
-                    }
-                    if (-not $managedDevAdmin) {
-                        throw "Refusing to stop PID $ownerPid on legacy admin port 4312; it is not identified by this DEV launcher's admin log."
-                    }
-                }
                 Stop-FlipFlopProcessTree -ProcessId $ownerPid
                 Write-Host "  [OK] Stopped FlipFlop process tree on DEV port $port" -ForegroundColor Green
             }
@@ -372,15 +347,12 @@ New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
 
 $portsToClean = @()
 if (-not $NoBackend) { $portsToClean += 4311 }
-if (-not $NoAdmin) {
-    $portsToClean += $adminPort
-    if ($adminPort -ne 4312) { $portsToClean += 4312 }
-}
+if (-not $NoAdmin) { $portsToClean += $adminPort }
 if (-not $NoFrontend) { $portsToClean += $storefrontPort }
 if ($GemRadarStandalone) { $portsToClean += 18000 }
 
 Write-Host '[*] Clearing selected development ports...' -ForegroundColor Cyan
-Stop-DevelopmentProcesses -Ports $portsToClean -ManagedAdminPort $adminPort
+Stop-DevelopmentProcesses -Ports $portsToClean
 
 $env:FLIPFLOP_RUNTIME_ENV = 'development'
 $env:EBAY_ENVIRONMENT = 'production'
