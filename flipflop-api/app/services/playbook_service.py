@@ -2204,7 +2204,7 @@ def media_candidate_pool(candidates):
 
 
 def _software_customer_offering_is_enabled(role, source, licence_review):
-    """Report source entitlement evidence without gating hardware builds."""
+    """Require exact independent distribution evidence for customer OS offers."""
     if not str(role or '').startswith('os'):
         return True
     source=source if isinstance(source,dict) else {}
@@ -2212,9 +2212,9 @@ def _software_customer_offering_is_enabled(role, source, licence_review):
     if (source.get('fresh') is True and source.get('active_listing') is True
             and source.get('evidence_kind')=='official_free_software'):
         return True
-    # Rights evidence remains visible for operational review, but Windows is an
-    # OS choice and must not be disabled as a hardware build publication gate.
-    return bool(licence_review.get('licence_entitlement_independently_verified') is True
+    return bool(source.get('fresh') is True and source.get('active_listing') is True
+        and licence_review.get('reviewed') is True
+        and licence_review.get('licence_entitlement_independently_verified') is True
         and licence_review.get('customer_offering_enabled') is True
         and licence_review.get('licence_review_fingerprint')
             ==source.get('licence_review_fingerprint'))

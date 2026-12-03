@@ -33,12 +33,12 @@ def test_cell_budget_gate_leaves_uncapped_high_end_quotes_unchanged():
     assert offer["blockers"]==[]
 
 
-def test_software_rights_status_is_reported_without_disabling_os_choice():
+def test_software_rights_status_is_reported_without_gating_build_publication():
     source={"fresh":True,"active_listing":True,"licence_review_fingerprint":"a"*64}
     review={"reviewed":True,"licence_review_fingerprint":"a"*64,
         "licence_entitlement_independently_verified":False,"customer_offering_enabled":False}
 
-    assert playbook_service._software_customer_offering_is_enabled("os",source,review) is True
+    assert playbook_service._software_customer_offering_is_enabled("os",source,review) is False
     assert playbook_service._software_customer_offering_is_enabled("gpu",source,review) is True
     assert playbook_service._software_customer_offering_is_enabled("os",{
         **source,"evidence_kind":"official_free_software"}, {}) is True
@@ -46,7 +46,7 @@ def test_software_rights_status_is_reported_without_disabling_os_choice():
         "customer_offering_enabled":True}
     assert playbook_service._software_customer_offering_is_enabled("os",source,authorized) is True
     assert playbook_service._software_customer_offering_is_enabled("os",source,{
-        **authorized,"licence_review_fingerprint":"b"*64}) is True
+        **authorized,"licence_review_fingerprint":"b"*64}) is False
 
 
 @pytest.mark.asyncio
