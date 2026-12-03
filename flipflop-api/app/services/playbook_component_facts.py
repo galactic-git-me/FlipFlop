@@ -196,7 +196,7 @@ def manufacturer_facts(role,title):
         return {'source_url':'https://www.gigabyte.com/ie/Graphics-Card/GV-N5060WF2MAX-OC-8GD/sp',
                 'vram_gb':8,'length_mm':199,'height_mm':116,'width_mm':40,'recommended_psu_w':550,
                 'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
-    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brtx\s*5070\b',text) and not re.search(r'\bti\b',text):
+    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brtx\W*5070\b',text) and not re.search(r'\bti\b',text):
         return {'source_url':'https://www.asus.com/uk/motherboards-components/graphics-cards/prime/prime-rtx5070-o12g/techspec/',
                 'vram_gb':12,'length_mm':304,'height_mm':126,'width_mm':50,'recommended_psu_w':750,
                 'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
@@ -206,7 +206,8 @@ def manufacturer_facts(role,title):
                 'recommended_psu_w':600,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
     if role=='gpu' and 'asrock' in text and re.search(r'\barc\s+b580\b',text) and re.search(r'\bchallenger\b',text):
         return {'source_url':'https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B580%20Challenger%2012GB%20OC/',
-                'vram_gb':12,'recommended_psu_w':650,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+                'vram_gb':12,'length_mm':249,'height_mm':132,'width_mm':41,
+                'recommended_psu_w':650,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
     if role=='gpu' and 'asus' in text and re.search(r'\bdual\b.*\brx\s*9060\s*xt\b.*\b16\s*gb\b',text):
         return {'source_url':'https://www.asus.com/uk/motherboards-components/graphics-cards/dual/dual-rx9060xt-16g/techspec/',
                 'vram_gb':16,'length_mm':202,'height_mm':120,'width_mm':49,'recommended_psu_w':550,
@@ -233,7 +234,8 @@ def manufacturer_facts(role,title):
                 'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
     if role=='gpu' and 'asrock' in text and re.search(r'\brx\s*9060\s*xt\b.*\bchallenger\b.*\b16\s*gb\b',text):
         return {'source_url':'https://asrock.com/Graphics-Card/AMD/Radeon%20RX%209060%20XT%20Challenger%2016GB%20OC/',
-                'vram_gb':16,'recommended_psu_w':550,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+                'vram_gb':16,'length_mm':249,'height_mm':132,'width_mm':41,
+                'recommended_psu_w':550,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
     if role=='gpu' and 'powercolor' in text and re.search(r'\brx\s*9060\s*xt\b',text) and re.search(r'\breaper\b.*\b16\s*gb\b',text):
         return {'source_url':'https://www.powercolor.com/jp/product-detail248.htm',
                 'vram_gb':16,'length_mm':220,'height_mm':120,'width_mm':40,'recommended_psu_w':500,
@@ -347,7 +349,7 @@ _VERIFIED_REFERENCE_FIELDS = {
     'https://www.sparkle.com.tw/files/20241203213858182.pdf': {
         'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B580%20Challenger%2012GB%20OC/': {
-        'recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.asus.com/uk/motherboards-components/graphics-cards/dual/dual-rx9060xt-16g/techspec/': {
         'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.asus.com/jp/motherboards-components/graphics-cards/prime/prime-rx9070-o16g/techspec/': {
@@ -361,7 +363,7 @@ _VERIFIED_REFERENCE_FIELDS = {
     'https://www.asus.com/ea-sw/motherboards-components/graphics-cards/dual/dual-rtx5060-o8g/techspec/': {
         'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://asrock.com/Graphics-Card/AMD/Radeon%20RX%209060%20XT%20Challenger%2016GB%20OC/': {
-        'recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.powercolor.com/jp/product-detail248.htm': {
         'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.inno3d.com/product/inno3d-geforce-rtx-5050-twin-x2-oc': {
