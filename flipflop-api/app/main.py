@@ -949,7 +949,15 @@ def _source_metadata() -> dict[str, str | bool]:
             git("symbolic-ref", "--short", "-q", "HEAD", check=False)
             or os.getenv("FLIPFLOP_SOURCE_BRANCH", "detached")
         )
-        metadata["source_dirty"] = bool(git("status", "--porcelain"))
+        # The DEV process refreshes these tracked runtime caches as it runs.
+        # Keep source dirtiness focused on code/config edits while still
+        # reporting every other tracked or untracked worktree change.
+        metadata["source_dirty"] = bool(git(
+            "status", "--porcelain", "--",
+            ".",
+            ":(exclude)flipflop-api/data/ai_generated_builds.json",
+            ":(exclude)flipflop-api/data/component-manual-discovery.json",
+        ))
     except (OSError, subprocess.SubprocessError):
         # Preserve launch-time metadata if Git is unavailable during reload.
         pass

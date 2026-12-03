@@ -28,7 +28,18 @@ export async function GET() {
         gitValue(["symbolic-ref", "--short", "-q", "HEAD"]) ||
         process.env.NEXT_PUBLIC_SOURCE_BRANCH ||
         "detached";
-      source.source_dirty = Boolean(gitValue(["status", "--porcelain"]));
+      // These tracked files are refreshed by the DEV sourcing worker while
+      // services run; they are runtime state, not edited source code.
+      source.source_dirty = Boolean(
+        gitValue([
+          "status",
+          "--porcelain",
+          "--",
+          ".",
+          ":(top,exclude)flipflop-api/data/ai_generated_builds.json",
+          ":(top,exclude)flipflop-api/data/component-manual-discovery.json",
+        ]),
+      );
     } catch {
       // Use the build stamp if Git is temporarily unavailable.
     }

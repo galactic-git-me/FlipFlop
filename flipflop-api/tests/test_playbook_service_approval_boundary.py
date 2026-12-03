@@ -33,6 +33,22 @@ def test_cell_budget_gate_leaves_uncapped_high_end_quotes_unchanged():
     assert offer["blockers"]==[]
 
 
+def test_software_customer_offer_requires_exact_independent_distribution_evidence():
+    source={"fresh":True,"active_listing":True,"licence_review_fingerprint":"a"*64}
+    review={"reviewed":True,"licence_review_fingerprint":"a"*64,
+        "licence_entitlement_independently_verified":False,"customer_offering_enabled":False}
+
+    assert playbook_service._software_customer_offering_is_enabled("os",source,review) is False
+    assert playbook_service._software_customer_offering_is_enabled("gpu",source,review) is True
+    assert playbook_service._software_customer_offering_is_enabled("os",{
+        **source,"evidence_kind":"official_free_software"}, {}) is True
+    authorized={**review,"licence_entitlement_independently_verified":True,
+        "customer_offering_enabled":True}
+    assert playbook_service._software_customer_offering_is_enabled("os",source,authorized) is True
+    assert playbook_service._software_customer_offering_is_enabled("os",source,{
+        **authorized,"licence_review_fingerprint":"b"*64}) is False
+
+
 @pytest.mark.asyncio
 async def test_refresh_releases_catalogue_locks_before_browser_collection_and_retains_completed_stages(monkeypatch):
     import app.database as database
@@ -265,6 +281,65 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
 
 
 @pytest.mark.asyncio
+async def test_build_offer_blocks_os_without_independently_verified_customer_distribution(monkeypatch):
+    roles = ("cpu", "gpu", "os")
+    parts = {
+        role: {
+            "role": role,
+            "variant_id": index,
+            "slot_id": index,
+            "listing_id": index,
+            "source_url": f"https://supplier.example/{role}",
+            "title": f"{role.upper()} product {index}",
+            "source_observation": {"fresh": True, "licence_source_reviewed": True},
+            "catalogue_approved": True,
+            "photo_ready": True,
+            "media_ready": True,
+            "engineering": {},
+            "software_customer_offering_enabled": role != "os",
+        }
+        for index, role in enumerate(roles, start=1)
+    }
+
+    monkeypatch.setattr(playbook_service, "required_roles", lambda _definition: roles)
+    monkeypatch.setattr(playbook_service, "required_parts", lambda _definition: roles)
+    monkeypatch.setattr(playbook_service, "assemble_components", lambda *_args, **_kwargs: (parts, []))
+    monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
+    monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: SimpleNamespace(
+        enabled_modes=playbook_service.MODES))
+    monkeypatch.setattr(playbook_service, "component_delivery_eligibility", lambda *_args: {
+        mode: True for mode in playbook_service.MODES
+    })
+    monkeypatch.setattr(playbook_service, "_evaluate_playbook_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
+    monkeypatch.setattr("app.services.playbook_pace_sources.component_pace_sources", AsyncMock(return_value={}))
+    monkeypatch.setattr(playbook_service, "estimate_delivery_products", lambda *_args, **_kwargs: {
+        mode: {"recommended_price_gbp": "100.00"} for mode in playbook_service.MODES
+    })
+    async def assess(*_args, **_kwargs):
+        return {"modes": {mode: {"offerable": False, "reason": "Awaiting evidence"}
+            for mode in playbook_service.MODES}}, {}
+    monkeypatch.setattr("app.services.commercial_quote_evidence.assess_stored_cell", assess)
+
+    definition = {
+        "id": "TEST-SOFTWARE-LICENCE",
+        "segment": "Test segment",
+        "tier": "Budget",
+        "name": "Test build",
+        "components": {"cpu": "CPU product", "gpu": "GPU product", "os": "Windows licence"},
+    }
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: []))))
+    offer = await playbook_service.build_cell_offer(
+        db, definition, SimpleNamespace(id=7, profit_strategy={}, pricing_model={}),
+        SimpleNamespace(), [], benchmark_index={})
+
+    assert offer["purchasable"] is False
+    assert any("software distribution entitlement" in blocker for blocker in offer["blockers"]), offer["blockers"]
+
+
+@pytest.mark.asyncio
 async def test_gamers_outlet_approval_activates_os_catalogue_candidates_without_publishing(monkeypatch):
     fingerprint='a'*64
     listing=SimpleNamespace(id=91,source_name='Gamers Outlet',title='Windows 11 Home OEM Key',url='https://www.gamers-outlet.net/en/buy-windows-11-home-oem-cd-key',raw_specs={
@@ -289,6 +364,8 @@ async def test_gamers_outlet_approval_activates_os_catalogue_candidates_without_
     assert variant.status=='active'
     assert variant.reviewed_by=='7'
     assert listing.raw_specs['playbook_licence_source_review']['reviewed_by_admin_id']==7
+    assert listing.raw_specs['playbook_licence_source_review']['licence_entitlement_independently_verified'] is False
+    assert listing.raw_specs['playbook_licence_source_review']['customer_offering_enabled'] is False
     assert db.audit.decision_json['licence_entitlement_independently_verified'] is False
     assert db.audit.decision_json['automatic_resale_authorization_claimed'] is False
     assert db.audit.decision_json['prices_published'] is False
