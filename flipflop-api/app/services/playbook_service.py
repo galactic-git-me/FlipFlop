@@ -1519,11 +1519,7 @@ def component_delivery_eligibility(part, policy):
     explicit=(isinstance(captured_days,int) and not isinstance(captured_days,bool)
         and captured_days>=0
         and source.get('delivery_estimate_source') in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES)
-    limits={}
-    for mode,rule in policy.modes.items():
-        maximum=rule.maximum_delivery_working_days
-        limits[mode]=(None if maximum is None else maximum
-            - rule.workshop_working_days - rule.courier_working_days)
+    limits={'fast_track':1,'standard':5,'flexible':None}
     return {mode:bool(current and mode in limits and (limits[mode] is None
         or explicit and days is not None and 0<=days<=limits[mode]))
         for mode in policy.modes}

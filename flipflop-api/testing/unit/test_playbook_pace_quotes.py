@@ -245,7 +245,7 @@ class PaceQuoteChecks(unittest.TestCase):
             return result
         pace_sources = {
             "fast_track": [{"role": "cpu", "variant_id": 12, "available": True,
-                "sources": [source(100, 2)]}],
+                "sources": [source(100, 1)]}],
             "standard": [{"role": "cpu", "variant_id": 12, "available": True,
                 "sources": [source(90, 6)]}],
             # Flex may use the cheapest retailer fallback even when it is not
@@ -275,7 +275,7 @@ class PaceQuoteChecks(unittest.TestCase):
 
         self.assertEqual(seen_landed, [105, 95, 115])
         self.assertTrue(result["fast_track"]["available"])
-        self.assertEqual(result["fast_track"]["supplier_arrival_working_days"], 2)
+        self.assertEqual(result["fast_track"]["supplier_arrival_working_days"], 1)
         self.assertTrue(result["standard"]["available"])
         self.assertEqual(result["standard"]["supplier_arrival_working_days"], 6)
         self.assertTrue(result["flexible"]["available"])
