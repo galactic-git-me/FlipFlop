@@ -1919,6 +1919,10 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
             if source is None and raw.get('playbook_requirement_source'):
                 source={**raw['playbook_requirement_source'],'source':listing.source_name,
                     'fresh':False,'commercial_capture_verified':False}
+        licence_review=(raw.get('playbook_licence_source_review')
+            if isinstance(raw.get('playbook_licence_source_review'),dict) else {})
+        software_customer_offering_enabled=_software_customer_offering_is_enabled(
+            role,source,licence_review)
         # Fresh source price/postage is authoritative for procurement. When
         # absent, the linked listing's own price remains estimate-only.
         item,postage,source_price_verified=_candidate_source_prices(listing.price,source)
@@ -2033,6 +2037,7 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                 and (variant.status in {'active','pending_review'} or variant.status=='hidden'
                     and (variant.consecutive_misses or 0)>=2
                     and (not variant.reject_reason or variant.reject_reason.startswith('freshness:')))),
+            'software_customer_offering_enabled':software_customer_offering_enabled,
             'media_ready':role.startswith('os') or variant.id in ready_ids,
             'photo_ready':role.startswith('os') or bool(approved_model_photos(variant)),
             'photo_approval_status':(variant.asset_media_review or {}).get('status'),
@@ -2158,6 +2163,23 @@ def media_candidate_pool(candidates):
     ready_roles={part['role'] for part in candidates if part.get('media_ready') is True}
     return [part for part in candidates
             if part['role'] not in ready_roles or part.get('media_ready') is True]
+
+
+def _software_customer_offering_is_enabled(role, source, licence_review):
+    """Require exact independent distribution evidence for customer OS offers."""
+    if not str(role or '').startswith('os'):
+        return True
+    source=source if isinstance(source,dict) else {}
+    licence_review=licence_review if isinstance(licence_review,dict) else {}
+    if (source.get('fresh') is True and source.get('active_listing') is True
+            and source.get('evidence_kind')=='official_free_software'):
+        return True
+    return bool(source.get('fresh') is True and source.get('active_listing') is True
+        and licence_review.get('reviewed') is True
+        and licence_review.get('licence_entitlement_independently_verified') is True
+        and licence_review.get('customer_offering_enabled') is True
+        and licence_review.get('licence_review_fingerprint')
+            ==source.get('licence_review_fingerprint'))
 
 
 async def paid_component_sales(db, window_days=90):
@@ -2293,6 +2315,8 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             blockers.append('Link a Wi-Fi/Bluetooth adapter listing; motherboard connectivity is missing or unverified for '
                 +' and '.join(missing_radios))
     for role,part in parts.items():
+        if role.startswith('os') and part.get('software_customer_offering_enabled') is not True:
+            blockers.append('os: independently verified software distribution entitlement is required before customer publication')
         if not role.startswith('os') and role!='wireless_adapter' and not part.get('photo_ready'):
             blockers.append(f"{role}: approve the product photos in the Playbook")
         if not role.startswith('os') and not part.get('media_ready'):
@@ -2746,6 +2770,7 @@ async def approve_gamers_outlet_licence_source(db,listing_id,licence_review_fing
         listing.raw_specs={**raw,'playbook_licence_source_review':{
             'reviewed':True,'reviewed_by_admin_id':actor_id,'reviewed_at':reviewed_at,
             'licence_review_fingerprint':licence_review_fingerprint,
+            'licence_entitlement_independently_verified':False,'customer_offering_enabled':False,
             'review_scope':('Operator approved this exact listing as an internal Playbook OS catalogue candidate after reviewing licence type, device scope, activation claims and supplier terms.' if category=='os' else
                 'Operator reviewed this exact Office/software subscription supplier listing for possible Playbook merchandising. This review does not approve a customer price, segment inclusion, entitlement, resale authorization or storefront publication.'),
             'product_category':category,
