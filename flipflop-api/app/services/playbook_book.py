@@ -200,12 +200,28 @@ async def operational_book(db, history_limit=3):
         segment = pairs.get((row['segment'], row['tier']))
         cell = project_cell(row, segment, parent_by_name.get(row['segment']), proposals, snapshots, [], distribution_records)
         cell['availability_status'] = assignment_availability(segment, states)
-        parent = parent_by_name.get(row['segment'])
-        if parent:
-            guidance = estimate(cell.get('offer'), row, parent, pricing_settings)
-            cell['pricing_guidance'] = await cached_advice(db, parent, row, cell.get('offer'), guidance)
-
         projected.append(cell)
+    # Pending offers are immutable review snapshots and may predate a linked
+    # Listing.price capture. Reuse only the exact listing row's recorded price
+    # to fill estimate-only cost gaps; never promote it to supplier evidence.
+    linked_listing_ids = {
+        int(part['listing_id'])
+        for cell in projected for part in (cell.get('offer') or {}).get('components', [])
+        if str(part.get('listing_id') or '').isdigit()
+    }
+    linked_listing_prices = {}
+    if linked_listing_ids:
+        linked_listing_prices = {
+            listing_id: price for listing_id, price in (await db.execute(
+                select(Listing.id, Listing.price).where(Listing.id.in_(linked_listing_ids))
+            )).all() if price is not None
+        }
+    for cell in projected:
+        row = next((item for item in cells if item['id'] == cell['cell_id']), None)
+        parent = parent_by_name.get(row['segment']) if row else None
+        if parent and row:
+            guidance = estimate(cell.get('offer'), row, parent, pricing_settings, linked_listing_prices)
+            cell['pricing_guidance'] = await cached_advice(db, parent, row, cell.get('offer'), guidance)
     # Approval tasks come from current product state, not an old quote snapshot.
     media_ids={part['variant_id'] for cell in projected for key in ('offer','approved_offer')
         for part in (cell.get(key) or {}).get('components',[]) if part.get('variant_id')}

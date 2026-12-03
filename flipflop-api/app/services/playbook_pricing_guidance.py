@@ -54,16 +54,23 @@ def cost_plus_fifteen(fixed):
         price += Decimal('.01')
 
 
-def estimate(offer, definition, parent, settings):
+def estimate(offer, definition, parent, settings, linked_listing_prices=None):
     from app.services.playbook_service import required_parts, unmodelled_required_components
     parts = {part['role']: deepcopy(part) for part in (offer or {}).get('components', [])}
     gaps = [f'{role}: no selected component' for role in sorted(set(required_parts(definition)) - parts.keys())]
     gaps.extend(unmodelled_required_components(definition))
     known = Decimal(0)
     postage_defaults = []
+    linked_listing_estimates = 0
     for role, part in parts.items():
         supplier = part.get('suggested_supplier_offer') or {}
-        item = amount(supplier.get('item_gbp', part.get('listing_price_gbp')))
+        item = amount(supplier.get('item_gbp'))
+        if item is None:
+            item = amount(part.get('listing_price_gbp'))
+        if item is None and linked_listing_prices:
+            item = amount(linked_listing_prices.get(part.get('listing_id')))
+            if item is not None:
+                linked_listing_estimates += 1
         postage, postage_verified = buying_postage(part, supplier)
         if supplier:
             quantity=part.get('quantity') or 1
@@ -90,7 +97,8 @@ def estimate(offer, definition, parent, settings):
               'fixed_cost_gbp': money(fixed),
               'assumptions': ['Fallback profit is 15% of total cost (markup), not a 15% sales margin.',
                               'Unknown buying postage defaults to £0.00; selling-build delivery defaults to £15.00.',
-                              'Linked listing and historical source prices are estimates unless the exact supplier quote is fresh; purchase and publication gates still require current source and stock evidence.',
+                              'Linked listing prices are estimate-only unless the exact supplier quote is fresh; purchase and publication gates still require current source and stock evidence.',
+                              *([f'{linked_listing_estimates} component cost(s) use recorded linked-listing prices as estimates only.'] if linked_listing_estimates else []),
                               'Includes operating allowances and payment/warranty/returns rates; VAT assumes current non-registration.',
                               *postage_defaults],
               'market_advice': {'status': 'unavailable', 'summary': 'Checking stored sold-price evidence.'}}
