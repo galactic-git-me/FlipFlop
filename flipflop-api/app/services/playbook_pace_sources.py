@@ -8,7 +8,10 @@ from app.services.commerce_pricing import FulfilmentMode
 
 
 _EXPLICIT_LISTING_ARRIVAL_ESTIMATES={'listing_estimate','retailer_page_displayed_estimate',
-    'retailer_page_estimate','structured_product_offer_calendar_days','structured_offer_calendar'}
+    'retailer_page_estimate','structured_product_offer_calendar_days','structured_offer_calendar',
+    # Official free software downloads are available immediately; this delivery
+    # classification does not grant customer distribution entitlement.
+    'official_software_download'}
 
 
 def _arrival_precedence(source):
