@@ -1012,7 +1012,7 @@ async def storefront_liveness():
     from fastapi import HTTPException
 
     if settings.app_env.strip().casefold() in {"dev", "development"}:
-        storefront_url = "http://127.0.0.1:4313/"
+        storefront_url = settings.frontend_url.rstrip("/") + "/"
     else:
         storefront_url = settings.google_merchant_store_url.rstrip("/") + "/"
 
