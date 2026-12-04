@@ -157,6 +157,7 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
     settings = SimpleNamespace()
 
     empty_db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalar_one_or_none=lambda: None,
         scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(
         empty_db, definition, parent, settings, [], benchmark_index={}
@@ -272,6 +273,7 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     definition = {"id": "TEST-DELIVERY", "segment": "Gaming", "tier": "Budget", "name": "Test build",
         "components": {"cpu": "AMD Ryzen 5 5600", "gpu": "NVIDIA GeForce RTX 4060"}}
     empty_db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalar_one_or_none=lambda: None,
         scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(empty_db, definition,
         SimpleNamespace(id=7, profit_strategy={}, pricing_model={}), SimpleNamespace(), candidates, benchmark_index={})
@@ -333,6 +335,7 @@ async def test_unverified_windows_remains_an_os_choice_without_blocking_build_pu
         "components": {"cpu": "CPU product", "gpu": "GPU product", "os": "Windows licence"},
     }
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalar_one_or_none=lambda: None,
         scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(
         db, definition, SimpleNamespace(id=7, profit_strategy={}, pricing_model={}),
