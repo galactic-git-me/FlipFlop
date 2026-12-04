@@ -147,6 +147,10 @@ def quote_delivery_modes(
         if price <= 0:
             result["modes"][name] = reject("A positive selling price is required")
             continue
+        minimum_margin=max(MINIMUM_PROFIT_MARGIN,mode.minimum_margin_fraction)
+        if contribution < mode.minimum_contribution_gbp or net <= 0 or contribution < net*minimum_margin:
+            result["modes"][name] = reject("The approved repricing amount would breach the existing contribution or margin floor")
+            continue
         market = policy.market
         if market is not None and not _recent(market.observed_at, now, timedelta(days=30)):
             result["modes"][name] = reject("Current sold-market evidence is required")
@@ -231,7 +235,7 @@ def mode_economics(policy, mode, landed):
                 and contribution >= net * minimum_margin):
             break
         floor += PENNY
-    price = floor + mode.premium_gbp
+    price = mode.repricing_price_gbp if mode.repricing_price_gbp is not None else floor + mode.premium_gbp
     net, charges, true_cost, contribution = _economics(policy, fixed, price)
     return {"price": price, "floor": floor, "net": net, "charges": charges, "true_cost": true_cost, "contribution": contribution}
 
