@@ -63,6 +63,27 @@ def _money(value):
     return number if number.is_finite() and number >= 0 else None
 
 
+def _latest_amazon_bestseller_snapshot_query(model, asins, now):
+    """Fetch only the newest 30-day observation for each candidate ASIN.
+
+    Demand scoring uses one current bestseller record per product. Loading the
+    full observation history made a proposal rebuild transfer every repeated
+    scrape for those ASINs, even though all but the newest row were discarded.
+    """
+    cutoff = (now - timedelta(days=30)).replace(tzinfo=None)
+    end = now.replace(tzinfo=None)
+    return (
+        select(model)
+        .where(
+            model.asin.in_(asins),
+            model.captured_at >= cutoff,
+            model.captured_at <= end,
+        )
+        .distinct(model.asin)
+        .order_by(model.asin, model.captured_at.desc(), model.id.desc())
+    )
+
+
 def _json_number(value):
     if value is None or isinstance(value,bool):return None
     try:number=float(value)
@@ -316,11 +337,9 @@ async def load_demand_evidence(db, candidates, definition, *, now=None):
     if cached is not None:return cached
     amazon_by_asin={}
     if asins:
-        rows=(await db.execute(select(AmazonBestsellerObservation).where(
-            AmazonBestsellerObservation.asin.in_(asins),
-            AmazonBestsellerObservation.captured_at>=(now-timedelta(days=30)).replace(tzinfo=None),
-            AmazonBestsellerObservation.captured_at<=now.replace(tzinfo=None)
-        ).order_by(AmazonBestsellerObservation.captured_at.desc()))).scalars().all()
+        rows=(await db.execute(_latest_amazon_bestseller_snapshot_query(
+            AmazonBestsellerObservation, asins, now
+        ))).scalars().all()
         for row in rows:amazon_by_asin.setdefault(str(row.asin).upper(),row)
     ebay_by_cpk={}
     if cpks:
