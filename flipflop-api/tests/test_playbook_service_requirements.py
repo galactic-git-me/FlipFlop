@@ -141,6 +141,7 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
         assert _deterministic_pair_verdict('gpu_case',pair['evidence'])=='compatible'
     assert manufacturer_facts('gpu','ASUS Prime GeForce RTX 5060 Ti 8GB GDDR7 OC Edition')=={}
     assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE OC 16GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE MAX OC 8GB Graphics Card')=={}
     assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 Ti 8GB Graphics Card')=={}
     assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 WINDFORCE OC 8GB Graphics Card')['vram_gb']==8
     assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 8GB Graphics Card')['vram_gb']==8

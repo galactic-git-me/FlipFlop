@@ -199,7 +199,7 @@ def manufacturer_facts(role,title,product_identifier=None):
         return {'source_url':'https://www.gigabyte.com/in/Graphics-Card/GV-N5060WF2OC-8GD/sp',
                 'vram_gb':8,'length_mm':199,'height_mm':116,'width_mm':40,'recommended_psu_w':550,
                 'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
-    if role=='gpu' and 'gigabyte' in text and re.search(r'\brtx\s*5060\b',text) and re.search(r'\bwindforce\s*max\s*oc\b',text):
+    if role=='gpu' and 'gigabyte' in text and re.search(r'\brtx\s*5060\b',text) and re.search(r'\bwindforce\s*max\s*oc\b',text) and not re.search(r'\bti\b',text):
         return {'source_url':'https://www.gigabyte.com/ie/Graphics-Card/GV-N5060WF2MAX-OC-8GD/sp',
                 'vram_gb':8,'length_mm':199,'height_mm':116,'width_mm':40,'recommended_psu_w':550,
                 'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
