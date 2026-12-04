@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
 from app.services.playbook_selection import (
-    _demand_tie_key, _has_current_supplier, bestseller_candidate_allowed,
+    _demand_tie_key, _has_current_supplier, _latest_amazon_bestseller_snapshot_query,
+    bestseller_candidate_allowed,
     segment_topics, tier_order,
 )
 
@@ -90,6 +91,23 @@ def test_authored_out_of_range_exception_still_requires_exact_asin_link():
         rank=87,rank_current=True,range_reason=reason)
     assert not bestseller_candidate_allowed(asin='B000000003',linked_asin=None,
         rank=87,rank_current=True,range_reason=reason)
+
+
+def test_demand_snapshot_query_reads_only_latest_observation_per_asin():
+    from sqlalchemy.dialects import postgresql
+    from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
+
+    now = datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc)
+    statement = _latest_amazon_bestseller_snapshot_query(
+        AmazonBestsellerObservation, {'B000000001', 'B000000002'}, now
+    )
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert 'DISTINCT ON (amazon_bestseller_observations.asin)' in sql
+    assert 'amazon_bestseller_observations.captured_at DESC' in sql
+    assert 'amazon_bestseller_observations.id DESC' in sql
+    assert 'amazon_bestseller_observations.captured_at >=' in sql
+    assert 'amazon_bestseller_observations.captured_at <=' in sql
 
 
 def test_midrange_price_pool_counts_distinct_cpk_products_once():
