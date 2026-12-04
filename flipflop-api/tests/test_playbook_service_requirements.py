@@ -104,7 +104,7 @@ def test_rog_crosshair_x870e_hero_fact_avoids_unneeded_wireless_extra():
     assert wireless_extra_required({'title':title,'planning_engineering':facts})==[]
 
 
-def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
+def test_gpu_case_clearance_does_not_veto_playbook_while_gpu_identity_stays_source_backed():
     from app.services.playbook_component_facts import manufacturer_facts, resolve_primary_engineering
     from app.services.compatibility_llm_review import compatibility_review_input, _deterministic_pair_verdict
     cases=[
@@ -136,9 +136,16 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
                     'planning_engineering':verified,'manufacturer_facts':facts},
                 {'role':'case','title':case_title,'engineering':{},'planning_engineering':{},
                     'manufacturer_facts':case_facts}]}
-        pair=next(row for row in compatibility_review_input(offer)['required_pair_evidence']
-            if row['pair']=='gpu_case')
-        assert _deterministic_pair_verdict('gpu_case',pair['evidence'])=='compatible'
+        # Dimensions remain available for workshop/customer fit guidance, but
+        # Playbook publication does not hard-reject this GPU based on case size.
+        pairs={row['pair']:row['evidence'] for row in compatibility_review_input(offer)['required_pair_evidence']}
+        assert 'gpu_case' not in pairs
+        if title.startswith('XFX'):
+            assert verified['length_mm']==325
+            # Even an exact 320 mm case limit is guidance, not a Playbook veto.
+            offer['components'][1]['manufacturer_facts']['max_gpu_length_mm']=320
+            assert 'gpu_case' not in {row['pair'] for row in
+                compatibility_review_input(offer)['required_pair_evidence']}
     assert manufacturer_facts('gpu','ASUS Prime GeForce RTX 5060 Ti 8GB GDDR7 OC Edition')=={}
     assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE OC 16GB Graphics Card')=={}
     assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE MAX OC 8GB Graphics Card')=={}
@@ -146,8 +153,9 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
     assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 WINDFORCE OC 8GB Graphics Card')['vram_gb']==8
     assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 8GB Graphics Card')['vram_gb']==8
     assert resolve_primary_engineering({'role':'gpu','title':cases[0][0],'engineering':{}})['gpu_power_connectors']=={'8pin':1}
-    assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':304,'case.max_gpu_length_mm':200})=='incompatible'
-    assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':325,'case.max_gpu_length_mm':320})=='incompatible'
+    # Actual GPU-to-motherboard interface compatibility remains a publication check.
+    assert _deterministic_pair_verdict('gpu_motherboard',{
+        'gpu.gpu_interface':'PCIe 5.0','motherboard.gpu_interfaces':['PCIe']})=='compatible'
     corsair_title='CORSAIR 9000D RGB AIRFLOW Super Full-Tower PC Case CC-9011273-WW'
     corsair=manufacturer_facts('case',corsair_title)
     assert corsair['max_gpu_length_mm']==580
@@ -155,9 +163,28 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
     offer={'components':[{'role':'gpu','title':cases[3][0],
                 'manufacturer_facts':manufacturer_facts('gpu',cases[3][0])},
             {'role':'case','title':corsair_title,'manufacturer_facts':corsair}]}
-    pair=next(row for row in compatibility_review_input(offer)['required_pair_evidence']
-        if row['pair']=='gpu_case')
-    assert _deterministic_pair_verdict('gpu_case',pair['evidence'])=='compatible'
+    assert 'gpu_case' not in {row['pair'] for row in compatibility_review_input(offer)['required_pair_evidence']}
+
+
+def test_cached_gpu_size_conflict_no_longer_blocks_playbook_publication():
+    from app.services.compatibility_llm_review import validate_compatibility_review
+
+    offer={'components':[
+        {'role':'gpu','title':'Example PCIe GPU','planning_engineering':{
+            'reviewed':True,'gpu_interface':'PCIe 5.0','length_mm':350}},
+        {'role':'motherboard','title':'Example ATX motherboard','planning_engineering':{
+            'reviewed':True,'socket':'am5','form_factor':'atx','gpu_interfaces':['pcie']}},
+        {'role':'case','title':'Example compact case','planning_engineering':{
+            'reviewed':True,'supported_form_factors':['atx'],'max_gpu_length_mm':250}},
+    ]}
+    stale_review={'status':'incompatible','checks':[
+        {'pair':'gpu_case','verdict':'incompatible','evidence':['gpu.length_mm','case.max_gpu_length_mm']},
+        {'pair':'gpu_motherboard','verdict':'compatible','evidence':[]},
+        {'pair':'motherboard_case','verdict':'compatible','evidence':[]},
+    ]}
+    reviewed=validate_compatibility_review(offer,stale_review)
+    assert reviewed['status']=='compatible'
+    assert {row['pair'] for row in reviewed['checks']}=={'gpu_motherboard','motherboard_case'}
 
 
 def test_ram_assembly_prefers_smallest_authored_capacity_before_stock_priority():

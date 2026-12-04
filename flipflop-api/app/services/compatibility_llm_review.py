@@ -105,7 +105,6 @@ def compatibility_review_input(offer):
         'ram_motherboard':(('ram','memory_generation'),('motherboard','memory_generation')),
         'gpu_motherboard':(('gpu','interface'),('motherboard','gpu_interfaces')),
         'motherboard_case':(('motherboard','form_factor'),('case','supported_form_factors')),
-        'gpu_case':(('gpu','length_mm'),('case','max_gpu_length_mm')),
         'am4_platform':(('motherboard','socket'),('cpu','socket'),('ram','memory_generation')),
     }.items():
         evidence={}
@@ -177,23 +176,6 @@ def _deterministic_pair_verdict(pair, evidence):
         board_norm=_normalised_fact(board)
         supported_values=supported if isinstance(supported,(list,tuple,set)) else [supported]
         return 'compatible' if board_norm in {_normalised_fact(item) for item in supported_values} else 'incompatible'
-    if pair=='gpu_case':
-        gpu_length=value('gpu','length_mm','graphics_card_length','length')
-        case_limit=value('case','max_gpu_length_mm','max_gpu_length','maximum_gpu_length')
-        def mm(raw):
-            text=str(raw or '').casefold().replace(',','')
-            match=re.search(r'\d+(?:\.\d+)?',text)
-            if not match:
-                return None
-            value=float(match.group())
-            unit=text[match.end():].strip()
-            if re.match(r'(?:cm|centimet(?:er|re)s?)\b',unit):
-                return value*10
-            if re.match(r'^(?:in|inch(?:es)?|\")',unit):
-                return value*25.4
-            return value
-        gpu_mm,case_mm=mm(gpu_length),mm(case_limit)
-        return ('compatible' if gpu_mm<=case_mm else 'incompatible') if gpu_mm is not None and case_mm is not None else 'insufficient_evidence'
     if pair=='am4_platform':
         board=value('motherboard','socket','cpu_socket','processor_socket')
         cpu=value('cpu','socket','cpu_socket','processor_socket')
@@ -217,7 +199,7 @@ def validate_compatibility_review(offer, review):
     roles={part['role'] for part in parts}
     relationships={}
     for first,second in (('motherboard','case'),('cpu','motherboard'),('ram','motherboard'),
-            ('gpu','motherboard'),('gpu','case')):
+            ('gpu','motherboard')):
         if first in roles and second in roles:
             relationships[f'{first}_{second}']={first,second}
     if {'cpu','motherboard','ram'}.issubset(roles):
@@ -282,8 +264,6 @@ async def review_compatibility_evidence(offer):
     for first, second in (('cpu', 'motherboard'), ('ram', 'motherboard'), ('gpu', 'motherboard')):
         if first in roles and second in roles:
             expected_pairs.add(f'{first}_{second}')
-    if {'gpu','case'}.issubset(roles):
-        expected_pairs.add('gpu_case')
     if {'cpu','motherboard','ram'}.issubset(roles):
         expected_pairs.add('am4_platform')
 
@@ -305,7 +285,7 @@ async def review_compatibility_evidence(offer):
         'For every listed pair, decide using only its facts; missing, ambiguous, or conflicting facts mean '
         'insufficient_evidence. CPU and motherboard sockets must match. RAM and motherboard memory generations '
         'must match. GPU and motherboard must both provide PCIe. The motherboard form factor must be in the case '
-        'supported-form-factors. GPU length must not exceed the case maximum. If the motherboard socket is AM4, '
+        'supported-form-factors. GPU length and case clearance are customer-facing fit guidance, not a Playbook publication veto. If the motherboard socket is AM4, '
         'the CPU must be AM4 and RAM must be DDR4. Never infer from product names. Do not repeat the facts. '
         'Return exactly one JSON object with a checks array, one item per pair; each item has pair and verdict only. '
         'Use the exact supplied pair IDs and only these verdicts: compatible, incompatible, insufficient_evidence. '
