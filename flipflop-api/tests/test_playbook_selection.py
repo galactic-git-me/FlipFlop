@@ -140,6 +140,8 @@ def test_stored_offer_freshness_requires_current_timestamp_and_stock_evidence():
     row['suggested_supplier_offer']=offer
 
     assert _has_current_supplier(row)
+    row['suggested_supplier_offer']={**offer,'match_basis':'exact_product_identity'}
+    assert _has_current_supplier(row)
 
     for update in (
         {'observed_at':(now-timedelta(hours=25)).isoformat()},

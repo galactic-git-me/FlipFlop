@@ -78,7 +78,8 @@ def _stored_offer_is_current(offer):
             or offer.get('stock_status') not in {'available', 'in_stock'}
             or not offer.get('stock_evidence')
             or not offer.get('url')
-            or offer.get('match_basis') not in {'exact_cpk_and_product', 'exact_product'}):
+            or offer.get('match_basis') not in {
+                'exact_cpk_and_product', 'exact_product_identity', 'exact_product'}):
         return False
     observed_at=offer.get('observed_at')
     try:
