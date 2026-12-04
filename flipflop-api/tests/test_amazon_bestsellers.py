@@ -6,6 +6,8 @@ from app.services.amazon_bestsellers import (
     name_similarity,
     bestseller_item_matches_category,
     bestseller_cpk_reconciliation_rank_limit,
+    _bestseller_cpk_category_aliases,
+    _bestseller_motherboard_model_key,
     _valid_exact_asin_cpk,
 )
 from app.gem_radar.product_identity_registry import identifier_claims
@@ -42,6 +44,13 @@ def test_cross_retail_identity_retry_excludes_marketplace_scoped_asin():
 def test_cpk_reconciliation_covers_top_20_and_top_100_cases():
     assert bestseller_cpk_reconciliation_rank_limit("motherboard") == 20
     assert bestseller_cpk_reconciliation_rank_limit("case") == 100
+    assert set(_bestseller_cpk_category_aliases("storage")) == {"storage", "ssd"}
+    assert set(_bestseller_cpk_category_aliases("cooler")) == {"cooler", "cooling"}
+    board = "GIGABYTE B850 EAGLE WIFI7 ICE motherboard"
+    board_key = _bestseller_motherboard_model_key(board)
+    assert board_key == "b850eaglewifi7ice"
+    assert board_key in "gigabyte-b850-eagle-wifi7-ice".replace("-", "")
+    assert board_key not in "gigabyte-b850-eagle-wifi7".replace("-", "")
 
 
 def test_exact_asin_accepts_incomplete_cpk_facts_but_rejects_conflicts():

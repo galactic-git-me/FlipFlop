@@ -495,6 +495,37 @@ def _valid_exact_asin_cpk(data: dict | None, title: str, category: str) -> bool:
     )
 
 
+def _bestseller_cpk_category_aliases(category: str) -> tuple[str, str]:
+    """Return the stored CPK category labels accepted for an Amazon list."""
+    return {"storage": ("storage", "ssd"), "cooler": ("cooler", "cooling")}.get(
+        category, (category, category)
+    )
+
+
+def _bestseller_motherboard_model_key(title: str) -> str | None:
+    """Keep board-specific suffixes such as ICE/WIFI7 in model comparisons."""
+    chipset = re.search(
+        r"\b(?:[ax]\d{3}|[bhzq]\d{2,3})[a-z]{0,2}(?:-[a-z0-9]+)?\b",
+        title,
+        re.IGNORECASE,
+    )
+    if not chipset:
+        return None
+    generic = {
+        "motherboard", "mainboard", "mobo", "atx", "matx", "m-atx", "micro",
+        "mini-itx", "itx", "eatx", "ddr3", "ddr4", "ddr5", "socket", "am4",
+        "am5", "lga1151", "lga1200", "lga1700", "lga1851", "for", "with",
+        "supports", "support", "and", "cpu", "cpus", "processor", "intel", "amd",
+    }
+    parts = [chipset.group(0)]
+    for word in title[chipset.end():].split()[:6]:
+        token = re.sub(r"[^a-z0-9-]", "", word.casefold())
+        if not token or token in generic:
+            break
+        parts.append(token)
+    return re.sub(r"[^a-z0-9]", "", "".join(parts).casefold())
+
+
 async def _best_exact_model_cpk(db, title: str, category: str) -> dict | None:
     """Find one existing, validated CPK by exact normalized brand + model."""
     brand = normalise_brand(title_brand(title))
@@ -508,12 +539,15 @@ async def _best_exact_model_cpk(db, title: str, category: str) -> dict | None:
     # A model substring alone is not enough: every candidate below must also
     # pass the shared exact variant/category/brand gates. Where the title has
     # an MPN, require it to agree with the candidate CPK.
+    category_label, category_alias = _bestseller_cpk_category_aliases(category)
     rows = (await db.execute(text("""
         SELECT listing_id, cpk, cpk_data
         FROM gem_radar_listing_cpk
-        WHERE cpk_data->>'category' = :category
-    """), {"category": category})).mappings().all()
+        WHERE cpk_data->>'category' IN (:category_label, :category_alias)
+    """), {"category_label": category_label, "category_alias": category_alias})).mappings().all()
     title_key = re.sub(r"[^a-z0-9]", "", title.casefold())
+    board_model_key = (_bestseller_motherboard_model_key(title)
+                       if category == "motherboard" else None)
     generic_models = {
         "case", "pccase", "computercase", "motherboard", "mainboard",
         "graphicscard", "gpu", "powersupply", "psu", "memory", "ram",
@@ -531,6 +565,8 @@ async def _best_exact_model_cpk(db, title: str, category: str) -> dict | None:
         if (normalise_brand(data.get("brand")) != brand or len(model) < 5
                 or model in generic_models
                 or model not in title_key or not _valid_existing_cpk(data, title)):
+            continue
+        if category == "motherboard" and (not board_model_key or board_model_key not in model):
             continue
         if expected_mpn:
             normalized_mpn = re.sub(r"[^a-z0-9]", "", expected_mpn.casefold())
@@ -817,7 +853,7 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                         results["category_results"][category] = {"status": "failed", "error": str(capture_error)}
                         continue
                     try:
-                        match_categories = {"storage": {"ssd", "storage"}, "cooler": {"cooler", "cooling"}}.get(category, {category})
+                        match_categories = set(_bestseller_cpk_category_aliases(category))
                         scored_for_category = [
                             row for row in scored
                             if (row.get("category") or "").lower() in match_categories
