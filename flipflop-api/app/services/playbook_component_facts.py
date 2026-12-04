@@ -195,7 +195,7 @@ def manufacturer_facts(role,title,product_identifier=None):
         return {'source_url':'https://storage-asset.msi.com/datasheet/vga/us/GeForce-RTX-5080-16G-INSPIRE-3X-OC-BLACK.pdf',
                 'vram_gb':16,'length_mm':288,'height_mm':112,'width_mm':50,'power_w':360,
                 'recommended_psu_w':850,'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
-    if role=='gpu' and 'gigabyte' in text and re.search(r'\brtx\s*5060\b',text) and re.search(r'\bwindforce\s*oc\b',text) and not re.search(r'\bmax\b',text):
+    if role=='gpu' and 'gigabyte' in text and re.search(r'\brtx\s*5060\b',text) and re.search(r'\bwindforce\s*oc\b',text) and not re.search(r'\b(?:max|ti)\b',text):
         return {'source_url':'https://www.gigabyte.com/in/Graphics-Card/GV-N5060WF2OC-8GD/sp',
                 'vram_gb':8,'length_mm':199,'height_mm':116,'width_mm':40,'recommended_psu_w':550,
                 'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
@@ -235,7 +235,7 @@ def manufacturer_facts(role,title,product_identifier=None):
         return {'source_url':'https://www.zotac.com/download/mediadrivers/External/GraphicsCard/5080/Brochure/ZT-B50800J2-10P-brochure.pdf',
                 'vram_gb':16,'length_mm':303.5,'height_mm':115.8,'width_mm':55.7,'power_w':360,
                 'recommended_psu_w':850,'gpu_power_connectors':{'12v2x6':1},'gpu_interface':'pcie'}
-    if role=='gpu' and 'asus' in text and re.search(r'\bdual\b.*\brtx\s*5060\b.*\b8\s*gb\b',text):
+    if role=='gpu' and 'asus' in text and re.search(r'\bdual\b.*\brtx\s*5060\b.*\b8\s*gb\b',text) and not re.search(r'\bti\b',text):
         return {'source_url':'https://www.asus.com/ea-sw/motherboards-components/graphics-cards/dual/dual-rtx5060-o8g/techspec/',
                 'vram_gb':8,'length_mm':228,'height_mm':123,'width_mm':50,'recommended_psu_w':550,
                 'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
