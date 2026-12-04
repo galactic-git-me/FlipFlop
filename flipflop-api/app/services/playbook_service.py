@@ -1994,6 +1994,7 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                             |set(invalidation.get('conflicted_fields') or []))}
         from app.services.playbook_component_facts import resolve_primary_engineering
         engineering=resolve_primary_engineering({'role':role,'title':listing.title,
+            'asin':amazon_asin(listing.url),
             'engineering':engineering})
         invalidation=((listing.raw_specs or {}).get('configurator') or {}).get('review_invalidation') or {}
         if invalidation:
@@ -2142,7 +2143,7 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                 """),{'listing_id':part['external_listing_id'],'cpk':part['cpk'],
                     'cpk_data':json.dumps(data),'confidence':0.95})
         part.pop('external_listing_id',None)
-        part['manufacturer_facts']=manufacturer_facts(part['role'],part['title'])
+        part['manufacturer_facts']=manufacturer_facts(part['role'],part['title'],part.get('asin'))
         cache=db.info.setdefault('playbook_planning_specs',{})
         if part['listing_id'] not in cache:
             listing=next(row[2] for row in selected if row[2].id==part['listing_id'])

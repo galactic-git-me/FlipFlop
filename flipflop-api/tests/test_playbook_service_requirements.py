@@ -140,6 +140,11 @@ def test_exact_selected_gpu_manufacturer_dimensions_resolve_gpu_case_fit():
             if row['pair']=='gpu_case')
         assert _deterministic_pair_verdict('gpu_case',pair['evidence'])=='compatible'
     assert manufacturer_facts('gpu','ASUS Prime GeForce RTX 5060 Ti 8GB GDDR7 OC Edition')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE OC 16GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE MAX OC 8GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 Ti 8GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 WINDFORCE OC 8GB Graphics Card')['vram_gb']==8
+    assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 8GB Graphics Card')['vram_gb']==8
     assert resolve_primary_engineering({'role':'gpu','title':cases[0][0],'engineering':{}})['gpu_power_connectors']=={'8pin':1}
     assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':304,'case.max_gpu_length_mm':200})=='incompatible'
     assert _deterministic_pair_verdict('gpu_case',{'gpu.length_mm':325,'case.max_gpu_length_mm':320})=='incompatible'
