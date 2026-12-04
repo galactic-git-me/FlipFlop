@@ -1,5 +1,7 @@
 # Core
-fastapi>=0.115.5
+# FastAPI 0.142 introduced native OpenTelemetry middleware that currently
+# conflicts with the OpenTelemetry API version resolved in the CI environment.
+fastapi>=0.115.5,<0.142
 uvicorn[standard]==0.32.1
 watchfiles>=1.0,<2.0
 python-dotenv==1.0.1
