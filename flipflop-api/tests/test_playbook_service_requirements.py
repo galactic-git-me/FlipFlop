@@ -610,3 +610,39 @@ def test_incomplete_multi_part_bom_cannot_keep_single_part_prices_or_upsells():
     assert all(offer['recommended_price_gbp'] is None for offer in result.values())
     assert all(offer['estimated_profit_gbp'] is None for offer in result.values())
     assert all(offer['recommended_component_variant_ids']==[] for offer in result.values())
+
+def test_case_default_is_stably_randomized_from_compatible_cases_and_preserves_saved_choice():
+    definition={'id':'CASE-TEST','tier':'Budget','components':{
+        'cpu':'AMD Ryzen 5 5600G','motherboard':'MSI B550 ATX AM4 DDR4 motherboard',
+        'ram':'32GB DDR4 memory kit','gpu':'Integrated graphics','storage':'1TB NVMe SSD',
+        'psu':'650W ATX power supply','cooling':'CPU air cooler','case':'customer-selected case'}}
+    def sourced(variant,role,title,price,**extra):
+        row={'role':role,'title':title,'variant_id':variant,'listing_id':1000+variant,
+            'source_url':f'https://supplier.example/{variant}','listing_price_gbp':str(price),
+            'source_price_verified':True,'catalogue_approved':True,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':'new','item_gbp':str(price),'delivery_gbp':'0.00','postage_verified':True,
+                'commercial_capture_verified':True},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':'new','postage_verified':True,'delivery_gbp':'0.00'},**extra}
+        return row
+    rows=[
+        sourced(1,'cpu','AMD Ryzen 5 5600G Processor',100,engineering={'reviewed':True,'socket':'am4','integrated_graphics':True}),
+        sourced(2,'motherboard','MSI B550 ATX AM4 DDR4 motherboard',90,engineering={'reviewed':True,'socket':'am4','form_factor':'atx','ram_type':'ddr4'}),
+        sourced(3,'ram','32GB DDR4 memory kit',40,engineering={'reviewed':True,'ram_type':'ddr4'}),
+        sourced(4,'storage','1TB NVMe SSD',40),
+        sourced(5,'psu','650W ATX power supply',55),
+        sourced(6,'cooling','CPU air cooler',20),
+        sourced(7,'case','Micro-ATX only case',35,case_catalogue_id=70,engineering={'supported_form_factors':['micro_atx']}),
+        sourced(8,'case','ATX mid-tower case',50,case_catalogue_id=80,engineering={'supported_form_factors':['atx','micro_atx','mini_itx']}),
+        sourced(9,'case','Second ATX mid-tower case',60,case_catalogue_id=90,engineering={'supported_form_factors':['atx','micro_atx','mini_itx']}),
+    ]
+    fit_case=lambda selected,case: selected['motherboard']['engineering']['form_factor'] in case['engineering']['supported_form_factors']
+    first,_=assemble_components(definition,rows,fit_check=lambda *_:True,case_fit_check=fit_case)
+    second,_=assemble_components(definition,rows,fit_check=lambda *_:True,case_fit_check=fit_case)
+    assert first['case']['variant_id']==second['case']['variant_id']
+    assert first['case']['variant_id'] in {8,9}
+    assert first['case']['_selection_trace']['status']=='randomized_compatible_case'
+    saved,_=assemble_components(definition,rows,fit_check=lambda *_:True,case_fit_check=fit_case,
+        preferred_case_variant_id=9)
+    assert saved['case']['variant_id']==9

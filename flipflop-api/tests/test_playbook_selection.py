@@ -34,12 +34,20 @@ def candidate(variant_id, price, *, role='cpu', score=None, sold=None, rank=None
     return row
 
 
-def test_budget_uses_lowest_verified_landed_price_and_skips_stale_cheapest():
+def test_budget_uses_nearest_rank_10th_percentile_after_stale_candidates_are_removed():
     rows=[candidate(1,100,fresh=False),candidate(2,125),candidate(3,140)]
     chosen=tier_order(rows,'cpu','Budget','AMD Ryzen 5 9600X','gaming',None)
     assert chosen[0]['variant_id']==2
-    assert chosen[0]['_selection_trace']['rule'].startswith('lowest verified landed cost')
+    assert chosen[0]['_selection_trace']['rule'].startswith('10th percentile')
     assert chosen[0]['_selection_trace']['eligible_candidate_count']==2
+
+
+def test_budget_10th_percentile_selects_the_second_rank_of_twenty():
+    rows=[candidate(index,100+index*10) for index in range(1,21)]
+    chosen=tier_order(rows,'cpu','Budget','AMD Ryzen 5 9600X','gaming',None)
+    assert chosen[0]['variant_id']==2
+    assert chosen[0]['_selection_trace']['target_price_percentile']==10
+    assert chosen[0]['_selection_trace']['target_price_gbp']=='120.00'
 
 
 def test_mid_range_selects_the_median_verified_price():
@@ -53,13 +61,26 @@ def test_high_end_requires_same_source_performance_evidence():
     rows=[candidate(1,300,score=100),candidate(2,500,score=150),
         candidate(3,700,score=999,source='different-source')]
     chosen=tier_order(rows,'cpu','High-end','AMD Ryzen 5 9600X','gaming',
-        {'metric':'overall_score','benchmark_source':'benchmark-a'})
+        {'metric':'overall_score','benchmark_source':'benchmark-a','overall_score':100})
     assert [row['variant_id'] for row in chosen]==[2,1]
     assert chosen[0]['_selection_trace']['performance_metric']=='overall_score'
 
 
+def test_high_end_uses_nearest_rank_90th_price_after_benchmark_floor():
+    rows=[candidate(index,100+index*10,score=100+index)
+        for index in range(1,21)]
+    chosen=tier_order(rows,'cpu','High-end','AMD Ryzen 5 9600X','gaming',
+        {'metric':'overall_score','benchmark_source':'benchmark-a','overall_score':100})
+    assert chosen[0]['variant_id']==18
+    assert chosen[0]['_selection_trace']['target_price_percentile']==90
+    assert chosen[0]['_selection_trace']['performance_used_as_segment_floor'] is True
+    assert chosen[0]['_selection_trace']['performance_used_for_selection'] is False
+
+
 def test_high_end_returns_no_choice_when_benchmark_source_is_missing():
     assert tier_order([candidate(1,300,score=100)],'gpu','High-end','RTX 5060 Ti 16GB','gaming',{})==[]
+    assert tier_order([candidate(1,300,score=100)],'gpu','High-end','RTX 5060 Ti 16GB','gaming',
+        {'metric':'overall_score','benchmark_source':'benchmark-a'})==[]
 
 
 def test_demand_tie_key_keeps_missing_distinct_from_measured_zero():

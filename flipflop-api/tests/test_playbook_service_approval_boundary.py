@@ -697,19 +697,20 @@ async def test_queued_rebuild_does_not_cancel_an_active_supplier_refresh(monkeyp
 def _price_review_offer(item_gbp, *, url='https://supplier.example/cpu', postage_verified=True):
     pace_options={mode:[{'role':'cpu','variant_id':7,'sources':[{
         'url':url,'item_gbp':str(item_gbp),'delivery_gbp':'0.00',
-        'postage_verified':postage_verified,
+        'listing_type':'retail','postage_verified':postage_verified,
     }]}] for mode in ('standard','fast_track','flexible')}
     delivery_products={mode:{'recommended_price_gbp':'500.00'}
         for mode in ('standard','fast_track','flexible')}
     return {'component_pace_options':pace_options,'delivery_products':delivery_products}
 
 
-def test_landed_cost_change_at_five_percent_does_not_require_review():
+def test_landed_cost_change_at_five_percent_requires_review_and_passes_pounds_through():
     before=_price_review_offer('100.00')
     current=_price_review_offer('105.00')
     result=playbook_service.component_price_change_review(before,current)
-    assert result['required'] is False
-    assert result['changes']==[]
+    assert result['required'] is True
+    assert {row['new_build_price_gbp'] for row in result['changes']}=={'505.00'}
+    assert all(row['change_gbp']=='5.00' for row in result['changes'])
 
 
 def test_landed_cost_change_over_five_percent_requires_review_for_each_pace():
@@ -718,8 +719,8 @@ def test_landed_cost_change_over_five_percent_requires_review_for_each_pace():
     result=playbook_service.component_price_change_review(before,current)
     assert result['required'] is True
     assert {row['mode'] for row in result['changes']}=={'standard','fast_track','flexible'}
-    assert all(row['review_reason']=='landed_cost_change_over_threshold' for row in result['changes'])
-    assert all(row['old_build_price_gbp']=='500.00' and row['new_build_price_gbp']=='500.00'
+    assert all(row['review_reason']=='cumulative_landed_cost_change_at_or_above_threshold' for row in result['changes'])
+    assert all(row['old_build_price_gbp']=='500.00' and row['new_build_price_gbp']=='505.01'
         for row in result['changes'])
 
 
