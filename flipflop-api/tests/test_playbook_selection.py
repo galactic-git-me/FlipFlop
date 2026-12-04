@@ -1,5 +1,8 @@
+from datetime import datetime, timezone
+
 from app.services.playbook_selection import (
-    _demand_tie_key, bestseller_candidate_allowed, segment_topics, tier_order,
+    _demand_tie_key, _has_current_supplier, bestseller_candidate_allowed,
+    segment_topics, tier_order,
 )
 
 
@@ -99,3 +102,52 @@ def test_midrange_price_pool_counts_distinct_cpk_products_once():
     assert chosen[0]['variant_id']==3
     assert chosen[0]['_selection_trace']['eligible_candidate_count']==3
     assert chosen[0]['_selection_trace']['eligible_price_median_gbp']=='200.00'
+
+
+def test_mid_range_accepts_fresh_exact_stored_offer_when_catalogue_snapshot_is_stale():
+    row=candidate(32261,143.99,role='motherboard',fresh=False)
+    row.update(source_price_verified=False,listing_price_gbp='143.99')
+    row['source_observation']={
+        'fresh':False,'active_listing':True,'stock_status':'available',
+        'condition':'used','item_gbp':'143.99','commercial_capture_verified':True,
+    }
+    row['suggested_supplier_offer']={
+        'url':'https://www.overclockers.co.uk/msi-b850-gaming-plus-wifi6e.html',
+        'observed_at':datetime.now(timezone.utc).isoformat(),
+        'match_basis':'exact_cpk_and_product','commercial_capture_verified':True,
+        'condition':'new','listing_type':'buy_it_now','stock_status':'available',
+        'stock_evidence':'https://schema.org/InStock','item_gbp':'160.00',
+        'delivery_gbp':'7.99','postage_verified':True,
+    }
+
+    chosen=tier_order([row],'motherboard','Mid-range','MSI B850 Gaming Plus','gaming',None)
+
+    assert chosen
+    assert chosen[0]['variant_id']==32261
+
+
+def test_stored_offer_freshness_requires_current_timestamp_and_stock_evidence():
+    now=datetime.now(timezone.utc)
+    row=candidate(32261,143.99,role='motherboard',fresh=False)
+    row['source_observation']={'fresh':False,'active_listing':False,'condition':'used'}
+    offer={
+        'url':'https://www.overclockers.co.uk/msi-b850-gaming-plus-wifi6e.html',
+        'observed_at':now.isoformat(),'match_basis':'exact_cpk_and_product',
+        'commercial_capture_verified':True,'condition':'new','listing_type':'buy_it_now',
+        'stock_status':'available','stock_evidence':'https://schema.org/InStock',
+        'item_gbp':'160.00','delivery_gbp':'7.99','postage_verified':True,
+    }
+    row['suggested_supplier_offer']=offer
+
+    assert _has_current_supplier(row)
+
+    for update in (
+        {'observed_at':(now-timedelta(hours=25)).isoformat()},
+        {'observed_at':now.replace(tzinfo=None).isoformat()},
+        {'stock_evidence':None},
+        {'match_basis':'title_similarity'},
+        {'condition':'used'},
+        {'commercial_capture_verified':False},
+    ):
+        row['suggested_supplier_offer']={**offer,**update}
+        assert not _has_current_supplier(row), update
