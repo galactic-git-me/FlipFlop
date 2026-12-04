@@ -826,5 +826,77 @@
     "reason": "no_exact_official_pdf",
     "component": "CORSAIR RM850e (2025) Fully Modular Low-Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybenetics",
     "retry_after": "2027-01-02T13:16:05.627262"
+  },
+  "a17abea13f68e08ef23b99e8702300db2478736c8cce4cf5f1fae63e4a04ee6a": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR RM750e (2025) Fully Modular Low-Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybenetics",
+    "retry_after": "2027-01-03T01:53:08.983706"
+  },
+  "7323092b177f862c2d9a9ad689cf3cdbe005768f1f8b72e6dc9c744abde597f2": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR HX1500i (2025) Fully Modular Ultra-Low Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybe",
+    "retry_after": "2027-01-03T01:53:08.983706"
+  },
+  "06acea936cc4ed5827288505e6842a605a50ac1e8f2a094215154c48c31b28bd": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "be quiet! Pure Power 13 M 1000W Power Supply, 80+ Gold, Cybenetics Platinum | PCIe 5.1 Ready, ATX 3.1, Fully Modular, PSU wit",
+    "retry_after": "2027-01-03T01:53:08.983706"
+  },
+  "65331fa2e720217df90cfa5002f15c6ff8c28cff69631286282029a364d74ec3": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE RGB PRO DDR4 RAM 32GB (2x16GB) Up to 3200MHz CL16 Intel XMP AMD EXPO Computer Memory \u2013 Black (CMW32GX4M2E32",
+    "retry_after": "2027-01-03T03:01:20.736116"
+  },
+  "87aa03a89cc830abb36757ae44497902b81bd51f4ce21fbd87ebcac208412acf": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE DDR5 RAM 32GB (2x16GB) Up to 6000MHz CL30 Intel XMP iCUE Compatible Computer Memory - Black (CMK32GX5M2B600",
+    "retry_after": "2027-01-03T03:01:20.736116"
+  },
+  "f1c3135d825f09be693c46b7f5a966385788ef4365759239e215cd95f0943d6e": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE DDR5 32GB (2x16GB) DDR5 Up to 6000MHz CL30 AMD EXPO Intel XMP iCUE Compatible Computer Memory \u2013 Grey (CMK32",
+    "retry_after": "2027-01-03T03:01:20.736116"
+  },
+  "6646f8e01b5675135b86ffd89b62ca63bb3a8ad2ea73d4ed96a9426138d976f7": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Crucial Pro DDR5 RAM 32GB Kit (2x16GB) 6400MHz CL32, Overclocking Deskop Computer Gaming Memory, Intel XMP 3.0 / AMD EXPO, Bl",
+    "retry_after": "2027-01-03T03:56:58.569962"
+  },
+  "5cb87fd88fd65e2cd68180b885827772e99c51ed5c1dfe8b88b2fa5e5a3e3c26": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE RGB RS DDR5 16GB (2 x 8GB) Up To 6000MHz AMD INTEL RAM | Desktop Gaming Memory, AMD EXPO & Intel XMP 3.0 Co",
+    "retry_after": "2027-01-03T03:56:58.569962"
+  },
+  "b511d83efea08e3c79233d3ad37b60f39ab5373db3c3261d02091bdbdbbfdcba": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "PNY CS900 250GB Internal SSD SATA III 2.5\"",
+    "retry_after": "2027-01-03T03:56:58.569962"
+  },
+  "7ee0fa3f301b5e990c17437a685165134d12494fa081d14fff54185744ea37b7": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "fanxiang SATA SSD 1TB Internal SSD 2.5\" SATA III, Up to 550MB/s | 3D NAND TLC with SLC Cache, Internal SSD for laptops and de",
+    "retry_after": "2027-01-03T04:19:03.783966"
+  },
+  "af048ad2735d83a7bf11bf2dd03cc73326ca69e7942039dbe8a25d2dceb762f4": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "KingSpec 1TB 2.5\" SATA III 6Gb/s SSD, Read Speed up to 550MB/s, 3D NAND Flash Internal Solid State Drive for Desktop & Laptop",
+    "retry_after": "2027-01-03T04:19:03.783966"
+  },
+  "2de32204ad22882b75075cbcd2aaf8d3b156cf53dcb16ef6d0624dbf5cf99772": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Samsung 990 PRO NVMe M.2 SSD, 2 TB, PCIe 4.0, 7,450 MB/s read, 6,900 MB/s write, Internal SSD, For gaming and video editing,",
+    "retry_after": "2027-01-03T04:19:03.783966"
   }
 }
