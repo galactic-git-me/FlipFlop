@@ -21,13 +21,16 @@ async def get_current_admin(
 ) -> AdminUser:
     """Resolve the admin identity.
 
-    Loopback requests are trusted only in explicit local development and test
-    environments. In production, reverse proxies commonly connect over
-    loopback, so trusting the socket address would bypass admin authentication.
+    Loopback impersonation is an explicit local-only opt-in. In production,
+    reverse proxies commonly connect over loopback, so socket trust is unsafe.
     """
     client_host = request.client.host if request.client else None
     app_env = str(get_settings().app_env or "").strip().casefold()
-    if client_host in {"127.0.0.1", "::1", "localhost"} and app_env in {"dev", "test", "testing"}:
+    if (
+        client_host in {"127.0.0.1", "::1", "localhost"}
+        and app_env in {"dev", "test", "testing"}
+        and get_settings().dev_loopback_admin_auth
+    ):
         result = await db.execute(
             select(AdminUser).where(AdminUser.is_active.is_(True)).order_by(AdminUser.id)
         )
