@@ -292,6 +292,22 @@ def test_multi_device_assembly_never_uses_one_listing_for_both_drives():
     assert parts['storage_secondary']['variant_id']==22
 
 
+def test_pending_catalogue_candidates_are_admitted_only_for_the_exact_authored_requirement():
+    from app.services.playbook_service import _pending_requirement_candidate_matches
+
+    definition={'components':{'cpu':'Intel Core Ultra 7 270K Plus'}}
+    exact={'role':'cpu','title':'Intel Core Ultra 7 270K Plus Desktop Processor',
+        'draft_requirement_candidate':True,'catalogue_approved':False}
+    wrong_model={**exact,'title':'AMD Ryzen Threadripper PRO 7975WX'}
+    wrong_role={**exact,'role':'gpu'}
+    unpinned={**exact,'draft_requirement_candidate':False}
+
+    assert _pending_requirement_candidate_matches(exact,definition)
+    assert not _pending_requirement_candidate_matches(wrong_model,definition)
+    assert not _pending_requirement_candidate_matches(wrong_role,definition)
+    assert not _pending_requirement_candidate_matches(unpinned,definition)
+
+
 def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     definition={'components':{'gpu':'Integrated'}}
     roles=('cpu','motherboard','ram','storage','psu','cooling','case')
@@ -389,16 +405,31 @@ def test_only_verified_official_free_software_can_use_a_zero_cost_candidate_pric
     assert _candidate_source_prices(0,{**source,'evidence_kind':'supplier_listing'})==(None,None,False)
 
 
-def test_unverified_catalogue_snapshot_never_falls_back_as_a_current_supplier_price():
+def test_linked_listing_price_is_estimate_only_until_a_fresh_supplier_capture_exists():
     from decimal import Decimal
     stale={'fresh':False,'commercial_capture_verified':False,'item_gbp':'89.99',
+        'delivery_gbp':'0.00','postage_verified':False}
+    previous_capture={'fresh':False,'commercial_capture_verified':True,'item_gbp':'139.99',
         'delivery_gbp':'0.00','postage_verified':False}
     current={'fresh':True,'commercial_capture_verified':True,'item_gbp':'91.49',
         'delivery_gbp':'0.00','postage_verified':False}
 
-    assert _candidate_source_prices(74.99,None)==(None,None,False)
-    assert _candidate_source_prices(74.99,stale)==(None,None,False)
+    assert _candidate_source_prices(74.99,None)==(Decimal('74.99'),None,False)
+    assert _candidate_source_prices(74.99,stale)==(Decimal('74.99'),None,False)
+    assert _candidate_source_prices(12999,previous_capture)==(Decimal('139.99'),None,False)
     assert _candidate_source_prices(74.99,current)==(Decimal('91.49'),None,True)
+
+
+def test_fallback_price_uses_fifteen_percent_profit_on_total_cost():
+    from decimal import Decimal
+    from app.services.playbook_pricing_guidance import cost_plus_fifteen, economics
+
+    price=cost_plus_fifteen(Decimal('100.00'))
+    _,_,cost,profit=economics(Decimal('100.00'),price)
+    _,_,previous_cost,previous_profit=economics(Decimal('100.00'),price-Decimal('0.01'))
+
+    assert profit>=cost*Decimal('0.15')
+    assert previous_profit<previous_cost*Decimal('0.15')
 
 
 def test_official_free_software_preview_has_download_availability_not_supplier_stock():

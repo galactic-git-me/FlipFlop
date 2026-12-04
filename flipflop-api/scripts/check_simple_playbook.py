@@ -7,7 +7,7 @@ import sys
 from types import SimpleNamespace as NS
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.playbook_pricing_guidance import cost_plus_ten, economics, cached_advice, estimate
+from app.services.playbook_pricing_guidance import cost_plus_fifteen, economics, cached_advice, estimate
 from app.services.playbook_stored_offers import suggested_offer, same_product, product_keys, offers_for_part, recorded_offer
 from app.services.playbook_service import _plausible_role_candidate, _distinct_storage_devices, _ram_quantity, _candidate_performance, _candidate_key
 from app.services.playbook_requirement_catalogue import matches_requirement
@@ -18,11 +18,11 @@ from app.services.curated_catalogue_range import select_curated_range
 
 async def check():
     for fixed in map(Decimal, ['0.01','41.20','500','1234.56','10000']):
-        price = cost_plus_ten(fixed)
+        price = cost_plus_fifteen(fixed)
         _, _, cost, profit = economics(fixed, price)
-        assert profit >= cost*Decimal('.10')
+        assert profit >= cost*Decimal('.15')
         _, _, cost_before, profit_before = economics(fixed, price-Decimal('.01'))
-        assert profit_before < cost_before*Decimal('.10')
+        assert profit_before < cost_before*Decimal('.15')
     assert not _plausible_role_candidate('cpu', 'Regiment Gaming PC AMD Ryzen 5 5600G 16GB')
     assert not _plausible_role_candidate('cpu','ExpertCenter SFF AMD Ryzen AI 7 350 16GB RAM 512GB SSD Windows 11')
     assert not _plausible_role_candidate('cooling','B GRADE Noctua NH-U14S TR5-SP6 CPU Cooler')
@@ -95,8 +95,8 @@ async def check():
              for role,title in [('cpu','AMD Ryzen 5 5600X'),('gpu','NVIDIA RTX 3050 8GB'),
                                 ('ram','16GB DDR4 RAM'),('storage','1TB NVMe SSD')]]
     offer={'components':parts}
-    floor=cost_plus_ten(Decimal('100'))
-    base={'estimated_price_gbp':str(floor),'cost_plus_10_floor_gbp':str(floor),
+    floor=cost_plus_fifteen(Decimal('100'))
+    base={'estimated_price_gbp':str(floor),'cost_plus_15_floor_gbp':str(floor),
           'fixed_cost_gbp':'100','known_parts_subtotal_gbp':'40'}
     class DB:
         def __init__(self, rows=(), sales=None):
@@ -111,12 +111,12 @@ async def check():
     assert result['price_basis']=='complete_pc_sold_median' and result['estimated_price_gbp']=='500.00'
     sales={(p['cpk'],'new'):{'condition':'new','median':20,'sample_count':1} for p in parts}
     result=await cached_advice(DB(sales=sales),parent,definition,offer,deepcopy(base))
-    assert result['price_basis']=='component_sold_prices_plus_10_percent'
+    assert result['price_basis']=='component_sold_prices_plus_15_percent'
     sales.pop(('ram','new'))
     result=await cached_advice(DB(sales=sales),parent,definition,offer,deepcopy(base))
     assert result['price_basis']=='component_sold_prices_with_cost_fallback' and len(result['component_sold_context'])==3
     result=await cached_advice(DB(),parent,definition,offer,deepcopy(base))
-    assert result['price_basis']=='cost_plus_10_percent'
+    assert result['price_basis']=='cost_plus_15_percent'
     assert estimate({'components':[]},{'components':{}},parent,None)['estimated_price_gbp'] is None
     from app.services.playbook_service import required_parts
     complete = {'components':[{'role':role,'listing_price_gbp':'10.00','supplier_postage_gbp':None}

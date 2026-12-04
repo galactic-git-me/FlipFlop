@@ -106,7 +106,24 @@ def product_input_for_build(
         raise GoogleMerchantError("The saved listing price is invalid.")
 
     title = (getattr(build, "generated_title", None) or getattr(build, "name", "")).strip()
-    description = _plain_text(getattr(build, "generated_description", None) or "")
+    condition = merchant_condition(getattr(build, 'ebay_condition', None))
+    if not condition:
+        raise GoogleMerchantError(
+            "The saved item condition cannot be mapped safely to Google's NEW, USED or REFURBISHED values."
+        )
+
+    raw_description = str(getattr(build, "generated_description", None) or "")
+    # Generated build copy can start with a stale condition label (for
+    # example, "New (other)") even when the saved marketplace condition is
+    # USED. Align only the label and retain its explanatory condition details.
+    condition_label = re.compile(
+        r"^(\s*(?:<(?:p|div|li)\b[^>]*>\s*)?Condition:\s*)"
+        r"(?:new(?:\s*\([^)]*\))?|used(?:\s*\([^)]*\))?|refurbished)"
+        r"(?=\s|—|–|</)",
+        re.IGNORECASE,
+    )
+    raw_description = condition_label.sub(rf"\g<1>{condition.title()}", raw_description, count=1)
+    description = _plain_text(raw_description)
     if not title or not description:
         raise GoogleMerchantError("A listing title and description are required.")
     photos = [
@@ -115,13 +132,20 @@ def product_input_for_build(
         if isinstance(photo, dict) and photo.get("kind", "photo") == "photo"
     ]
     hero = (getattr(build, "hero_photo_url", None) or "").strip()
-    chosen_images = list(dict.fromkeys(image_urls or (([hero] if hero else []) + photos)))
+    requested_images = image_urls or (([hero] if hero else []) + photos)
+    # Channel-specific derivatives are stored on the API instance that
+    # prepares them. They can be absent from the production upload volume,
+    # which makes Google's image_link return 404. Prefer original photos.
+    def is_channel_derivative(url: str) -> bool:
+        return urlparse(url.strip()).path.lower().startswith("/api/uploads/channel-images/")
+
+    chosen_images = list(dict.fromkeys(url for url in requested_images if not is_channel_derivative(url)))
+    if not chosen_images:
+        chosen_images = list(dict.fromkeys(
+            url for url in (([hero] if hero else []) + photos) if not is_channel_derivative(url)
+        ))[:10]
     if not chosen_images or len(chosen_images) > 10 or not all(_public_https_url(url) for url in chosen_images):
         raise GoogleMerchantError("At least one publicly reachable HTTPS product image is required; local/private image URLs cannot be sent to Google.")
-
-    condition = merchant_condition(getattr(build, 'ebay_condition', None))
-    if not condition:
-        raise GoogleMerchantError("The saved item condition cannot be mapped safely to Google's NEW, USED or REFURBISHED values.")
 
     origin = settings.google_merchant_store_url.rstrip("/")
     product_url = f"{origin}/ready-to-ship/{int(product_id)}"

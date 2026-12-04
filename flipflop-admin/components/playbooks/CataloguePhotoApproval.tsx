@@ -13,10 +13,13 @@ type Product = {
   curated_for_builds: boolean; custom_for_builds: boolean;
   asset?: { glb_ref?: string | null; status: string; is_active: boolean } | null;
 };
+class RequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 async function read<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
   const data = await response.json().catch(() => ({ detail: `Request failed (${response.status})` }));
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not complete the request");
+  if (!response.ok) throw new RequestError(typeof data.detail === "string" ? data.detail : "Could not complete the request", response.status);
   return data as T;
 }
 function imageLoads(url: string): Promise<boolean> {
@@ -53,10 +56,18 @@ export default function CataloguePhotoApproval() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [notice, setNotice] = useState("");
   const sequence = useRef(0);
   const [imageSearchProduct, setImageSearchProduct] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
+  const reportError = useCallback((reason: unknown, fallback: string) => {
+    const unauthorized = reason instanceof RequestError && reason.status === 401;
+    setSessionExpired(unauthorized);
+    setError(unauthorized
+      ? "Your admin session has expired. Sign in again to continue."
+      : reason instanceof Error ? reason.message : fallback);
+  }, []);
   const load = useCallback(async () => {
     const requestId = ++sequence.current;
     try {
@@ -68,10 +79,14 @@ export default function CataloguePhotoApproval() {
         const existing = merged.get(key);
         merged.set(key, existing ? { ...existing, variant_ids: [...new Set([...existing.variant_ids, ...product.variant_ids])], curated_for_builds: existing.curated_for_builds || product.curated_for_builds, custom_for_builds: existing.custom_for_builds || product.custom_for_builds } : product);
       }
-      if (sequence.current === requestId) { setProducts([...merged.values()]); setError(""); }
-    } catch (reason) { if (sequence.current === requestId) setError(reason instanceof Error ? reason.message : "Could not load catalogue photos"); }
+      if (sequence.current === requestId) { setProducts([...merged.values()]); setError(""); setSessionExpired(false); }
+    } catch (reason) {
+      if (sequence.current === requestId) {
+        reportError(reason, "Could not load catalogue photos");
+      }
+    }
     finally { if (sequence.current === requestId) setLoading(false); }
-  }, []);
+  }, [reportError]);
   useEffect(() => { void load(); }, [load]);
   const remove = async (product: Product) => {
     setDeleting(product.listing_id); setError("");
@@ -80,7 +95,7 @@ export default function CataloguePhotoApproval() {
       setProducts(current => current.filter(item => item.listing_id !== product.listing_id));
       setSelected(current => new Set([...current].filter(id => !product.variant_ids.includes(id))));
       setNotice(`Permanently removed ${product.title} from the catalogue and all segments.`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not delete component"); }
+    } catch (reason) { reportError(reason, "Could not delete component"); }
     finally { setDeleting(null); }
   };
   const source = (product: Product) => chosenPhotos[product.listing_id] || product.main_photo_url || product.listing_image_urls[0] || "";
@@ -116,7 +131,7 @@ export default function CataloguePhotoApproval() {
       }
       await load();
       setNotice(`${approved} component photo${approved === 1 ? "" : "s"} approved and shared across Playbooks and the from-scratch builder.${failed.length ? ` ${failed.length} broken or unavailable photos skipped.` : ""}${skipped.length ? ` ${skipped.length} changed galleries skipped; refresh and review them again.` : ""}`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save approvals"); await load(); }
+    } catch (reason) { reportError(reason, "Could not save approvals"); await load(); }
     finally { setBusy(false); }
   };
   return <main className="mx-auto max-w-[1900px] space-y-5 p-6 text-slate-100">
@@ -126,12 +141,12 @@ export default function CataloguePhotoApproval() {
     <div className="flex flex-wrap gap-3"><input aria-label="Search products" value={search} disabled={busy} onChange={event => setSearch(event.target.value)} placeholder="Search products…" className="min-w-64 flex-1 rounded border border-white/20 bg-slate-950 px-3 py-2" /><select aria-label="Category" disabled={busy} value={category} onChange={event => setCategory(event.target.value)} className="rounded border border-white/20 bg-slate-950 px-3 py-2"><option value="all">All categories</option>{[...new Set(scope.map(categoryOf))].sort().map(value => <option key={value} value={value}>{value}</option>)}</select><select aria-label="Photo approval status" disabled={busy} value={filter} onChange={event => setFilter(event.target.value)} className="rounded border border-white/20 bg-slate-950 px-3 py-2"><option value="all">All products</option><option value="pending">Awaiting approval</option><option value="approved">Approved</option><option value="missing">Missing / broken photos</option></select></div>
     <div className="sticky top-0 z-20 flex flex-wrap items-center gap-3 rounded-lg border border-cyan-300/30 bg-slate-950/95 p-3 shadow-xl"><button disabled={busy || !candidates.length} onClick={() => setSelected(current => new Set([...current, ...candidates.map(product => product.variant_id)]))} className="rounded border border-white/25 px-4 py-2 disabled:opacity-40">Select all shown ({candidates.length})</button><button disabled={busy || !selected.size} onClick={() => setSelected(new Set())} className="px-3 py-2 disabled:opacity-40">Clear selection</button><span className="text-sm">{selectedProducts.length} selected</span><button disabled={busy || !selectedProducts.length} onClick={() => void approve()} className="ml-auto rounded bg-cyan-400 px-5 py-2 font-semibold text-slate-950 disabled:opacity-40">{busy ? "Saving…" : `Approve selected photos (${selectedProducts.length})`}</button></div>
 
-    {notice && <p role="status" className="text-emerald-200">{notice}</p>}{error && <p role="alert" className="text-rose-200">{error}</p>}
-    {loading ? <p role="status">Loading curated catalogue…</p> : <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6">{visible.map(product => {
+    {notice && <p role="status" className="text-emerald-200">{notice}</p>}{error && <p role="alert" className="text-rose-200">{error}{sessionExpired && <> <Link className="underline" href={`/login?next=${encodeURIComponent("/catalogue/3d-assets")}`}>Sign in</Link></>}</p>}
+    {loading ? <p role="status">Loading curated catalogue…</p> : !error && <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6">{visible.map(product => {
       const url = source(product); const unavailable = missing(product); const approved = isApproved(product); const checked = selected.has(product.variant_id);
       return <article key={`${product.listing_id}:${product.category}`} className={`relative overflow-hidden rounded-xl border-2 ${checked ? "border-cyan-300 ring-2 ring-cyan-400/30" : approved ? "border-emerald-500/50" : "border-white/15"} ${busy || unavailable || approved ? "" : "cursor-pointer"}`}><div className="relative aspect-square bg-white">{url && !broken.has(url) ? <img src={url} alt={product.title} loading="lazy" className="h-full w-full object-contain" onError={() => markBroken(url, product.variant_id)} /> : <div className="flex h-full items-center justify-center p-4 text-center text-slate-700">Photo missing or unavailable</div>}<div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/85 to-transparent px-3 pb-3 pt-12"><p className="line-clamp-3 text-sm font-semibold text-white" title={product.title}>{product.title}</p></div><span className="absolute left-2 top-2 rounded bg-slate-950/85 px-2 py-1 text-xs uppercase text-cyan-200">{categoryOf(product)}</span><input type="checkbox" aria-label={`Approve main photo for ${product.title}`} checked={checked} disabled={busy || unavailable || approved} onChange={event => setSelected(current => { const next = new Set(current); event.target.checked ? next.add(product.variant_id) : next.delete(product.variant_id); return next; })} className="absolute right-3 top-3 h-6 w-6 accent-cyan-400" /></div><PhotoThumbnails product={product} active={url} disabled={busy || deleting !== null} onChoose={photo => { setChosenPhotos(current => ({ ...current, [product.listing_id]: photo })); setSelected(current => { const next = new Set(current); if (product.main_photo_approved && photo === product.main_photo_url) next.delete(product.variant_id); else next.add(product.variant_id); return next; }); }} /><div className="relative min-h-16 space-y-1 bg-slate-900 p-3 pr-20 text-xs"><p className={approved ? "text-emerald-300" : unavailable ? "text-amber-300" : "text-slate-300"}>{approved ? "Photo approved ✓" : unavailable ? "Needs a working main photo" : checked ? "Selected · click to deselect" : "Use checkbox to select"}</p><p className="text-cyan-200">{product.media_scope === "family" ? `Shared by ${product.product_count} products` : "Individual case"}</p><p className="text-slate-400">{product.asset?.glb_ref && product.asset.status !== "rejected" ? product.asset.is_active ? "3D model: in use" : "3D model: saved draft" : "3D model: missing"}</p>{product.range_reason?.kind === "playbook_requirement" && <p className="text-amber-200" title={product.range_reason.requirement}>Needed by {product.range_reason.cell}</p>}<button type="button" disabled={busy || deleting !== null} aria-label={`Search images for ${product.title}`} title="Find a photo with Google Images" onClick={() => setImageSearchProduct(product)} className="absolute bottom-2 right-11 inline-flex h-9 w-9 items-center justify-center rounded text-slate-400 hover:bg-cyan-400/10 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"><ImageIcon aria-hidden="true" className="h-4 w-4" /></button>{product.category === "case" && <button type="button" disabled={busy || deleting !== null} aria-label={`Delete ${product.title} from catalogue`} aria-busy={deleting === product.listing_id} title="Permanently remove this component from the curated catalogue and every segment" onClick={() => void remove(product)} className="absolute bottom-2 right-2 inline-flex h-9 w-9 items-center justify-center rounded text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-400 disabled:opacity-40">{deleting === product.listing_id ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Trash2 aria-hidden="true" className="h-4 w-4" />}</button>}</div></article>;
     })}</div>}
-    {!loading && !visible.length && <p className="py-8 text-slate-400">No products match these filters.</p>}
+    {!loading && !error && !visible.length && <p className="py-8 text-slate-400">No products match these filters.</p>}
     <p className="text-xs text-slate-500">Delete from catalogue permanently removes the entire component from the curated catalogue and every segment, not just its photo. Photo approval saves your chosen picture. It does not start paid model generation or approve a 3D model.</p>
     {imageSearchProduct && <GooglePhotoSearch key={imageSearchProduct.variant_id} variantId={imageSearchProduct.variant_id} title={imageSearchProduct.title} onClose={() => setImageSearchProduct(null)} onSaved={url => {
       const product = imageSearchProduct;

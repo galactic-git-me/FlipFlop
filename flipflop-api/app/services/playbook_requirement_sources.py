@@ -59,7 +59,7 @@ def match_recent_bestseller_identity(listings, role, specification, *, now=None,
             rank = int(bestseller.get('rank') or 1_000_000)
         except (TypeError, ValueError):
             rank = 1_000_000
-        matches.append((captured_at, -rank, {'asin': asin, 'title': title, 'url': url,
+        matches.append((captured_at, -rank, {'asin': asin, 'rank': rank, 'title': title, 'url': url,
             'image_urls': list(getattr(listing, 'image_urls', None) or []), 'price': None}))
     return max(matches, key=lambda row: (row[0], row[1]))[2] if matches else None
 
@@ -182,7 +182,7 @@ async def discover_missing_requirement_sources(db, limit=6):
             'role':pin_role,'reason':'Authored Playbook requirement missing from the normal ranked range',
             'cells':cells,'specification':specification,'asin':asin,'source_url':row['url']},
             'playbook_requirement_discovery':{'observed_at':now.isoformat()+'Z','source':identity_source,
-                'asin':asin,'commercially_verified':False}}
+                'asin':asin,'rank':row.get('rank'),'commercially_verified':False}}
         roles = ['storage','storage_secondary'] if pin_role=='storage' else [role]
         for parent in parents:
             for linked_role in roles:
