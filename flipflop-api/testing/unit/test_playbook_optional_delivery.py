@@ -46,6 +46,7 @@ class ProposalDeliveryTests(unittest.IsolatedAsyncioTestCase):
             'name': 'Test build', 'components': {'cpu': 'CPU product', 'gpu': 'GPU product'}}
         parent = SimpleNamespace(id=7, profit_strategy={}, pricing_model={})
         db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+            scalar_one_or_none=lambda: None,
             scalars=lambda: SimpleNamespace(all=lambda: []))))
         with ExitStack() as stack:
             for name, value in patches.items():
