@@ -70,6 +70,29 @@ def _json_number(value):
     return number if number==number and abs(number)!=float('inf') else None
 
 
+def _stored_offer_is_current(offer):
+    """Trust only recent, exact, captured new retail offers with stock evidence."""
+    if (offer.get('commercial_capture_verified') is not True
+            or offer.get('condition') != 'new'
+            or offer.get('listing_type') != 'buy_it_now'
+            or offer.get('stock_status') not in {'available', 'in_stock'}
+            or not offer.get('stock_evidence')
+            or not offer.get('url')
+            or offer.get('match_basis') not in {
+                'exact_cpk_and_product', 'exact_product_identity', 'exact_product'}):
+        return False
+    observed_at=offer.get('observed_at')
+    try:
+        observed=(observed_at if isinstance(observed_at,datetime)
+            else datetime.fromisoformat(str(observed_at).replace('Z','+00:00')))
+        if observed.tzinfo is None:
+            return False
+        age=datetime.now(timezone.utc)-observed.astimezone(timezone.utc)
+    except (TypeError,ValueError,OverflowError):
+        return False
+    return timedelta(0)<=age<=timedelta(hours=24)
+
+
 def _landed_cost(candidate):
     offer = candidate.get('suggested_supplier_offer') or {}
     source = candidate.get('source_observation') or {}
@@ -100,6 +123,7 @@ def _has_current_supplier(candidate):
     return bool(candidate.get('source_url') and candidate.get('listing_id')
         and ((offer.get('fresh') and offer.get('active_listing')
              and offer.get('stock_status') in {'available', 'in_stock'})
+            or _stored_offer_is_current(offer)
             or (source.get('fresh') and source.get('active_listing')
                 and source.get('stock_status') in {'available', 'in_stock'})))
 
@@ -111,6 +135,7 @@ def _availability_key(candidate):
     condition=offer.get('condition') or source.get('condition')
     current=bool(candidate.get('source_url') and candidate.get('listing_id') and
         ((offer.get('fresh') and offer.get('active_listing') and stock in {'available','in_stock'}) or
+         _stored_offer_is_current(offer) or
          (source.get('fresh') and source.get('active_listing') and stock in {'available','in_stock'})))
     return (not current,condition!='new')
 
