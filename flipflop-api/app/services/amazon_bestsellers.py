@@ -8,6 +8,7 @@ Matches by ASIN + fuzzy product name matching against the `cases` table
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from datetime import datetime
 
@@ -21,7 +22,10 @@ from app.models.part import Part, PartCategory
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
-from app.gem_radar.product_identifiers import categories_compatible, extract_asin as extract_marketplace_asin
+from app.gem_radar.product_identifiers import (
+    categories_compatible, extract_asin as extract_marketplace_asin,
+    identity_conflicts, normalise_brand, title_brand,
+)
 from app.gem_radar.cpk_pipeline import _valid_existing_cpk
 from app.services.case_product_key import case_product_key
 from app.services.browser_pool import managed_playwright
@@ -482,9 +486,175 @@ def _best_scored_match(item: dict, rows: list[dict], category: str) -> dict | No
     return scored[0][1]
 
 
+def _valid_exact_asin_cpk(data: dict | None, title: str, category: str) -> bool:
+    """An exact ASIN may bridge incomplete CPK facts, but not contradictions."""
+    return bool(
+        data and data.get("category")
+        and categories_compatible(category, data.get("category"))
+        and not identity_conflicts(title, data, category)
+    )
+
+
+def _bestseller_cpk_category_aliases(category: str) -> tuple[str, str]:
+    """Return the stored CPK category labels accepted for an Amazon list."""
+    return {"storage": ("storage", "ssd"), "cooler": ("cooler", "cooling")}.get(
+        category, (category, category)
+    )
+
+
+def _bestseller_motherboard_model_key(title: str) -> str | None:
+    """Keep board-specific suffixes such as ICE/WIFI7 in model comparisons."""
+    chipset = re.search(
+        r"\b(?:[ax]\d{3}|[bhzq]\d{2,3})[a-z]{0,2}(?:-[a-z0-9]+)?\b",
+        title,
+        re.IGNORECASE,
+    )
+    if not chipset:
+        return None
+    generic = {
+        "motherboard", "mainboard", "mobo", "atx", "matx", "m-atx", "micro",
+        "mini-itx", "itx", "eatx", "ddr3", "ddr4", "ddr5", "socket", "am4",
+        "am5", "lga1151", "lga1200", "lga1700", "lga1851", "for", "with",
+        "supports", "support", "and", "cpu", "cpus", "processor", "intel", "amd",
+    }
+    parts = [chipset.group(0)]
+    for word in title[chipset.end():].split()[:6]:
+        token = re.sub(r"[^a-z0-9-]", "", word.casefold())
+        if not token or token in generic:
+            break
+        parts.append(token)
+    return re.sub(r"[^a-z0-9]", "", "".join(parts).casefold())
+
+
+async def _best_exact_model_cpk(db, title: str, category: str) -> dict | None:
+    """Find one existing, validated CPK by exact normalized brand + model."""
+    brand = normalise_brand(title_brand(title))
+    if not brand:
+        return None
+    from app.gem_radar.search_identity import manufacturer_part
+    part = manufacturer_part(title, brand)
+    if part and part.get("status") == "conflict":
+        return None
+    expected_mpn = part["mpn"] if part and part.get("status") == "identified" else None
+    # A model substring alone is not enough: every candidate below must also
+    # pass the shared exact variant/category/brand gates. Where the title has
+    # an MPN, require it to agree with the candidate CPK.
+    category_label, category_alias = _bestseller_cpk_category_aliases(category)
+    rows = (await db.execute(text("""
+        SELECT listing_id, cpk, cpk_data
+        FROM gem_radar_listing_cpk
+        WHERE cpk_data->>'category' IN (:category_label, :category_alias)
+    """), {"category_label": category_label, "category_alias": category_alias})).mappings().all()
+    title_key = re.sub(r"[^a-z0-9]", "", title.casefold())
+    board_model_key = (_bestseller_motherboard_model_key(title)
+                       if category == "motherboard" else None)
+    generic_models = {
+        "case", "pccase", "computercase", "motherboard", "mainboard",
+        "graphicscard", "gpu", "powersupply", "psu", "memory", "ram",
+        "cooler", "cpucooler", "processor", "ssd", "solidstate",
+    }
+    by_cpk: dict[str, dict] = {}
+    for row in rows:
+        data = row["cpk_data"] or {}
+        model = re.sub(r"[^a-z0-9]", "", str(data.get("model") or "").casefold())
+        cpk_mpns = {
+            re.sub(r"[^a-z0-9]", "", str(claim.get("value") or "").casefold())
+            for claim in data.get("identity_claims", [])
+            if claim.get("kind") == "mpn"
+        }
+        if (normalise_brand(data.get("brand")) != brand or len(model) < 5
+                or model in generic_models
+                or model not in title_key or not _valid_existing_cpk(data, title)):
+            continue
+        if category == "motherboard" and (not board_model_key or board_model_key not in model):
+            continue
+        if expected_mpn:
+            normalized_mpn = re.sub(r"[^a-z0-9]", "", expected_mpn.casefold())
+            if normalized_mpn not in cpk_mpns and normalized_mpn not in model:
+                continue
+        elif category == "cpu":
+            normalized_title = re.sub(r"[^a-z0-9]", "", title.casefold())
+            cpu_code = re.search(
+                r"(?:ryzen[3579]|threadripper[0-9]*)\d{4,5}(?:x3d|x|g)?"
+                r"|corei[3579]\d{4,5}[a-z]{0,3}"
+                r"|coreultra[3579]\d{4,5}[a-z]{0,3}(?:plus)?",
+                normalized_title,
+            )
+            if not cpu_code or cpu_code[0] not in model:
+                continue
+        candidate = by_cpk.setdefault(row["cpk"], {"cpk": row["cpk"], "models": set(),
+                                                    "listing_ids": set(), "data": data})
+        candidate["models"].add(model)
+        candidate["listing_ids"].add(row["listing_id"])
+    if not by_cpk:
+        return None
+    # Prefer the most specific exact model, then the CPK with the broadest
+    # existing retailer coverage. A tie is ambiguous and remains unlinked.
+    specificity = max(max(map(len, row["models"])) for row in by_cpk.values())
+    best = [row for row in by_cpk.values()
+            if max(map(len, row["models"])) == specificity]
+    breadth = max(len(row["listing_ids"]) for row in best)
+    best = [row for row in best if len(row["listing_ids"]) == breadth]
+    if len(best) != 1:
+        return None
+    return {"cpk": best[0]["cpk"], "data": best[0]["data"]}
+
+
+async def _persist_top20_asin_cpk(db, asin: str, url: str | None, identity: dict) -> None:
+    """Persist an independently verified CPK on the exact Amazon product."""
+    cpk = identity["cpk"]
+    data = {**(identity.get("data") or {}), "cpk": cpk}
+    encoded = json.dumps(data)
+    await db.execute(text("""
+        INSERT INTO gem_radar_listing_cpk (listing_id, cpk, cpk_data, cpk_confidence)
+        VALUES (:asin, :cpk, CAST(:data AS jsonb), 1.0)
+        ON CONFLICT (listing_id) DO UPDATE SET cpk = EXCLUDED.cpk,
+            cpk_data = EXCLUDED.cpk_data, cpk_confidence = EXCLUDED.cpk_confidence,
+            updated_at = CURRENT_TIMESTAMP
+    """), {"asin": asin, "cpk": cpk, "data": encoded})
+    asin_pattern = f"%{asin}%"
+    durable_ids = (await db.execute(text("""
+        SELECT listing_id FROM gem_radar_listing_cpk WHERE listing_id ILIKE :pattern
+    """), {"pattern": asin_pattern})).scalars().all()
+    for listing_id in durable_ids:
+        if extract_marketplace_asin(listing_id) == asin:
+            await db.execute(text("""
+                UPDATE gem_radar_listing_cpk SET cpk = :cpk, cpk_data = CAST(:data AS jsonb),
+                    cpk_confidence = 1.0, updated_at = CURRENT_TIMESTAMP
+                WHERE listing_id = :listing_id
+            """), {"cpk": cpk, "data": encoded, "listing_id": listing_id})
+    scored_ids = (await db.execute(text("""
+        SELECT DISTINCT listing_id FROM gem_radar_scored_listings WHERE listing_id ILIKE :pattern
+    """), {"pattern": asin_pattern})).scalars().all()
+    for listing_id in scored_ids:
+        if extract_marketplace_asin(listing_id) == asin:
+            await db.execute(text("""
+                UPDATE gem_radar_scored_listings SET cpk = :cpk WHERE listing_id = :listing_id
+            """), {"cpk": cpk, "listing_id": listing_id})
+    from app.gem_radar.product_identity_registry import registry_available
+    if await registry_available(db):
+        await db.execute(text("""
+            INSERT INTO canonical_component_products(cpk, identity)
+            VALUES (:cpk, CAST(:data AS jsonb)) ON CONFLICT (cpk) DO NOTHING
+        """), {"cpk": cpk, "data": encoded})
+        await db.execute(text("""
+            INSERT INTO canonical_component_identifiers(kind, namespace, value, cpk, evidence)
+            VALUES ('asin', 'amazon.co.uk', :asin, :cpk, CAST(:evidence AS jsonb))
+            ON CONFLICT (kind, namespace, value) DO UPDATE SET
+                cpk = EXCLUDED.cpk, evidence = EXCLUDED.evidence
+        """), {"asin": asin, "cpk": cpk, "evidence": json.dumps({
+            "source_url": url, "reason": "top20_cross_retail_identity_match",
+            "resolver_version": 2,
+        })})
+
+
 def bestseller_item_matches_category(title: str, category: str) -> bool:
     """Reject Amazon redirects/incorrect browse-node lists before ranking them."""
     value = title.lower()
+    if category != "os":
+        from app.gem_radar.identity import is_full_system_listing
+        if is_full_system_listing(title):
+            return False
     if category == "os":
         # Playbook dual-boot cells explicitly require Ubuntu 24.04 LTS. Keep
         # older Linux images and unrelated software out of this catalogue.
@@ -497,11 +667,12 @@ def bestseller_item_matches_category(title: str, category: str) -> bool:
         disallowed_delivery = bool(re.search(r"\b(?:digital|download|activation key|product key|license key|licence key|esd|system builder|oem)\b", value))
         return windows and edition and (physical_retail or exact_microsoft_retail) and not disallowed_delivery
     if category == "cpu":
-        return bool(re.search(r"\b(?:ryzen|threadripper|core\s+i[3579]|core\s+ultra|processor|cpu)\b", value)) and not bool(re.search(r"\b(?:motherboard|cooler|heatsink|laptop)\b", value))
+        return bool(re.search(r"\b(?:ryzen|threadripper|core\s+i[3579]|core\s+ultra|processor|cpu)\b", value)) and not bool(re.search(r"\b(?:motherboard|cooler|cooling|heatsink|contact\s+(?:sealing\s+)?frame|retention\s+frame|bracket|mount|laptop|thermal\s+paste)\b", value))
     if category == "gpu":
         return bool(re.search(r"\b(?:graphics\s+card|geforce|radeon|rtx\s*\d|gtx\s*\d|rx\s*\d|(?:intel\s+)?arc\s+[ab]\d{3,4})\b", value)) and not bool(re.search(r'\b(?:laptop|replacement\s+fan|backplate|riser|water\s*block)\b',value))
     if category == "motherboard":
-        return bool(re.search(r"\b(?:motherboard|mainboard)\b", value))
+        return (bool(re.search(r"\b(?:motherboard|mainboard)\b", value))
+                and not bool(re.search(r"\b(?:raspberry\s*pi|single[- ]board\s+computer|arduino)\b", value)))
     if category == "storage":
         return bool(re.search(r"\b(?:ssd|solid\s+state)\b", value)) and not bool(re.search(r"\b(?:hdd|hard\s+drive|cartridge|tape)\b", value))
     if category == "case":
@@ -509,6 +680,8 @@ def bestseller_item_matches_category(title: str, category: str) -> bool:
     if category == "ram":
         return bool(re.search(r"\b(?:ram|memory|dimm|ddr[345])\b", value)) and not bool(re.search(r'\b(?:so[- ]?dimm|sodimm|laptop|notebook|camm)\b',value))
     if category == "psu":
+        if re.search(r"\b(?:charger|adapter|echo\s+dot|router|laptop)\b", value):
+            return False
         return bool(re.search(r"\b(?:power\s+supply|psu)\b", value))
     if category == "cooler":
         # Amazon's broad "Fans & Cooling" node also contains thermal paste,
@@ -528,6 +701,11 @@ def bestseller_page_matches_title(page_title: str, list_name: str, category: str
     return list_name.casefold() in title or (category=='os' and 'best sellers' in title and 'operating system' in title)
 
 
+def bestseller_cpk_reconciliation_rank_limit(category: str) -> int:
+    """Reconcile the Playbook hardware coverage window for each bestseller list."""
+    return 100 if category == "case" else 20
+
+
 async def scrape_amazon_component_bestsellers(categories: list[str] | None = None, *, reconcile_catalogue: bool = True) -> dict:
     """Capture daily Amazon bestseller ranks for all supported PC components.
 
@@ -541,7 +719,8 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                       if categories is None or key in categories}
     if not selected_lists or (categories is not None and len(selected_lists) != len(set(categories))):
         raise ValueError("Unknown or empty Amazon bestseller category selection")
-    results = {"scraped": 0, "matched": 0, "categories": 0, "errors": 0, "category_results": {}}
+    results = {"scraped": 0, "matched": 0, "cross_retail_relinked": 0,
+               "categories": 0, "errors": 0, "category_results": {}}
     async with managed_playwright() as p:
         browser, context = await _make_pw_context(p)
         try:
@@ -578,6 +757,24 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                         ).where(GemRadarListingCpk.listing_id.in_(asin_marketplace_rows))
                     )).mappings().all()
                     durable_cpk_by_listing = {row["listing_id"]: dict(row) for row in durable_rows}
+                # A scored Amazon row is still an exact ASIN candidate only
+                # when its durable CPK assignment passes category and fact
+                # contradiction checks. Scored snapshots can retain stale CPKs.
+                for row in scored:
+                    asin = extract_asin(row.get("url")) or extract_asin(row.get("listing_id"))
+                    if not asin:
+                        continue
+                    durable = durable_cpk_by_listing.get(row["listing_id"])
+                    data = (durable or {}).get("cpk_data") or {}
+                    row["identity_valid"] = bool(
+                        durable and _valid_exact_asin_cpk(
+                            data, row.get("title") or "",
+                            data.get("category") or row.get("category"),
+                        )
+                    )
+                    if durable:
+                        row["cpk"] = durable["cpk"]
+                        row["category"] = data.get("category") or row.get("category")
                 marketplace_by_asin: dict[str, list[dict]] = {}
                 for row in asin_marketplace_rows.values():
                     amazon_row = dict(row)
@@ -588,7 +785,10 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                         amazon_row["cpk"] = (durable or {}).get("cpk")
                         amazon_row["category"] = identity_data.get("category") or amazon_row.get("category")
                         amazon_row["identity_valid"] = bool(
-                            durable and _valid_existing_cpk(identity_data, amazon_row.get("title") or "")
+                            durable and _valid_exact_asin_cpk(
+                                identity_data, amazon_row.get("title") or "",
+                                identity_data.get("category") or amazon_row.get("category"),
+                            )
                         )
                         marketplace_by_asin.setdefault(asin, []).append(amazon_row)
 
@@ -604,6 +804,45 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                     for category, (list_name, base_url) in selected_lists.items()
                 ))
 
+                # Durable ASIN→CPK rows can exist without a corresponding
+                # current GemRadar score. Load exact ASIN and ASIN-bearing
+                # listing IDs directly so those existing cross-retailer links
+                # are not invisible to the bestseller matcher.
+                captured_by_asin: dict[str, list[tuple[str, dict]]] = {}
+                for (category, _), (unique, _, error) in zip(selected_lists.items(), captured_categories):
+                    if error is None:
+                        for item in unique.values():
+                            captured_by_asin.setdefault(item["asin"], []).append((category, item))
+                if captured_by_asin:
+                    asin_terms = []
+                    for asin in captured_by_asin:
+                        asin_terms.extend((
+                            GemRadarListingCpk.listing_id == asin,
+                            GemRadarListingCpk.listing_id.ilike(f"%{asin}%"),
+                        ))
+                    durable_asin_rows = (await db.execute(select(
+                        GemRadarListingCpk.listing_id,
+                        GemRadarListingCpk.cpk,
+                        GemRadarListingCpk.cpk_data,
+                    ).where(or_(*asin_terms)))).mappings().all()
+                    for durable in durable_asin_rows:
+                        asin = extract_asin(durable["listing_id"])
+                        captured_matches = captured_by_asin.get(asin or "", [])
+                        data = durable["cpk_data"] or {}
+                        if not durable["cpk"]:
+                            continue
+                        for category, item in captured_matches:
+                            if not _valid_exact_asin_cpk(data, item["title"], category):
+                                continue
+                            marketplace_by_asin.setdefault(asin, []).append({
+                                "listing_id": durable["listing_id"],
+                                "category": data.get("category"),
+                                "cpk": durable["cpk"],
+                                "title": item["title"],
+                                "url": item.get("url"),
+                                "identity_valid": True,
+                            })
+
                 for (category, (list_name, _)), (unique, page_count, capture_error) in zip(
                     selected_lists.items(), captured_categories
                 ):
@@ -614,7 +853,7 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                         results["category_results"][category] = {"status": "failed", "error": str(capture_error)}
                         continue
                     try:
-                        match_categories = {"storage": {"ssd", "storage"}, "cooler": {"cooler", "cooling"}}.get(category, {category})
+                        match_categories = set(_bestseller_cpk_category_aliases(category))
                         scored_for_category = [
                             row for row in scored
                             if (row.get("category") or "").lower() in match_categories
@@ -644,6 +883,73 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                                     db, title=item["title"], category=category,
                                     source_url=item.get("url"),
                                 )
+                                # A stale marketplace alias must not hide an exact
+                                # manufacturer/model identity shared with other
+                                # retailers. For the actionable Top 20 only,
+                                # retry without marketplace-scoped IDs; accept
+                                # this path only when it resolves to an existing
+                                # compatible CPK, never when it proposes a new one.
+                                rank_limit = bestseller_cpk_reconciliation_rank_limit(category)
+                                needs_marketplace_alias_retry = bool(
+                                    identity and (
+                                        identity.get("status") == "conflict"
+                                        or (identity.get("status") == "matched"
+                                            and not _valid_existing_cpk(
+                                                identity.get("data") or {}, item["title"]
+                                            ))
+                                    )
+                                )
+                                if (needs_marketplace_alias_retry
+                                        and int(item.get("rank") or 0) <= rank_limit):
+                                    cross_retail = await resolve_identifiers(
+                                        db, title=item["title"], category=category,
+                                        source_url=item.get("url"), persist=False,
+                                        include_marketplace_identifiers=False,
+                                    )
+                                    if (cross_retail and cross_retail.get("status") == "matched"
+                                            and cross_retail.get("cpk")
+                                            and _valid_existing_cpk(
+                                                cross_retail.get("data") or {}, item["title"]
+                                            )
+                                            and categories_compatible(
+                                                category, (cross_retail.get("data") or {}).get("category")
+                                            )):
+                                        identity = await resolve_identifiers(
+                                            db, title=item["title"], category=category,
+                                            source_url=item.get("url"),
+                                            include_marketplace_identifiers=False,
+                                        )
+                                        if (identity and identity.get("status") == "matched"
+                                                and identity.get("cpk") == cross_retail["cpk"]
+                                                and _valid_existing_cpk(
+                                                    identity.get("data") or {}, item["title"]
+                                                )):
+                                            identity = {**identity, "data": identity.get("data") or cross_retail.get("data")}
+                                if (identity and identity.get("status") == "matched"
+                                        and not _valid_existing_cpk(
+                                            identity.get("data") or {}, item["title"]
+                                        )):
+                                    identity = None
+                                # Some older CPKs have validated manufacturer
+                                # and model facts but no registry alias. Use an
+                                # exact model substring with compatible
+                                # category/brand/variant checks and a unique
+                                # most-specific, best-covered CPK.
+                                if (int(item.get("rank") or 0) <= rank_limit
+                                        and (not identity or identity.get("status") != "matched")):
+                                    exact_model = await _best_exact_model_cpk(db, item["title"], category)
+                                    if exact_model:
+                                        identity = {"status": "matched", **exact_model}
+                                if (identity and identity.get("status") == "matched"
+                                        and identity.get("cpk")
+                                        and _valid_existing_cpk(identity.get("data") or {}, item["title"])
+                                        and categories_compatible(category, (identity.get("data") or {}).get("category"))
+                                        and int(item.get("rank") or 0) <= rank_limit):
+                                    await _persist_top20_asin_cpk(
+                                        db, item["asin"], item.get("url"), identity
+                                    )
+                                    results["cross_retail_relinked"] += 1
+                                    match = {"cpk": identity["cpk"]}
                                 if identity and identity.get("status") == "conflict":
                                     # A strong identifier disagreement remains
                                     # unresolved. An ASIN-only fallback still
