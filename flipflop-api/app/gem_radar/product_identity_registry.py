@@ -19,7 +19,8 @@ VERSION = 2
 def identifier_claims(*, title, category=None, brand=None, gtin=None, mpn=None,
                       model_number=None, epid=None, vendor_product_id=None,
                       source_url=None, include_title_alias=True,
-                      include_manufacturer_part=True):
+                      include_manufacturer_part=True,
+                      include_marketplace_identifiers=True):
     from app.gem_radar.search_identity import manufacturer_part
     part = manufacturer_part(title, brand, mpn) if include_manufacturer_part else None
     claims=[]
@@ -35,11 +36,11 @@ def identifier_claims(*, title, category=None, brand=None, gtin=None, mpn=None,
     # similarly shaped arbitrary source SKU or search tag.
     from urllib.parse import urlsplit
     host=(urlsplit(source_url or '').hostname or '').lower().removeprefix('www.')
-    if vendor_product_id and host and len(host)<=100:
+    if include_marketplace_identifiers and vendor_product_id and host and len(host)<=100:
         value=str(vendor_product_id).strip()
         if value and len(value)<=255:
             claims.append({'kind':'vendor_product_id','namespace':host,'value':value})
-    if (host=='amazon.co.uk' or host.endswith('.amazon.co.uk')) and (asin:=extract_asin(source_url)):
+    if include_marketplace_identifiers and (host=='amazon.co.uk' or host.endswith('.amazon.co.uk')) and (asin:=extract_asin(source_url)):
         claims.append({'kind':'asin','namespace':'amazon.co.uk','value':asin})
     # A category-aware normalized title is an alias bridge between different
     # identifier types. It is deliberately available only where the existing
@@ -63,7 +64,8 @@ async def resolve_identifiers(db, *, title, category=None, brand=None, gtin=None
                               source_url=None, observation_id=None, persist=True,
                               existing_cpk=None, existing_data=None,
                               include_title_alias=True, include_manufacturer_part=True,
-                              use_search_identity=True):
+                              use_search_identity=True,
+                              include_marketplace_identifiers=True):
     """Return matched/new/conflict, or None for the legacy fallback.
 
     persist=False is a read-only shadow lookup. Unknown identifiers return
@@ -83,7 +85,8 @@ async def resolve_identifiers(db, *, title, category=None, brand=None, gtin=None
                              model_number=model_number,epid=epid,
                              vendor_product_id=vendor_product_id,source_url=source_url,
                              include_title_alias=include_title_alias,
-                             include_manufacturer_part=include_manufacturer_part)
+                             include_manufacturer_part=include_manufacturer_part,
+                             include_marketplace_identifiers=include_marketplace_identifiers)
     # Search-page MPN linking works against the existing CPK table too; it
     # must not silently depend on an unapplied optional registry migration.
     if not claims or not await registry_available(db):
