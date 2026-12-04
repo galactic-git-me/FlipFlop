@@ -2,8 +2,15 @@
 import re
 
 
-def manufacturer_facts(role,title):
+def manufacturer_facts(role,title,product_identifier=None):
     text=title.casefold()
+    # This Amazon capture has a generic title, but its ASIN maps to an exact
+    # Gigabyte SKU. Keep the identity binding explicit so another Gigabyte
+    # listing cannot inherit these dimensions or power facts.
+    if role=='gpu' and str(product_identifier or '').upper()=='B0DS54QPDR':
+        return {'source_url':'https://www.gigabyte.com/Graphics-Card/GV-N3050WF2OCV2-6GD/sp',
+                'gpu_interface':'pcie','vram_gb':6,'length_mm':191,'height_mm':111,'width_mm':36,
+                'recommended_psu_w':300}
     if role=='motherboard' and re.search(r'\bmsi\s+b850\s+gaming\s+plus\s+wifi\s*6e\b',text):
         return {'source_url':'https://www.msi.com/Motherboard/B850-GAMING-PLUS-WIFI6E/Specification',
                 'socket':'am5','ram_type':'ddr5','ram_slots':4,'max_ram_gb':256,
@@ -50,7 +57,7 @@ def manufacturer_facts(role,title):
                 'power_reference_url':'https://www.nvidia.com/en-ph/geforce/graphics-cards/50-series/rtx-5050/',
                 'gpu_interface':'pcie','vram_gb':8,'length_mm':203,'power_w':130,'recommended_psu_w':550,
                 'gpu_power_connectors':{'8pin':1}}
-    if role=='gpu' and re.search(r'\barc\s+b580\b',text):
+    if role=='gpu' and re.search(r'\barc\s+b580\b',text) and not re.search(r'\b(?:sparkle|asrock)\b',text):
         return {'source_url':'https://www.intel.com/content/www/us/en/products/sku/241598/intel-arc-b580-graphics/specifications.html',
                 'gpu_interface':'pcie','vram_gb':12,'power_w':190,'reviewed':True}
     if role in {'storage','storage_secondary'} and 'kingston' in text and re.search(r'\bnv3\b',text) and re.search(r'\b2280\b|\bsnv3s/',text):
@@ -111,6 +118,11 @@ def manufacturer_facts(role,title):
                 'max_cooler_height_mm':180,'max_psu_length_mm':159,'psu_form_factors':['atx'],
                 'radiator_support':{'top':[240,280,360]},'installed_fans':4,
                 'incompatible_psu_models':['lian li rs']}
+    if role=='case' and 'corsair' in text and re.search(r'\b9000d\b',text):
+        return {'source_url':'https://www.corsair.com/us/en/p/pc-cases/cc-9011273-ww/9000d-rgb-airflow-super-full-tower-pc-case-cc-9011273-ww',
+                'supported_form_factors':['itx','matx','atx','e-atx','ssi-eeb'],
+                'max_gpu_length_mm':580,'max_cooler_height_mm':180,
+                'max_psu_length_mm':225,'psu_form_factors':['atx']}
     if role=='psu' and 'pure power 12' in text and '850w' in text and not re.search(r'\b12\s*m\b',text):
         return {'source_url':'https://www.bequiet.com/en/powersupply/5253',
                 'wattage':850,'length_mm':160,'form_factor':'atx',
@@ -135,19 +147,123 @@ def manufacturer_facts(role,title):
         return {'source_url':'https://www.msi.com/Graphics-Card/GeForce-RTX-5090-32G-VENTUS-3X-OC/Specification',
                 'vram_gb':32,'length_mm':325,'power_w':575,'recommended_psu_w':1000,
                 'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'msi' in text and re.search(r'\brtx\s*5050\b',text) and re.search(r'\bshadow\s*2x\s*oc\b',text):
+        return {'source_url':'https://storage-asset.msi.com/datasheet/vga/uk/GeForce-RTX-5050-8G-SHADOW-2X-OC.pdf',
+                'vram_gb':8,'length_mm':197,'power_w':130,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brtx\s*5060\s*ti\b.*\b16\s*gb\b.*\bgddr7\b.*\boc\b',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/graphics-cards/prime/prime-rtx5060ti-o16g/techspec/',
+                'vram_gb':16,'length_mm':304,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'gigabyte' in text and re.search(r'\brx\s*9070\s*xt\b',text) and re.search(r'\bgaming\s*oc\b',text):
+        return {'source_url':'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp',
+                'vram_gb':16,'length_mm':288,'recommended_psu_w':850,
+                'gpu_power_connectors':{'8pin':3},'gpu_interface':'pcie'}
+    if role=='gpu' and 'powercolor' in text and re.search(r'\bai\s*pro\s*r9700\b',text):
+        return {'source_url':'https://www.powercolor.com/product-detail258.htm',
+                'vram_gb':32,'length_mm':266.7,'recommended_psu_w':750,
+                'gpu_power_connectors':{'12v2x6':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'xfx' in text and re.search(r'\bswift\b.*\brx\s*9070\b.*\bwhite\b',text):
+        return {'source_url':'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition',
+                'vram_gb':16,'length_mm':325,'length_mm_is_estimate':True,
+                'recommended_psu_w':800,'gpu_power_connectors':{'8pin':2},'gpu_interface':'pcie'}
+    if role=='gpu' and 'sapphire' in text and re.search(r'\bpulse\b.*\brx\s*9060\s*xt\b.*\b16\s*gb\b',text):
+        return {'source_url':'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6',
+                'vram_gb':16,'length_mm':240,'recommended_psu_w':450,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
     if role=='gpu' and re.search(r'\brtx\s*6000\b',text) and re.search(r'\bada\b',text):
         return {'source_url':'https://www.pny.com/nvidia-rtx-6000-ada',
                 'vram_gb':48,'power_w':300,'length_mm':266.7,
                 'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\btuf\b.*\brtx\s*5090\b',text):
+        return {'source_url':'https://www.asus.com/uk/motherboards-components/graphics-cards/tuf-gaming/tuf-rtx5090-o32g-gaming/techspec/',
+                'vram_gb':32,'length_mm':348,'height_mm':146,'width_mm':72,'recommended_psu_w':1000,
+                'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\brtx\s*3050\b.*\b6g\b.*\bdual\b.*\boc\b',text):
+        return {'source_url':'https://www.asus.com/uk/motherboards-components/graphics-cards/dual/dual-rtx3050-o6g/techspec/',
+                'vram_gb':6,'length_mm':201,'height_mm':120,'width_mm':37,'recommended_psu_w':450,
+                'gpu_power_connectors':{},'gpu_interface':'pcie'}
+    if role=='gpu' and 'msi' in text and re.search(r'\brtx\s*5070\s*ti\b',text) and re.search(r'\bgaming\s*trio\s*oc\b',text):
+        return {'source_url':'https://uk.msi.com/Graphics-Card/GeForce-RTX-5070-Ti-16G-GAMING-TRIO-OC/Specification',
+                'vram_gb':16,'length_mm':338,'height_mm':140,'width_mm':50,'power_w':300,
+                'recommended_psu_w':750,'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'msi' in text and re.search(r'\brtx\s*5060\s*ti\b',text) and '8g' in text and re.search(r'\bventus\s*2x\s*oc\s*plus\b',text):
+        return {'source_url':'https://storage-asset.msi.com/datasheet/vga/global/GeForce-RTX-5060-Ti-8G-VENTUS-2X-OC-PLUS.pdf',
+                'vram_gb':8,'length_mm':227,'height_mm':126,'width_mm':41,'power_w':180,
+                'recommended_psu_w':600,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'msi' in text and re.search(r'\brtx\s*5080\b',text) and re.search(r'\binspire\s*3x\s*oc\s*black\b',text):
+        return {'source_url':'https://storage-asset.msi.com/datasheet/vga/us/GeForce-RTX-5080-16G-INSPIRE-3X-OC-BLACK.pdf',
+                'vram_gb':16,'length_mm':288,'height_mm':112,'width_mm':50,'power_w':360,
+                'recommended_psu_w':850,'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'gigabyte' in text and re.search(r'\brtx\s*5060\b',text) and re.search(r'\bwindforce\s*oc\b',text) and not re.search(r'\b(?:max|ti)\b',text):
+        return {'source_url':'https://www.gigabyte.com/in/Graphics-Card/GV-N5060WF2OC-8GD/sp',
+                'vram_gb':8,'length_mm':199,'height_mm':116,'width_mm':40,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'gigabyte' in text and re.search(r'\brtx\s*5060\b',text) and re.search(r'\bwindforce\s*max\s*oc\b',text) and not re.search(r'\bti\b',text):
+        return {'source_url':'https://www.gigabyte.com/ie/Graphics-Card/GV-N5060WF2MAX-OC-8GD/sp',
+                'vram_gb':8,'length_mm':199,'height_mm':116,'width_mm':40,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brtx\W*5070\b',text) and not re.search(r'\bti\b',text):
+        return {'source_url':'https://www.asus.com/uk/motherboards-components/graphics-cards/prime/prime-rtx5070-o12g/techspec/',
+                'vram_gb':12,'length_mm':304,'height_mm':126,'width_mm':50,'recommended_psu_w':750,
+                'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'sparkle' in text and re.search(r'\barc\s+b580\b',text) and re.search(r'\btitan\s+oc\b',text):
+        return {'source_url':'https://www.sparkle.com.tw/files/20241203213858182.pdf',
+                'vram_gb':12,'length_mm':315,'height_mm':117,'width_mm':44,'power_w':200,
+                'recommended_psu_w':600,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asrock' in text and re.search(r'\barc\s+b580\b',text) and re.search(r'\bchallenger\b',text):
+        return {'source_url':'https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B580%20Challenger%2012GB%20OC/',
+                'vram_gb':12,'length_mm':249,'height_mm':132,'width_mm':41,
+                'recommended_psu_w':650,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bdual\b.*\brx\s*9060\s*xt\b.*\b16\s*gb\b',text):
+        return {'source_url':'https://www.asus.com/uk/motherboards-components/graphics-cards/dual/dual-rx9060xt-16g/techspec/',
+                'vram_gb':16,'length_mm':202,'height_mm':120,'width_mm':49,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brx\s*9070\b|\brx\s*9070\b.*\bprime\b',text) and not re.search(r'\bxt\b',text):
+        return {'source_url':'https://www.asus.com/jp/motherboards-components/graphics-cards/prime/prime-rx9070-o16g/techspec/',
+                'vram_gb':16,'length_mm':312,'height_mm':130,'width_mm':50,'recommended_psu_w':650,
+                'gpu_power_connectors':{'8pin':2},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bprime\b.*\brx\s*9070\s*xt\b|\brx\s*9070\s*xt\b.*\bprime\b',text):
+        return {'source_url':'https://www.asus.com/us/motherboards-components/graphics-cards/prime/prime-rx9070xt-o16g/techspec/',
+                'vram_gb':16,'length_mm':312,'height_mm':130,'width_mm':50,'recommended_psu_w':750,
+                'gpu_power_connectors':{'8pin':3},'gpu_interface':'pcie'}
+    if role=='gpu' and 'zotac' in text and re.search(r'\brtx\s*5090\b',text) and re.search(r'\bsolid\s+oc\b',text):
+        return {'source_url':'https://www.zotac.com/download/mediadrivers/External/GraphicsCard/5090/Brochure/ZT-B50900J-10P-brochure.pdf',
+                'vram_gb':32,'length_mm':329.7,'height_mm':137.8,'width_mm':67.8,'power_w':575,
+                'recommended_psu_w':1000,'gpu_power_connectors':{'12v2x6':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'zotac' in text and re.search(r'\brtx\s*5080\b',text) and re.search(r'\bsolid\s+core\s+oc\b',text):
+        return {'source_url':'https://www.zotac.com/download/mediadrivers/External/GraphicsCard/5080/Brochure/ZT-B50800J2-10P-brochure.pdf',
+                'vram_gb':16,'length_mm':303.5,'height_mm':115.8,'width_mm':55.7,'power_w':360,
+                'recommended_psu_w':850,'gpu_power_connectors':{'12v2x6':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asus' in text and re.search(r'\bdual\b.*\brtx\s*5060\b.*\b8\s*gb\b',text) and not re.search(r'\bti\b',text):
+        return {'source_url':'https://www.asus.com/ea-sw/motherboards-components/graphics-cards/dual/dual-rtx5060-o8g/techspec/',
+                'vram_gb':8,'length_mm':228,'height_mm':123,'width_mm':50,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'asrock' in text and re.search(r'\brx\s*9060\s*xt\b.*\bchallenger\b.*\b16\s*gb\b',text):
+        return {'source_url':'https://asrock.com/Graphics-Card/AMD/Radeon%20RX%209060%20XT%20Challenger%2016GB%20OC/',
+                'vram_gb':16,'length_mm':249,'height_mm':132,'width_mm':41,
+                'recommended_psu_w':550,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'powercolor' in text and re.search(r'\brx\s*9060\s*xt\b',text) and re.search(r'\breaper\b.*\b16\s*gb\b',text):
+        return {'source_url':'https://www.powercolor.com/jp/product-detail248.htm',
+                'vram_gb':16,'length_mm':220,'height_mm':120,'width_mm':40,'recommended_psu_w':500,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'inno3d' in text and re.search(r'\brtx\s*5050\b',text) and re.search(r'\btwin\s*x2\s*oc\b',text):
+        return {'source_url':'https://www.inno3d.com/product/inno3d-geforce-rtx-5050-twin-x2-oc',
+                'vram_gb':8,'length_mm':225,'height_mm':116,'width_mm':41,'recommended_psu_w':550,
+                'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='gpu' and 'palit' in text and re.search(r'\brtx\s*5080\b',text) and re.search(r'\bgaming\s*pro\s*v1\b',text):
+        return {'source_url':'https://www.palit.com/palit/vgapro.php?id=5625&lang=en&tab=sp',
+                'vram_gb':16,'length_mm':331.9,'height_mm':127.1,'width_mm':60,'power_w':360,
+                'recommended_psu_w':850,'gpu_power_connectors':{'16pin':1},'gpu_interface':'pcie'}
     if role=='cpu' and re.search(r'\b7975wx\b',text):
         return {'source_url':'https://www.amd.com/en/support/downloads/drivers.html/processors/ryzen-threadripper-pro/amd-ryzen-threadripper-pro-7000-wx-series/amd-ryzen-threadripper-pro-7975wx.html',
                 'socket':'str5','power_w':350,'integrated_graphics':False,'cpu_id':'7975wx'}
     if role=='case' and 'fractal' in text and re.search(r'\bdefine\s*7\s*xl\b',text):
         return {'source_url':'https://www.fractal-design.com/products/cases/define-series/define-7-xl/define-7-xl-black-light-tg/',
                 'supported_form_factors':['atx','matx','itx','e-atx','ssi-eeb'],
-                'max_gpu_length_mm':505,'max_cooler_height_mm':185,
+                'max_gpu_length_mm':340,'max_cooler_height_mm':185,
                 'max_psu_length_mm':250,'psu_form_factors':['atx'],'installed_fans':3,
-                'assembly_layout':'Open layout with supplied front fans installed'}
+                'assembly_layout':'Conservative storage-layout GPU clearance; manufacturer lists 340 mm storage, 530 mm open, 505 mm open with front fan'}
     if role=='cooling' and re.search(r'\bnh-u14s\s+tr5-sp6\b',text):
         return {'source_url':'https://noctua.at/en/nh-u14s-tr5-sp6/specification?tab=comp',
                 'supported_sockets':['str5','sp6'],'height_mm':165,'cooler_type':'air'}
@@ -209,11 +325,67 @@ _VERIFIED_REFERENCE_FIELDS = {
         'max_psu_length_mm','psu_form_factors','radiator_support','installed_fans'},
     'https://www.msi.com/Graphics-Card/GeForce-RTX-5090-32G-VENTUS-3X-OC/Specification': {
         'gpu_interface'},
+    'https://storage-asset.msi.com/datasheet/vga/uk/GeForce-RTX-5050-8G-SHADOW-2X-OC.pdf': {
+        'length_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/motherboards-components/graphics-cards/prime/prime-rtx5060ti-o16g/techspec/': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.gigabyte.com/Graphics-Card/GV-N3050WF2OCV2-6GD/sp': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_interface','vram_gb'},
+    'https://www.powercolor.com/product-detail258.htm': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition': {
+        'length_mm','length_mm_is_estimate','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6': {
+        'length_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/uk/motherboards-components/graphics-cards/tuf-gaming/tuf-rtx5090-o32g-gaming/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/uk/motherboards-components/graphics-cards/dual/dual-rtx3050-o6g/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://uk.msi.com/Graphics-Card/GeForce-RTX-5070-Ti-16G-GAMING-TRIO-OC/Specification': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://storage-asset.msi.com/datasheet/vga/global/GeForce-RTX-5060-Ti-8G-VENTUS-2X-OC-PLUS.pdf': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://storage-asset.msi.com/datasheet/vga/us/GeForce-RTX-5080-16G-INSPIRE-3X-OC-BLACK.pdf': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.gigabyte.com/in/Graphics-Card/GV-N5060WF2OC-8GD/sp': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.gigabyte.com/ie/Graphics-Card/GV-N5060WF2MAX-OC-8GD/sp': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/uk/motherboards-components/graphics-cards/prime/prime-rtx5070-o12g/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.sparkle.com.tw/files/20241203213858182.pdf': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B580%20Challenger%2012GB%20OC/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/uk/motherboards-components/graphics-cards/dual/dual-rx9060xt-16g/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/jp/motherboards-components/graphics-cards/prime/prime-rx9070-o16g/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/us/motherboards-components/graphics-cards/prime/prime-rx9070xt-o16g/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.zotac.com/download/mediadrivers/External/GraphicsCard/5090/Brochure/ZT-B50900J-10P-brochure.pdf': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.zotac.com/download/mediadrivers/External/GraphicsCard/5080/Brochure/ZT-B50800J2-10P-brochure.pdf': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.asus.com/ea-sw/motherboards-components/graphics-cards/dual/dual-rtx5060-o8g/techspec/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://asrock.com/Graphics-Card/AMD/Radeon%20RX%209060%20XT%20Challenger%2016GB%20OC/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.powercolor.com/jp/product-detail248.htm': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.inno3d.com/product/inno3d-geforce-rtx-5050-twin-x2-oc': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.palit.com/palit/vgapro.php?id=5625&lang=en&tab=sp': {
+        'length_mm','height_mm','width_mm','power_w','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
     'https://www.pny.com/nvidia-rtx-6000-ada': {'gpu_interface'},
     'https://www.asus.com/motherboards-components/motherboards/workstation/pro-ws-wrx90e-sage-se/techspec/': {
         'socket','ram_type','ram_slots','form_factor','gpu_interfaces'},
     'https://www.fractal-design.com/products/cases/define-series/define-7-xl/define-7-xl-black-light-tg/': {
-        'supported_form_factors'},
+        'supported_form_factors','max_gpu_length_mm','max_cooler_height_mm','max_psu_length_mm','psu_form_factors'},
+    'https://www.corsair.com/us/en/p/pc-cases/cc-9011273-ww/9000d-rgb-airflow-super-full-tower-pc-case-cc-9011273-ww': {
+        'supported_form_factors','max_gpu_length_mm','max_cooler_height_mm','max_psu_length_mm','psu_form_factors'},
 }
 
 
@@ -224,7 +396,7 @@ def resolve_primary_engineering(part):
     supersede automated retailer extraction, with the discrepancy recorded.
     Missing fields stay missing; other planning references remain advisory.
     """
-    facts=manufacturer_facts(part['role'],part['title'])
+    facts=manufacturer_facts(part['role'],part['title'],part.get('asin'))
     fields=_VERIFIED_REFERENCE_FIELDS.get(facts.get('source_url'),set())
     values={key:facts[key] for key in fields if key in facts}
     current=dict(part.get('engineering') or {})

@@ -59,8 +59,10 @@ and current. Set the repository Actions variable
 `FLIPFLOP_DEV_STOREFRONT_REPO` to a separate clean `FlipFlop.shop` checkout when
 the sibling checkout contains local work that must be preserved; when unset,
 the sibling checkout remains the default. Deployment validation and the DEV
-launcher use the same selected path. The workflow starts DEV services and
-verifies the API/admin source SHA plus storefront health. Manual workflow
+launcher use the same selected path. The workflow starts DEV through the
+user-scoped `FlipFlop Development Servers` Task Scheduler task so services
+survive GitHub Actions runner process cleanup, then verifies the API/admin
+source SHA and storefront health in the next workflow step. Manual workflow
 dispatch validates only and does not deploy. A missing/offline runner, runtime
 edits, or source mismatch leaves deployment pending or failed; it never
 overwrites local changes.

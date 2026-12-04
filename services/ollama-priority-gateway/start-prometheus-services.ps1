@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ollama = (Get-Command ollama.exe -ErrorAction Stop).Source
+$ollamaDirectory = [IO.Path]::GetDirectoryName($ollama)
 $venvPython = Join-Path $repoRoot 'flipflop-api\.venv\Scripts\python.exe'
 $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { (Get-Command python.exe -ErrorAction Stop).Source }
 
@@ -19,6 +20,13 @@ function Get-PriorityGatewayListeners {
 
 function Get-OllamaUpstreamListeners {
     return @(Get-NetTCPConnection -LocalPort 11433 -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Test-ManagedOllamaPublicListener($listener) {
+    if ([int]$listener.LocalPort -ne 11434) { return $false }
+    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$listener.OwningProcess)" -ErrorAction SilentlyContinue
+    return [bool]($owner -and $owner.Name -match '(?i)^ollama(?: app)?\.exe$' -and
+        $owner.ExecutablePath -and [IO.Path]::GetDirectoryName($owner.ExecutablePath) -eq $ollamaDirectory)
 }
 
 function Stop-OrphanedOllamaRunners {
@@ -39,7 +47,12 @@ if ($ForceRestart) {
     $gatewayProcesses = @(Get-PriorityGatewayProcesses)
     $gatewayPids = @($gatewayProcesses | ForEach-Object { [int]$_.ProcessId })
     foreach ($listener in (Get-PriorityGatewayListeners)) {
-        if ($listener.OwningProcess -notin $gatewayPids) {
+        if ($listener.OwningProcess -in $gatewayPids) { continue }
+
+        # The normal Ollama server can own the public port before the gateway
+        # starts. It is safe to replace only the exact installed Ollama binary;
+        # arbitrary listeners must remain untouched.
+        if (-not (Test-ManagedOllamaPublicListener $listener)) {
             throw "Refusing to restart Ollama: port $($listener.LocalPort) is owned by unrelated PID $($listener.OwningProcess)."
         }
     }
@@ -55,7 +68,11 @@ if ($ForceRestart) {
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
         $remainingProcesses = @(Get-PriorityGatewayProcesses)
-        $remainingListeners = @(Get-PriorityGatewayListeners)
+        # Ollama may still own 11434 here; it is stopped immediately after
+        # gateway teardown. Keep waiting for every gateway or unrelated listener.
+        $remainingListeners = @(Get-PriorityGatewayListeners | Where-Object {
+            -not (Test-ManagedOllamaPublicListener $_)
+        })
         if ($remainingProcesses.Count -eq 0 -and $remainingListeners.Count -eq 0) { break }
         if ([DateTime]::UtcNow -gt $deadline) {
             $remainingIds = @($remainingProcesses | ForEach-Object { $_.ProcessId }) -join ', '
@@ -65,7 +82,6 @@ if ($ForceRestart) {
     } while ($true)
 }
 
-$ollamaDirectory = [IO.Path]::GetDirectoryName($ollama)
 foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -match '(?i)^ollama(?: app)?\.exe$' -and
     $_.ExecutablePath -and [IO.Path]::GetDirectoryName($_.ExecutablePath) -eq $ollamaDirectory
@@ -75,7 +91,7 @@ foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContin
 Start-Sleep -Seconds 2
 Stop-OrphanedOllamaRunners
 
-$env:OLLAMA_HOST = '127.0.0.1:11433'
+$env:OLLAMA_HOST = '0.0.0.0:11433'
 $env:OLLAMA_NUM_PARALLEL = '4'
 $env:OLLAMA_GATEWAY_CONCURRENCY = '4'
 $localStateRoot = Join-Path $env:LOCALAPPDATA 'FlipFlop'

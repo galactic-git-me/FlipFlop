@@ -1,9 +1,26 @@
 from types import SimpleNamespace
+import ast
+from pathlib import Path
 
 import pytest
 
 from app.models.component_3d_asset import AssetSubjectType
 from app.services.shared_variant_assets import final_assets_by_variant
+
+
+def test_playbook_book_checks_final_assets_for_pending_proposals():
+    source = Path(__file__).parents[1] / "app" / "services" / "playbook_book.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [node for node in ast.walk(tree)
+             if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name)
+             and node.func.id == "final_assets_by_variant"]
+
+    assert any(any(keyword.arg == "allow_pending_review"
+                   and isinstance(keyword.value, ast.Constant)
+                   and keyword.value.value is True
+                   for keyword in call.keywords)
+               for call in calls)
 
 
 @pytest.mark.asyncio

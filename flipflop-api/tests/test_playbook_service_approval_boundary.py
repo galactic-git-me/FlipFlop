@@ -33,6 +33,22 @@ def test_cell_budget_gate_leaves_uncapped_high_end_quotes_unchanged():
     assert offer["blockers"]==[]
 
 
+def test_software_rights_status_is_reported_without_gating_build_publication():
+    source={"fresh":True,"active_listing":True,"licence_review_fingerprint":"a"*64}
+    review={"reviewed":True,"licence_review_fingerprint":"a"*64,
+        "licence_entitlement_independently_verified":False,"customer_offering_enabled":False}
+
+    assert playbook_service._software_customer_offering_is_enabled("os",source,review) is False
+    assert playbook_service._software_customer_offering_is_enabled("gpu",source,review) is True
+    assert playbook_service._software_customer_offering_is_enabled("os",{
+        **source,"evidence_kind":"official_free_software"}, {}) is True
+    authorized={**review,"licence_entitlement_independently_verified":True,
+        "customer_offering_enabled":True}
+    assert playbook_service._software_customer_offering_is_enabled("os",source,authorized) is True
+    assert playbook_service._software_customer_offering_is_enabled("os",source,{
+        **authorized,"licence_review_fingerprint":"b"*64}) is False
+
+
 @pytest.mark.asyncio
 async def test_refresh_releases_catalogue_locks_before_browser_collection_and_retains_completed_stages(monkeypatch):
     import app.database as database
@@ -228,23 +244,26 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     def source(days):
         return {"fresh": True, "commercial_capture_verified": True, "active_listing": True,
             "stock_status": "available", "stock_evidence": "In stock", "condition": "new", "postage_verified": True,
-            "delivery_working_days": days}
+            "delivery_working_days": days, "delivery_gbp": "0.00"}
 
     candidates = [
         {"role": "cpu", "title": "AMD Ryzen 5 5600 Processor", "variant_id": 10, "listing_id": 110,
             "slot_id": 1, "listing_price_gbp": "100.00", "supplier_postage_gbp": "0.00",
+            "source_url": "https://supplier.example/ryzen-5600",
             "landed_gbp": "100.00", "source_price_verified": True,
             "performance_evidence": {"benchmark_source": "passmark", "confidence_score": 0.9,
                 "overall_score": 100}, "engineering": {"reviewed": True},
             "source_observation": source(9), "catalogue_approved": True, "photo_ready": True},
         {"role": "cpu", "title": "AMD Ryzen 5 5600X Processor", "variant_id": 11, "listing_id": 111,
             "slot_id": 1, "listing_price_gbp": "120.00", "supplier_postage_gbp": "0.00",
+            "source_url": "https://supplier.example/ryzen-5600x",
             "landed_gbp": "120.00", "source_price_verified": True,
             "performance_evidence": {"benchmark_source": "passmark", "confidence_score": 0.9,
                 "overall_score": 110}, "engineering": {"reviewed": True},
             "source_observation": source(3), "catalogue_approved": True, "photo_ready": True},
         {"role": "gpu", "title": "NVIDIA GeForce RTX 4060 Graphics Card", "variant_id": 20,
             "listing_id": 120, "slot_id": 2, "listing_price_gbp": "200.00",
+            "source_url": "https://supplier.example/rtx-4060",
             "supplier_postage_gbp": "0.00", "landed_gbp": "200.00", "source_price_verified": True,
             "engineering": {"reviewed": True}, "source_observation": source(3),
             "catalogue_approved": True, "photo_ready": True},
@@ -262,6 +281,67 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     assert selected["cpu"]["delivery_eligibility"]["standard"] is True
     assert offer["purchasable"] is False
     assert any("Awaiting reviewed exact supplier costs" in blocker for blocker in offer["blockers"]), offer["blockers"]
+
+
+@pytest.mark.asyncio
+async def test_unverified_windows_remains_an_os_choice_without_blocking_build_publication(monkeypatch):
+    roles = ("cpu", "gpu", "os")
+    parts = {
+        role: {
+            "role": role,
+            "variant_id": index,
+            "slot_id": index,
+            "listing_id": index,
+            "source_url": f"https://supplier.example/{role}",
+            "title": f"{role.upper()} product {index}",
+            "source_observation": {"fresh": True, "licence_source_reviewed": True},
+            "catalogue_approved": True,
+            "photo_ready": True,
+            "media_ready": True,
+            "engineering": {},
+            "software_customer_offering_enabled": role != "os",
+        }
+        for index, role in enumerate(roles, start=1)
+    }
+
+    monkeypatch.setattr(playbook_service, "required_roles", lambda _definition: roles)
+    monkeypatch.setattr(playbook_service, "required_parts", lambda _definition: roles)
+    monkeypatch.setattr(playbook_service, "assemble_components", lambda *_args, **_kwargs: (parts, []))
+    monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
+    monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: SimpleNamespace(
+        enabled_modes=playbook_service.MODES))
+    monkeypatch.setattr(playbook_service, "component_delivery_eligibility", lambda *_args: {
+        mode: True for mode in playbook_service.MODES
+    })
+    monkeypatch.setattr(playbook_service, "_evaluate_playbook_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
+    monkeypatch.setattr("app.services.playbook_pace_sources.component_pace_sources", AsyncMock(return_value={}))
+    monkeypatch.setattr(playbook_service, "estimate_delivery_products", lambda *_args, **_kwargs: {
+        mode: {"recommended_price_gbp": "100.00"} for mode in playbook_service.MODES
+    })
+    async def assess(*_args, **_kwargs):
+        return {"modes": {mode: {"offerable": False, "reason": "Awaiting evidence"}
+            for mode in playbook_service.MODES}}, {}
+    monkeypatch.setattr("app.services.commercial_quote_evidence.assess_stored_cell", assess)
+
+    definition = {
+        "id": "TEST-SOFTWARE-LICENCE",
+        "segment": "Test segment",
+        "tier": "Budget",
+        "name": "Test build",
+        "components": {"cpu": "CPU product", "gpu": "GPU product", "os": "Windows licence"},
+    }
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: []))))
+    offer = await playbook_service.build_cell_offer(
+        db, definition, SimpleNamespace(id=7, profit_strategy={}, pricing_model={}),
+        SimpleNamespace(), [], benchmark_index={})
+
+    assert offer["purchasable"] is False
+    os_choice = next(part for part in offer["components"] if part["role"] == "os")
+    assert os_choice["software_customer_offering_enabled"] is False
+    assert not any("software distribution entitlement" in blocker for blocker in offer["blockers"]), offer["blockers"]
 
 
 @pytest.mark.asyncio
@@ -289,6 +369,8 @@ async def test_gamers_outlet_approval_activates_os_catalogue_candidates_without_
     assert variant.status=='active'
     assert variant.reviewed_by=='7'
     assert listing.raw_specs['playbook_licence_source_review']['reviewed_by_admin_id']==7
+    assert listing.raw_specs['playbook_licence_source_review']['licence_entitlement_independently_verified'] is False
+    assert listing.raw_specs['playbook_licence_source_review']['customer_offering_enabled'] is False
     assert db.audit.decision_json['licence_entitlement_independently_verified'] is False
     assert db.audit.decision_json['automatic_resale_authorization_claimed'] is False
     assert db.audit.decision_json['prices_published'] is False
@@ -609,3 +691,59 @@ async def test_queued_rebuild_does_not_cancel_an_active_supplier_refresh(monkeyp
     finish.set()
     await asyncio.wait_for(task,timeout=1)
     assert run.status=='succeeded'
+
+
+
+def _price_review_offer(item_gbp, *, url='https://supplier.example/cpu', postage_verified=True):
+    pace_options={mode:[{'role':'cpu','variant_id':7,'sources':[{
+        'url':url,'item_gbp':str(item_gbp),'delivery_gbp':'0.00',
+        'postage_verified':postage_verified,
+    }]}] for mode in ('standard','fast_track','flexible')}
+    delivery_products={mode:{'recommended_price_gbp':'500.00'}
+        for mode in ('standard','fast_track','flexible')}
+    return {'component_pace_options':pace_options,'delivery_products':delivery_products}
+
+
+def test_landed_cost_change_at_five_percent_does_not_require_review():
+    before=_price_review_offer('100.00')
+    current=_price_review_offer('105.00')
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is False
+    assert result['changes']==[]
+
+
+def test_landed_cost_change_over_five_percent_requires_review_for_each_pace():
+    before=_price_review_offer('100.00')
+    current=_price_review_offer('105.01')
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is True
+    assert {row['mode'] for row in result['changes']}=={'standard','fast_track','flexible'}
+    assert all(row['review_reason']=='landed_cost_change_over_threshold' for row in result['changes'])
+    assert all(row['old_build_price_gbp']=='500.00' and row['new_build_price_gbp']=='500.00'
+        for row in result['changes'])
+
+
+def test_same_cost_supplier_listing_change_does_not_require_price_review():
+    before=_price_review_offer('100.00',url='https://supplier.example/old')
+    current=_price_review_offer('100.00',url='https://supplier.example/new')
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is False
+    assert result['changes']==[]
+
+
+def test_same_cost_component_variant_change_does_not_require_price_review():
+    before=_price_review_offer('100.00')
+    current=_price_review_offer('100.00')
+    for options in current['component_pace_options'].values():
+        options[0]['variant_id']=8
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is False
+    assert result['changes']==[]
+
+
+def test_unverified_postage_change_requires_review_even_when_item_move_is_small():
+    before=_price_review_offer('100.00',postage_verified=False)
+    current=_price_review_offer('101.00',postage_verified=False)
+    result=playbook_service.component_price_change_review(before,current)
+    assert result['required'] is True
+    assert all(row['review_reason']=='landed_cost_evidence_incomplete' for row in result['changes'])

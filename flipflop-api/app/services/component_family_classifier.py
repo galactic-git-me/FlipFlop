@@ -46,6 +46,7 @@ RAM_MANUFACTURERS = {
     "kingston": ("Kingston", r"\bkingston\b|\bhyperx\b"),
     "gskill": ("G.Skill", r"\bg[.\s-]*skill\b|\bflare[\s-]+x5\b"),
     "teamgroup": ("TeamGroup", r"\bteam[\s-]*group\b|\bt[\s-]*force\b|\bt[\s-]*create\b"),
+    "v_color": ("V-Color", r"\bv[\s-]?color\b"),
     "lexar": ("Lexar", r"\blexar\b"),
     "patriot": ("Patriot", r"\bpatriot\b"),
     "adata": ("ADATA", r"\badata\b|\bxpg\b"),

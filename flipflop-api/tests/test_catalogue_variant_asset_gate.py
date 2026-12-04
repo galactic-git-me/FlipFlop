@@ -90,6 +90,83 @@ async def test_generation_api_accepts_job_and_schedules_background_generation(mo
     db.commit.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("comparison_draft", [False, True])
+async def test_generation_api_recovers_missing_draft_file_in_new_review_batch(
+    monkeypatch, comparison_draft
+):
+    variant = SimpleNamespace(
+        id=12,
+        listing_id=34,
+        asset_media_review={"status": "approved", "model_image_urls": ["https://media.test/a.jpg"]},
+    )
+    sibling = SimpleNamespace(id=12, asset_media_review=variant.asset_media_review)
+    latest = SimpleNamespace(
+        status=Component3DAssetStatus.MESHY_DRAFT,
+        is_active=False,
+        glb_ref="http://127.0.0.1:4311/api/3d-media/missing.glb",
+        review_batch_id="old-review-batch",
+    )
+    execute = AsyncMock()
+    execute.side_effect = [
+        SimpleNamespace(one_or_none=lambda: (variant, SimpleNamespace(slot_type="case"))),
+        SimpleNamespace(scalar_one_or_none=lambda: latest),
+        SimpleNamespace(scalar_one_or_none=lambda: 2),
+    ]
+    db = SimpleNamespace(execute=execute, commit=AsyncMock())
+    monkeypatch.setattr(assets_admin, "media_members", AsyncMock(return_value=("case", "case", [sibling])))
+    monkeypatch.setattr(assets_admin, "_serialize", lambda asset: {"model_file_available": False})
+    monkeypatch.setattr(assets_admin, "_run_variant_generation", AsyncMock())
+    background_tasks = BackgroundTasks()
+
+    result = await assets_admin.generate_variant_asset(
+        12, assets_admin.VariantMeshyGenerate(comparison_draft=comparison_draft), background_tasks,
+        SimpleNamespace(email="admin"), db
+    )
+
+    assert result["status"] == "accepted"
+    assert result["review_batch_id"] != latest.review_batch_id
+    assert background_tasks.tasks[0].args[2] == 3
+    assert background_tasks.tasks[0].args[3] == result["review_batch_id"]
+    assert latest.review_batch_id == "old-review-batch"
+    db.commit.assert_awaited_once()
+
+
+def test_dev_model_availability_uses_the_api_mounted_media_directory():
+    from app import main
+
+    mounted_directory = main._app_dir / "data" / "3d-media"
+    assert assets_admin._DEV_MEDIA_ROOT.resolve() == mounted_directory.resolve()
+
+
+@pytest.mark.asyncio
+async def test_generation_api_does_not_replace_published_model_with_missing_file(monkeypatch):
+    variant = SimpleNamespace(
+        id=12,
+        listing_id=34,
+        asset_media_review={"status": "approved", "model_image_urls": ["https://media.test/a.jpg"]},
+    )
+    latest = SimpleNamespace(status=Component3DAssetStatus.FINAL, is_active=True)
+    execute = AsyncMock()
+    execute.side_effect = [
+        SimpleNamespace(one_or_none=lambda: (variant, SimpleNamespace(slot_type="case"))),
+        SimpleNamespace(scalar_one_or_none=lambda: latest),
+    ]
+    db = SimpleNamespace(execute=execute, commit=AsyncMock())
+    meshy = AsyncMock()
+    monkeypatch.setattr(assets_admin, "media_members", AsyncMock(return_value=("case", "case", [variant])))
+    monkeypatch.setattr(assets_admin, "generate_multi_image_asset", meshy)
+
+    with pytest.raises(HTTPException, match="published model exists") as error:
+        await assets_admin.generate_variant_asset(
+            12, assets_admin.VariantMeshyGenerate(), BackgroundTasks(), SimpleNamespace(email="admin"), db
+        )
+
+    assert error.value.status_code == 409
+    meshy.assert_not_awaited()
+    db.commit.assert_not_awaited()
+
+
 def test_media_pool_prefers_ready_substitutes_without_exposing_blocked_alternatives():
     from app.services.playbook_service import media_candidate_pool
     blocked = {"role": "cpu", "variant_id": 1, "media_ready": False}

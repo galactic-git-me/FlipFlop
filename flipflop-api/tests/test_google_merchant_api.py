@@ -64,6 +64,61 @@ def test_product_input_rejects_non_public_image(build, merchant_settings):
         product_input_for_build(build, 42, merchant_settings, ["http://localhost/image.jpg"])
 
 
+def test_product_input_uses_original_photos_when_channel_derivatives_are_selected(build, merchant_settings):
+    payload, _ = product_input_for_build(
+        build,
+        42,
+        merchant_settings,
+        [
+            "https://www.theflipflop.shop/api/uploads/channel-images/missing/marketplace-v1.jpg",
+            "https://www.theflipflop.shop/api/uploads/channel-images/missing/marketplace-v1.jpg",
+        ],
+    )
+
+    attrs = payload["productAttributes"]
+    assert attrs["imageLink"] == "https://cdn.theflipflop.shop/hero-2.jpg"
+    assert attrs["additionalImageLinks"] == ["https://cdn.theflipflop.shop/build-2.jpg"]
+
+
+def test_product_input_caps_original_photo_fallback_at_merchant_limit(build, merchant_settings):
+    build.photos = [
+        {"kind": "photo", "url": f"https://cdn.theflipflop.shop/photo-{index}.jpg"}
+        for index in range(12)
+    ]
+
+    payload, _ = product_input_for_build(
+        build,
+        42,
+        merchant_settings,
+        ["https://www.theflipflop.shop/api/uploads/channel-images/missing/marketplace-v1.jpg"],
+    )
+
+    attrs = payload["productAttributes"]
+    images = [attrs["imageLink"], *attrs.get("additionalImageLinks", [])]
+    assert len(images) == 10
+    assert images[0] == "https://cdn.theflipflop.shop/hero-2.jpg"
+
+
+@pytest.mark.parametrize("description", [
+    "<p>Condition: New (other) — opened packaging / tested only</p>"
+    "<p>Newly assembled and fully tested custom gaming PC.</p>",
+    "Condition: New (other) — opened packaging / tested only. "
+    "Newly assembled and fully tested custom gaming PC.",
+])
+def test_product_input_rewrites_stale_condition_label_and_keeps_details(
+    build, merchant_settings, description
+):
+    build.generated_description = description
+
+    payload, _ = product_input_for_build(build, 42, merchant_settings)
+
+    assert payload["productAttributes"]["condition"] == "USED"
+    assert payload["productAttributes"]["description"].startswith(
+        "Condition: Used — opened packaging / tested only"
+    )
+    assert "Newly assembled and fully tested" in payload["productAttributes"]["description"]
+
+
 def test_product_input_rejects_sold_build(build, merchant_settings):
     build.status = "sold"
     with pytest.raises(GoogleMerchantError, match="Sold builds"):

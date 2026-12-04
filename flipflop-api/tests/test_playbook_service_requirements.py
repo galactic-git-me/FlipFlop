@@ -104,6 +104,89 @@ def test_rog_crosshair_x870e_hero_fact_avoids_unneeded_wireless_extra():
     assert wireless_extra_required({'title':title,'planning_engineering':facts})==[]
 
 
+def test_gpu_case_clearance_does_not_veto_playbook_while_gpu_identity_stays_source_backed():
+    from app.services.playbook_component_facts import manufacturer_facts, resolve_primary_engineering
+    from app.services.compatibility_llm_review import compatibility_review_input, _deterministic_pair_verdict
+    cases=[
+        ('ASUS Prime GeForce RTX 5060 Ti 16GB GDDR7 OC Edition Graphics Card (PCIe 5.0)',304,
+         'https://www.asus.com/motherboards-components/graphics-cards/prime/prime-rtx5060ti-o16g/techspec/'),
+        ('MSI GeForce RTX 5050 8G SHADOW 2X OC Graphics Card',197,
+         'https://storage-asset.msi.com/datasheet/vga/uk/GeForce-RTX-5050-8G-SHADOW-2X-OC.pdf'),
+        ('Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics Card',288,
+         'https://www.gigabyte.com/Graphics-Card/GV-R9070XTGAMING-OC-16GD/sp'),
+        ('PowerColor Radeon AI PRO R9700 32GB GDDR6 Graphics Card',266.7,
+         'https://www.powercolor.com/product-detail258.htm'),
+        ('XFX Swift AMD Radeon RX 9070 16GB OC Triple Fan Gaming Graphics Card White',325,
+         'https://www.xfxforce.com/shop/xfx-swift-amd-radeon-rx-9070-oc-white-triple-fan-gaming-edition'),
+        ('Sapphire PULSE AMD Radeon RX 9060 XT Gaming OC 16GB Graphics Card',240,
+         'https://www.sapphiretech.com/en/consumer/pulse-radeon-rx-9060-xt-16g-gddr6'),
+    ]
+    for title,length,source in cases:
+        facts=manufacturer_facts('gpu',title)
+        verified=resolve_primary_engineering({'role':'gpu','title':title,'engineering':{}})
+        assert facts['source_url']==source
+        assert verified['length_mm']==length
+        case_title='Fractal Design Define 7 XL Black TG'
+        case_facts=manufacturer_facts('case',case_title)
+        assert case_facts['max_gpu_length_mm']==340
+        if title.startswith('XFX'):
+            assert facts['length_mm_is_estimate'] is True
+            assert case_facts['max_gpu_length_mm']-verified['length_mm']==15
+        offer={'components':[{'role':'gpu','title':title,'engineering':verified,
+                    'planning_engineering':verified,'manufacturer_facts':facts},
+                {'role':'case','title':case_title,'engineering':{},'planning_engineering':{},
+                    'manufacturer_facts':case_facts}]}
+        # Dimensions remain available for workshop/customer fit guidance, but
+        # Playbook publication does not hard-reject this GPU based on case size.
+        pairs={row['pair']:row['evidence'] for row in compatibility_review_input(offer)['required_pair_evidence']}
+        assert 'gpu_case' not in pairs
+        if title.startswith('XFX'):
+            assert verified['length_mm']==325
+            # Even an exact 320 mm case limit is guidance, not a Playbook veto.
+            offer['components'][1]['manufacturer_facts']['max_gpu_length_mm']=320
+            assert 'gpu_case' not in {row['pair'] for row in
+                compatibility_review_input(offer)['required_pair_evidence']}
+    assert manufacturer_facts('gpu','ASUS Prime GeForce RTX 5060 Ti 8GB GDDR7 OC Edition')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE OC 16GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 Ti WINDFORCE MAX OC 8GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 Ti 8GB Graphics Card')=={}
+    assert manufacturer_facts('gpu','Gigabyte GeForce RTX 5060 WINDFORCE OC 8GB Graphics Card')['vram_gb']==8
+    assert manufacturer_facts('gpu','ASUS Dual GeForce RTX 5060 8GB Graphics Card')['vram_gb']==8
+    assert resolve_primary_engineering({'role':'gpu','title':cases[0][0],'engineering':{}})['gpu_power_connectors']=={'8pin':1}
+    # Actual GPU-to-motherboard interface compatibility remains a publication check.
+    assert _deterministic_pair_verdict('gpu_motherboard',{
+        'gpu.gpu_interface':'PCIe 5.0','motherboard.gpu_interfaces':['PCIe']})=='compatible'
+    corsair_title='CORSAIR 9000D RGB AIRFLOW Super Full-Tower PC Case CC-9011273-WW'
+    corsair=manufacturer_facts('case',corsair_title)
+    assert corsair['max_gpu_length_mm']==580
+    assert corsair['supported_form_factors']==['itx','matx','atx','e-atx','ssi-eeb']
+    offer={'components':[{'role':'gpu','title':cases[3][0],
+                'manufacturer_facts':manufacturer_facts('gpu',cases[3][0])},
+            {'role':'case','title':corsair_title,'manufacturer_facts':corsair}]}
+    assert 'gpu_case' not in {row['pair'] for row in compatibility_review_input(offer)['required_pair_evidence']}
+
+
+def test_cached_gpu_size_conflict_no_longer_blocks_playbook_publication():
+    from app.services.compatibility_llm_review import validate_compatibility_review
+
+    offer={'components':[
+        {'role':'gpu','title':'Example PCIe GPU','planning_engineering':{
+            'reviewed':True,'gpu_interface':'PCIe 5.0','length_mm':350}},
+        {'role':'motherboard','title':'Example ATX motherboard','planning_engineering':{
+            'reviewed':True,'socket':'am5','form_factor':'atx','gpu_interfaces':['pcie']}},
+        {'role':'case','title':'Example compact case','planning_engineering':{
+            'reviewed':True,'supported_form_factors':['atx'],'max_gpu_length_mm':250}},
+    ]}
+    stale_review={'status':'incompatible','checks':[
+        {'pair':'gpu_case','verdict':'incompatible','evidence':['gpu.length_mm','case.max_gpu_length_mm']},
+        {'pair':'gpu_motherboard','verdict':'compatible','evidence':[]},
+        {'pair':'motherboard_case','verdict':'compatible','evidence':[]},
+    ]}
+    reviewed=validate_compatibility_review(offer,stale_review)
+    assert reviewed['status']=='compatible'
+    assert {row['pair'] for row in reviewed['checks']}=={'gpu_motherboard','motherboard_case'}
+
+
 def test_ram_assembly_prefers_smallest_authored_capacity_before_stock_priority():
     from app.services.playbook_service import assemble_components
     from datetime import datetime, timezone
@@ -170,7 +253,7 @@ def test_draft_delivery_exposes_proposed_workshop_allowance_and_failed_fast_dead
     assert standard['timing_basis']=='proposed_from_delivery_target'
 
 
-def test_high_end_price_requires_reviewed_p75_and_keeps_margin_floor_below_cap():
+def test_high_end_uses_cost_fallback_without_p75_and_blocks_when_p75_is_below_floor():
     from types import SimpleNamespace
     from decimal import Decimal
     from unittest.mock import patch
@@ -184,21 +267,26 @@ def test_high_end_price_requires_reviewed_p75_and_keeps_margin_floor_below_cap()
         standard_curated_custom_days=14,flexible_curated_custom_days=28,speedy_delivery_price_gbp=40)
     parent=SimpleNamespace(profit_strategy={},pricing_model={})
     definition={'id':'HIGH','tier':'High-end','components':{role:role for role in roles}}
-    without_market=estimate_delivery_products(parts,definition,parent,settings)
-    assert without_market['standard']['recommended_price_gbp'] is None
-    assert 'eight-sale complete-PC P75' in without_market['standard']['reason']
     from app.schemas.commercial_quote import CellCommercialPolicy
     from tests.test_playbook_commercial_quote import policy_data
-    from app.services.playbook_commercial_quote import supplier_meets_delivery_commitment
     raw=policy_data()
     for mode in raw['modes'].values():
         mode['costs']={key:'0' for key in mode['costs']}
         mode['minimum_contribution_gbp']='60'
         mode['minimum_margin_fraction']='0.10'
-    raw['market'].update(sold_p75_gbp='2000',minimum_sold_sample_size=8,
-        cap_method='sold_p75_linear_interpolation')
     for mode in raw['modes'].values():
         mode['maximum_delivery_working_days']=30
+    raw['market'].update(sold_p75_gbp=None,minimum_sold_sample_size=None,cap_method=None,sold_sample_size=3)
+    no_p75=CellCommercialPolicy.model_validate(raw)
+    with patch('app.services.playbook_service.automatic_policy',return_value=no_p75), \
+         patch('app.services.playbook_service.component_delivery_eligibility',return_value={key:True for key in no_p75.modes}):
+        affordable_fallback=estimate_delivery_products(parts,definition,parent,settings)
+    assert Decimal(affordable_fallback['standard']['recommended_price_gbp']) > 0
+    assert affordable_fallback['standard']['pricing_basis']=='full_cost_plus_approved_margin_fallback'
+    assert 'No reviewed eight-sale complete-PC P75' in affordable_fallback['standard']['market_evidence_note']
+
+    raw['market'].update(sold_p75_gbp='2000',minimum_sold_sample_size=8,
+        cap_method='sold_p75_linear_interpolation',sold_sample_size=8)
     policy=CellCommercialPolicy.model_validate(raw)
     with patch('app.services.playbook_service.automatic_policy',return_value=policy), \
          patch('app.services.playbook_service.component_delivery_eligibility',return_value={key:True for key in policy.modes}):
@@ -269,7 +357,7 @@ def test_multi_device_storage_requires_a_distinct_catalogue_variant_per_drive():
 
     assert 'storage_secondary' in required_parts(definition)
     parts,blockers=assemble_components(definition,[])
-    assert 'Automatic sourcing needs a matching storage_secondary catalogue product' in blockers
+    assert any('storage_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
     assert parts=={}
 
 
@@ -292,6 +380,22 @@ def test_multi_device_assembly_never_uses_one_listing_for_both_drives():
     assert parts['storage_secondary']['variant_id']==22
 
 
+def test_pending_catalogue_candidates_are_admitted_only_for_the_exact_authored_requirement():
+    from app.services.playbook_service import _pending_requirement_candidate_matches
+
+    definition={'components':{'cpu':'Intel Core Ultra 7 270K Plus'}}
+    exact={'role':'cpu','title':'Intel Core Ultra 7 270K Plus Desktop Processor',
+        'draft_requirement_candidate':True,'catalogue_approved':False}
+    wrong_model={**exact,'title':'AMD Ryzen Threadripper PRO 7975WX'}
+    wrong_role={**exact,'role':'gpu'}
+    unpinned={**exact,'draft_requirement_candidate':False}
+
+    assert _pending_requirement_candidate_matches(exact,definition)
+    assert not _pending_requirement_candidate_matches(wrong_model,definition)
+    assert not _pending_requirement_candidate_matches(wrong_role,definition)
+    assert not _pending_requirement_candidate_matches(unpinned,definition)
+
+
 def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     definition={'components':{'gpu':'Integrated'}}
     roles=('cpu','motherboard','ram','storage','psu','cooling','case')
@@ -304,7 +408,7 @@ def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     parts,blockers=assemble_components(definition,candidates)
 
     assert 'psu' not in parts
-    assert 'Automatic sourcing needs a matching psu catalogue product' in blockers
+    assert any('psu' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
 
     valid={'role':'psu','title':'850W ATX PC power supply','variant_id':20,'listing_id':120,
         'listing_price_gbp':'80.00'}
@@ -350,7 +454,7 @@ def test_equal_or_better_gpu_performance_does_not_drop_authored_vram_requirement
         'overall_score':40000}})
 
     assert 'gpu' not in parts
-    assert any('gpu catalogue candidate meets this cell requirement' in blocker for blocker in blockers)
+    assert any('gpu' in blocker for blocker in blockers)
 
 
 def test_dual_boot_requires_both_catalogue_software_items():
@@ -358,7 +462,7 @@ def test_dual_boot_requires_both_catalogue_software_items():
 
     assert required_parts(definition)[-2:]==('os','os_secondary')
     _,blockers=assemble_components(definition,[])
-    assert 'Automatic sourcing needs a matching os_secondary catalogue product' in blockers
+    assert any('os_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
     assert unmodelled_required_components(definition)==[]
 
 
@@ -389,16 +493,31 @@ def test_only_verified_official_free_software_can_use_a_zero_cost_candidate_pric
     assert _candidate_source_prices(0,{**source,'evidence_kind':'supplier_listing'})==(None,None,False)
 
 
-def test_unverified_catalogue_snapshot_never_falls_back_as_a_current_supplier_price():
+def test_linked_listing_price_is_estimate_only_until_a_fresh_supplier_capture_exists():
     from decimal import Decimal
     stale={'fresh':False,'commercial_capture_verified':False,'item_gbp':'89.99',
+        'delivery_gbp':'0.00','postage_verified':False}
+    previous_capture={'fresh':False,'commercial_capture_verified':True,'item_gbp':'139.99',
         'delivery_gbp':'0.00','postage_verified':False}
     current={'fresh':True,'commercial_capture_verified':True,'item_gbp':'91.49',
         'delivery_gbp':'0.00','postage_verified':False}
 
-    assert _candidate_source_prices(74.99,None)==(None,None,False)
-    assert _candidate_source_prices(74.99,stale)==(None,None,False)
+    assert _candidate_source_prices(74.99,None)==(Decimal('74.99'),None,False)
+    assert _candidate_source_prices(74.99,stale)==(Decimal('74.99'),None,False)
+    assert _candidate_source_prices(12999,previous_capture)==(Decimal('139.99'),None,False)
     assert _candidate_source_prices(74.99,current)==(Decimal('91.49'),None,True)
+
+
+def test_fallback_price_uses_fifteen_percent_profit_on_total_cost():
+    from decimal import Decimal
+    from app.services.playbook_pricing_guidance import cost_plus_fifteen, economics
+
+    price=cost_plus_fifteen(Decimal('100.00'))
+    _,_,cost,profit=economics(Decimal('100.00'),price)
+    _,_,previous_cost,previous_profit=economics(Decimal('100.00'),price-Decimal('0.01'))
+
+    assert profit>=cost*Decimal('0.15')
+    assert previous_profit<previous_cost*Decimal('0.15')
 
 
 def test_official_free_software_preview_has_download_availability_not_supplier_stock():

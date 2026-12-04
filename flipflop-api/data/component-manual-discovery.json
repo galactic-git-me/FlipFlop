@@ -772,5 +772,131 @@
     "reason": "no_exact_official_pdf",
     "component": "ASUS PRIME X870-P WIFI AMD ATX motherboard, 14+2+1(80A) power stages,PCIe 5.0 x16 slot with full support for next-gen graphic",
     "retry_after": "2026-12-27T19:46:50.287459"
+  },
+  "0797d31df56bd4ab5f821d8073b7cc9801795aec427f3ef9b9e65b5dc99dd8b0": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Lian Li A3 mATX Gaming PC Case, Wood Front Panel, High Airflow, Black | Compact micro ATX computer case with SFX/ATX PSU comp",
+    "retry_after": "2027-01-02T12:29:21.407629"
+  },
+  "7088c5bfa8ec8b941ba8784689e9ddf86d9bae626967c88a25d9d5545e4b9676": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS Prime GeForce RTX\u2122 5070 GDDR7 12GB OC Edition \u2013 Graphics Card (PCIe 5.0, HDMI, Display 2.1, 2.5 Slot, Axial Fans, SFF-Re",
+    "retry_after": "2027-01-02T12:29:21.407629"
+  },
+  "e52edbdb310276c7f3c52eddb0bd5659ed5d934f5984eb55a304af445581a718": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS Prime GeForce RTX 5060 Ti 16GB GDDR7 OC Edition Graphics Card (PCIe 5.0, 16GB GDDR7, HDMI/DP 2.1, 2.5 slot, Axial tech f",
+    "retry_after": "2027-01-02T12:29:21.407629"
+  },
+  "4c0c97c539027dd2ddf1d109e024ccfaddf0983b38718d88b39b4f0b3e309be2": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI A520M-A PRO Motherboard mATX - AMD Ryzen 3000, AM4, DDR4, PCIe3, M.2",
+    "retry_after": "2027-01-02T13:01:37.575338"
+  },
+  "941f4a4710cc1fdfe79a3a10a2920430f0811e538d69b803e2cf6379f2c78431": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard, 16+2+1(80A) power stages, DDR5, PCIe 5.0 w/ full support for next-gen GPU",
+    "retry_after": "2027-01-02T13:01:37.575338"
+  },
+  "49bc8bc499c8f7c795913dce12a7ae428c3633b7ff92cd325b1d1b5c8ff4f8cd": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "ASUS TUF GAMING B850-PLUS WIFI AMD ATX motherboard, 14+2+1 80A DrMOS power stages, DDR5, PCIe 5.0 Ready, 3xM.2 slots, Wi-Fi 7",
+    "retry_after": "2027-01-02T13:01:37.575338"
+  },
+  "9a95b3db8858f42aa7efaa481c2928d5f378dac923956fec0c0efae7859d15d9": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "MSI MAG B850 TOMAHAWK MAX WIFI Motherboard, ATX - Ryzen 9000/8000/7000, AM5",
+    "retry_after": "2027-01-02T13:16:05.627262"
+  },
+  "110eeeb69813d77a36886415ee2640e26b231afc6256ea6f1360fccddcacd7ef": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Corsair SF750 (2024) Fully Modular SFX Low Noise 80 Plus Platinum Power Supply \u2013 ATX 3.1 Compliant \u2013 PCIe 5.1 Ready \u2013 Small F",
+    "retry_after": "2027-01-02T13:16:05.627262"
+  },
+  "f6de6d6345d8cf9285080cdb011904866eaaa96afd7632075c8445154ac464e7": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR RM850e (2025) Fully Modular Low-Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybenetics",
+    "retry_after": "2027-01-02T13:16:05.627262"
+  },
+  "a17abea13f68e08ef23b99e8702300db2478736c8cce4cf5f1fae63e4a04ee6a": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR RM750e (2025) Fully Modular Low-Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybenetics",
+    "retry_after": "2027-01-03T01:53:08.983706"
+  },
+  "7323092b177f862c2d9a9ad689cf3cdbe005768f1f8b72e6dc9c744abde597f2": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR HX1500i (2025) Fully Modular Ultra-Low Noise ATX Power Supply with 12V-2x6 Cable \u2013 ATX 3.1 & PCIe 5.1 Compliant, Cybe",
+    "retry_after": "2027-01-03T01:53:08.983706"
+  },
+  "06acea936cc4ed5827288505e6842a605a50ac1e8f2a094215154c48c31b28bd": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "be quiet! Pure Power 13 M 1000W Power Supply, 80+ Gold, Cybenetics Platinum | PCIe 5.1 Ready, ATX 3.1, Fully Modular, PSU wit",
+    "retry_after": "2027-01-03T01:53:08.983706"
+  },
+  "65331fa2e720217df90cfa5002f15c6ff8c28cff69631286282029a364d74ec3": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE RGB PRO DDR4 RAM 32GB (2x16GB) Up to 3200MHz CL16 Intel XMP AMD EXPO Computer Memory \u2013 Black (CMW32GX4M2E32",
+    "retry_after": "2027-01-03T03:01:20.736116"
+  },
+  "87aa03a89cc830abb36757ae44497902b81bd51f4ce21fbd87ebcac208412acf": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE DDR5 RAM 32GB (2x16GB) Up to 6000MHz CL30 Intel XMP iCUE Compatible Computer Memory - Black (CMK32GX5M2B600",
+    "retry_after": "2027-01-03T03:01:20.736116"
+  },
+  "f1c3135d825f09be693c46b7f5a966385788ef4365759239e215cd95f0943d6e": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE DDR5 32GB (2x16GB) DDR5 Up to 6000MHz CL30 AMD EXPO Intel XMP iCUE Compatible Computer Memory \u2013 Grey (CMK32",
+    "retry_after": "2027-01-03T03:01:20.736116"
+  },
+  "6646f8e01b5675135b86ffd89b62ca63bb3a8ad2ea73d4ed96a9426138d976f7": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Crucial Pro DDR5 RAM 32GB Kit (2x16GB) 6400MHz CL32, Overclocking Deskop Computer Gaming Memory, Intel XMP 3.0 / AMD EXPO, Bl",
+    "retry_after": "2027-01-03T03:56:58.569962"
+  },
+  "5cb87fd88fd65e2cd68180b885827772e99c51ed5c1dfe8b88b2fa5e5a3e3c26": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "CORSAIR VENGEANCE RGB RS DDR5 16GB (2 x 8GB) Up To 6000MHz AMD INTEL RAM | Desktop Gaming Memory, AMD EXPO & Intel XMP 3.0 Co",
+    "retry_after": "2027-01-03T03:56:58.569962"
+  },
+  "b511d83efea08e3c79233d3ad37b60f39ab5373db3c3261d02091bdbdbbfdcba": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "PNY CS900 250GB Internal SSD SATA III 2.5\"",
+    "retry_after": "2027-01-03T03:56:58.569962"
+  },
+  "7ee0fa3f301b5e990c17437a685165134d12494fa081d14fff54185744ea37b7": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "fanxiang SATA SSD 1TB Internal SSD 2.5\" SATA III, Up to 550MB/s | 3D NAND TLC with SLC Cache, Internal SSD for laptops and de",
+    "retry_after": "2027-01-03T04:19:03.783966"
+  },
+  "af048ad2735d83a7bf11bf2dd03cc73326ca69e7942039dbe8a25d2dceb762f4": {
+    "status": "not_found",
+    "reason": "manufacturer_domain_unknown",
+    "component": "KingSpec 1TB 2.5\" SATA III 6Gb/s SSD, Read Speed up to 550MB/s, 3D NAND Flash Internal Solid State Drive for Desktop & Laptop",
+    "retry_after": "2027-01-03T04:19:03.783966"
+  },
+  "2de32204ad22882b75075cbcd2aaf8d3b156cf53dcb16ef6d0624dbf5cf99772": {
+    "status": "not_found",
+    "reason": "no_exact_official_pdf",
+    "component": "Samsung 990 PRO NVMe M.2 SSD, 2 TB, PCIe 4.0, 7,450 MB/s read, 6,900 MB/s write, Internal SSD, For gaming and video editing,",
+    "retry_after": "2027-01-03T04:19:03.783966"
   }
 }
