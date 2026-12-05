@@ -810,16 +810,18 @@ export default function PlaybookBook({
       const result = await response.json() as {items:Array<{source:string;source_url:string;text:string;author?:string|null;rating?:number|null;screenshot_url?:string|null;captured_at:string}>};
       if (!result.items.length) setReviewMessage("No saved feedback matches this CPU/GPU combination yet. Source capture must use permitted or manually supplied evidence; restricted scraping is not run automatically.");
       else setReviewMessage(`${result.items.length} cached source item${result.items.length === 1 ? "" : "s"} loaded for review. Tick the items you want attached to this build.`);
-      setBook(previous => previous ? {...previous,cells:previous.cells.map(cell=>cell.cell_id===current.cell_id?{...cell,reviews:[...result.items.map(item=>({...item,selected:current.reviews?.some(existing=>existing.source_url===item.source_url)??false})),...(current.reviews??[]).filter(existing=>!result.items.some(item=>item.source_url===existing.source_url))]}:cell)}:previous);
+      setBook(previous => previous ? {...previous,cells:previous.cells.map(cell=>cell.cell_id===current.cell_id?{...cell,reviews:[...result.items.map(item=>({...item,selected:current.reviews?.find(existing=>existing.source_url===item.source_url)?.selected===true})),...(current.reviews??[]).filter(existing=>!result.items.some(item=>item.source_url===existing.source_url))]}:cell)}:previous);
     } catch (error) { setReviewMessage(error instanceof Error?error.message:"Could not load cached feedback."); }
     finally { setReviewBusy(false); }
   };
   const toggleReview = async (review: NonNullable<BookCell["reviews"]>[number], checked: boolean) => {
     if (!current?.segment_id) { setReviewMessage("Save this curated build cell before attaching reviews."); return; }
     const reviews = [...(current.reviews ?? [])];
-    const next = checked ? [...reviews.filter(item=>item.source_url!==review.source_url),{...review,selected:true}] : reviews.filter(item=>item.source_url!==review.source_url);
+    const next = [...reviews.filter(item=>item.source_url!==review.source_url),{...review,selected:checked}];
+    const selectedReviews = next.filter(item=>item.selected);
+    if (selectedReviews.length > 20) { setReviewMessage("A build can show at most 20 selected reviews."); return; }
     try {
-      const response = await fetch(`/proxy-api/curated-builds/segments/${current.segment_id}/reviews`, {method:"PUT",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify(next)});
+      const response = await fetch(`/proxy-api/curated-builds/segments/${current.segment_id}/reviews`, {method:"PUT",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify(selectedReviews)});
       if (!response.ok) throw new Error(`Could not save selected reviews (HTTP ${response.status}).`);
       setBook(previous=>previous?{...previous,cells:previous.cells.map(cell=>cell.cell_id===current.cell_id?{...cell,reviews:next}:cell)}:previous);
       setReviewMessage(checked?"Review saved to this build.":"Review removed from this build.");

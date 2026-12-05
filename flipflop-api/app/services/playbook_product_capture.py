@@ -578,6 +578,28 @@ def parse_product_capture(html,url):
             or soup.select_one('input[name="skuId"]:checked'))
         sku=(selected.get('data-sku-id') or selected.get('value') or '').strip() if selected else ''
         selected_label=' '.join(selected.get_text(' ',strip=True).split()) if selected else ''
+        stock_status='unknown'
+        stock_evidence=None
+        if selected:
+            stock_fields=('data-stock','data-sku-stock','data-stock-quantity','data-inventory',
+                'data-available','data-availability','data-stock-status')
+            selected_stock={key:selected.get(key) for key in stock_fields if selected.get(key) is not None}
+            selected_text=' '.join(str(value) for value in selected_stock.values()).casefold()
+            quantity=next((value for key,value in selected_stock.items()
+                if key in {'data-stock','data-sku-stock','data-stock-quantity','data-inventory'}),None)
+            availability=next((str(value).strip().casefold() for key,value in selected_stock.items()
+                if key in {'data-available','data-availability','data-stock-status'}),None)
+            unavailable=availability in {'false','no','0','outofstock','out of stock','sold out','unavailable'}
+            available=availability in {'true','yes','1','instock','in stock','available','ready to ship'}
+            if quantity is not None and re.fullmatch(r'\s*\d+\s*',str(quantity)):
+                unavailable=int(quantity)==0
+                available=int(quantity)>0
+            if unavailable:
+                stock_status='unavailable'
+                stock_evidence=f'Selected Alibaba variant {sku} explicitly indicates no stock'
+            elif available:
+                stock_status='available'
+                stock_evidence=f'Selected Alibaba variant {sku} explicitly indicates stock availability'
         price_text=' '.join((soup.select_one('[class*="price-range"]') or soup.select_one('[class*="price"]') or soup).get_text(' ',strip=True).split())
         prices=[Decimal(value.replace(',','')) for value in re.findall(r'(?:GBP\s*|US\$|\$|£)\s*([\d,]+(?:\.\d{1,2})?)',price_text,re.I)]
         currency='GBP' if '£' in price_text or re.search(r'\bGBP\b',price_text,re.I) else 'USD' if '$' in price_text else None
@@ -598,8 +620,8 @@ def parse_product_capture(html,url):
             'delivery_calendar_days':calendar_days,
             'delivery_working_days':working_days,
             'delivery_estimate_source':'retailer_page_displayed_estimate',
-            'delivery_destination':'UK delivery estimate','stock_status':'available',
-            'stock_evidence':'Alibaba product detail page with selected SKU and verified-supplier filter',
+            'delivery_destination':'UK delivery estimate','stock_status':stock_status,
+            'stock_evidence':stock_evidence,
             'product_properties':{'Selected variant':selected_label,'Alibaba seller filter':'verified supplier',
                 'Minimum order quantity':'1','Displayed price range':price_text[:300],
                 'Delivery estimate':shipping_text[:500]},'product_image_urls':[],

@@ -83,7 +83,7 @@ export default function PlaybookBook(props:Props) {
       .then(result => {
         if (cancelled || !result.items.length) return;
         setBook(previous => previous ? { ...previous, cells: previous.cells.map(cell => cell.cell_id === current.cell_id
-          ? { ...cell, reviews: result.items.map(item => ({ ...item, selected: current.reviews?.some(existing => existing.source_url === item.source_url) ?? false })) }
+          ? { ...cell, reviews: result.items.map(item => ({ ...item, selected: current.reviews?.find(existing => existing.source_url === item.source_url)?.selected === true })) }
           : cell) } : previous);
       })
       .catch(() => undefined);
@@ -128,7 +128,7 @@ export default function PlaybookBook(props:Props) {
         cells: previous.cells.map(cell => cell.cell_id === current.cell_id ? {
           ...cell,
           reviews: [
-            ...items.map(item => ({ ...item, selected: current.reviews?.some(existing => existing.source_url === item.source_url) ?? false })),
+            ...items.map(item => ({ ...item, selected: current.reviews?.find(existing => existing.source_url === item.source_url)?.selected === true })),
             ...(current.reviews ?? []).filter(existing => !items.some(item => item.source_url === existing.source_url)),
           ],
         } : cell),
@@ -158,11 +158,14 @@ export default function PlaybookBook(props:Props) {
         if (!capture.ok) throw new Error(`Could not cache source item (HTTP ${capture.status}).`);
         selectedReview = { ...review, id: (await capture.json() as { id: number }).id };
       }
-      const next = checked
-        ? [...(current.reviews ?? []).filter(item => item.source_url !== review.source_url), { ...selectedReview, selected: true }]
-        : (current.reviews ?? []).filter(item => item.source_url !== review.source_url);
+      const next = [...(current.reviews ?? []).filter(item => item.source_url !== review.source_url), { ...selectedReview, selected: checked }];
+      const selectedReviews = next.filter(item => item.selected);
+      if (selectedReviews.length > 20) {
+        setReviewMessage("A build can show at most 20 selected reviews.");
+        return;
+      }
       const response = await fetch(`/proxy-api/curated-builds/segments/${current.segment_id}/reviews`, {
-        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next),
+        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(selectedReviews),
       });
       if (!response.ok) throw new Error(`Could not save selected feedback (HTTP ${response.status}).`);
       setBook(previous => previous ? { ...previous, cells: previous.cells.map(cell => cell.cell_id === current.cell_id ? { ...cell, reviews: next } : cell) } : previous);

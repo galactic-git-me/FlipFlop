@@ -50,6 +50,11 @@ class DatedArrivalTests(unittest.TestCase):
         self.assertEqual(result["delivery_gbp"], "18.50")
         self.assertEqual(result["delivery_working_days"], 45)
         self.assertTrue(result["postage_verified"])
+        self.assertEqual(result["stock_status"], "unknown")
+        available = parse_product_capture(html.replace('data-sku-id="SKU-16G"', 'data-sku-id="SKU-16G" data-stock="8"'), url)
+        unavailable = parse_product_capture(html.replace('data-sku-id="SKU-16G"', 'data-sku-id="SKU-16G" data-stock="0"'), url)
+        self.assertEqual(available["stock_status"], "available")
+        self.assertEqual(unavailable["stock_status"], "unavailable")
         from app.services.commerce_pricing import estimate_delivery_working_days, FulfilmentMode, SupplierOffer, Condition, supplier_allowed
         self.assertEqual(estimate_delivery_working_days("Alibaba", None), (None, "supplier_delivery_estimate_required"))
         offer = SupplierOffer("alibaba", "retail", Condition.NEW, Decimal("125"), Decimal("18.50"),
