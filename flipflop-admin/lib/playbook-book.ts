@@ -8,6 +8,7 @@ export const BOOK_PAGES = [
   ["upsells", "Upsell components"],
   ["upsell-economics", "Upsell commercials"],
   ["media", "Listing media"],
+  ["reviews", "Reviews"],
   ["assets", "3D assets"],
   ["performance", "Performance"],
   ["live", "Live status"],
@@ -75,6 +76,7 @@ export type BookCell = {
     recommended_package_ids?: string[];
     rationale?: string;
   } | null;
+  reviews?: Array<{id?:number;source:string;source_url:string;text:string;author?:string|null;rating?:number|null;screenshot_url?:string|null;captured_at?:string;selected?:boolean;kind?:string;score?:number|null;subreddit?:string|null}>;
   policy_version: number | null;
   history: BookEvent[];
   history_coverage: string;

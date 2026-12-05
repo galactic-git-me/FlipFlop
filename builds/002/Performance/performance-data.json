@@ -72,7 +72,7 @@
       "tag": "RAM Speed",
       "value": "6000",
       "unit": "MT/s",
-      "ctx": "EXPO enabled, running at full rated speed",
+      "ctx": "EXPO enabled — measured at 6000 MT/s for this benchmark run",
       "tier": "excellent",
       "accent": ""
     }
@@ -313,7 +313,7 @@
     },
     {
       "name": "Heavy multitasking — 30+ tabs, Discord, Office, Slack",
-      "note": "32GB DDR5-6000 keeps everything responsive at once",
+      "note": "32GB dual-channel DDR5 keeps everything responsive at once",
       "tier": "excellent"
     },
     {
@@ -327,22 +327,22 @@
     {
       "icon": "cpu",
       "label": "Processor",
-      "value": "AMD Ryzen 7 7800X3D — 8C / 16T, up to 4.6 GHz"
+      "value": "AMD Ryzen 7 7800X3D — 8 cores / 16 threads"
     },
     {
       "icon": "gpu",
       "label": "Graphics",
-      "value": "NVIDIA GeForce RTX 3070, 8GB GDDR6"
+      "value": "Palit GameRock NVIDIA GeForce RTX 3070, 8GB GDDR6"
     },
     {
       "icon": "ram",
       "label": "Memory",
-      "value": "32GB DDR5-6000, CL36, Dual Channel"
+      "value": "Lexar 32GB DDR5-6400 CL38, dual channel; tested at 6000 MT/s"
     },
     {
       "icon": "storage",
       "label": "Storage",
-      "value": "1TB NVMe SSD (Crucial P3), PCIe 4.0 ×4"
+      "value": "1TB M.2 NVMe SSD"
     },
     {
       "icon": "board",
@@ -352,7 +352,7 @@
     {
       "icon": "os",
       "label": "OS",
-      "value": "Windows 11 Home (10.0.26200)"
+      "value": "Windows 11 Pro 64-bit"
     }
   ],
   "health": {

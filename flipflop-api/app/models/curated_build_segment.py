@@ -25,6 +25,8 @@ class CuratedBuildSegment(Base):
     # Legacy reviewed-offer evidence retained for admin history and guidance.
     # Customer upgrades are discovered from currently eligible catalogue rows.
     approved_upgrades: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # Approved external feedback evidence shown with this curated build.
+    reviews: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     # Controls whether recovered components from a potential flip may be
     # considered as inventory sources for this customer type x budget cell.
     allow_flip_component_sources: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)

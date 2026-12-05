@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   checks: read
+  pull-requests: read
 
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
@@ -34,7 +35,6 @@ jobs:
           --health-retries 5
     env:
       OLLAMA_MODEL: disabled-in-ci
-      FLIPFLOP_CI_FULL_API_TESTS: "1"
       EBAY_TOKEN_ENCRYPTION_KEY: ci-only-ebay-token-encryption-test-key
       STRIPE_SECRET_KEY: sk_test_flipflop_ci_only
       STRIPE_WEBHOOK_SECRET: whsec_flipflop_ci_only
@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && 1 || 0 }}
       - name: Report commit received on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: echo "::notice title=LIVE promotion merged::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] GitHub pushed main commit $GITHUB_SHA; release tagging waits for successful source parity and repository checks."
@@ -87,13 +87,14 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --quiet origin dev:refs/remotes/origin/dev main:refs/remotes/origin/main
           if [[ "$EVENT_NAME" == "pull_request" && "$BASE_REF" == "main" ]]; then
+            git fetch --quiet origin dev:refs/remotes/origin/dev main:refs/remotes/origin/main
             bash scripts/verify-dev-source-parity.sh origin/dev "$PR_HEAD_SHA"
             python scripts/verify-dev-schema-attestation.py \
               --release-ref "$PR_HEAD_SHA" --dev-ref origin/dev --require-dev-ancestor
           fi
           if [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            git fetch --quiet origin dev:refs/remotes/origin/dev main:refs/remotes/origin/main
             bash scripts/verify-dev-source-parity.sh origin/dev "$GITHUB_SHA"
             python scripts/verify-dev-schema-attestation.py \
               --release-ref "$GITHUB_SHA" --dev-ref origin/dev --require-dev-ancestor
@@ -103,8 +104,36 @@ jobs:
           node-version: "20"
           cache: npm
           cache-dependency-path: flipflop-admin/package-lock.json
+      - name: Select checks from changed paths
+        id: check-scope
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const full = context.eventName === 'push' || context.payload.pull_request.base.ref === 'main';
+            const files = context.eventName === 'pull_request'
+              ? await github.paginate(github.rest.pulls.listFiles, {
+                  ...context.repo,
+                  pull_number: context.payload.pull_request.number,
+                  per_page: 100,
+                })
+              : [];
+            const paths = files.map((file) => file.filename);
+            const api = full || paths.some((path) => path.startsWith('flipflop-api/') || path.startsWith('scripts/'));
+            const admin = full || paths.some((path) => path.startsWith('flipflop-admin/'));
+            const storefront = full || paths.some((path) => path.startsWith('FlipFlop.shop.new/'));
+            core.setOutput('full_api_tests', full ? '1' : '0');
+            core.setOutput('run_api_tests', api ? '1' : '0');
+            core.setOutput('build_admin', admin ? '1' : '0');
+            core.setOutput('build_storefront', storefront ? '1' : '0');
+            core.info(`Check scope: full=${full}, api=${api}, admin=${admin}, curated_storefront=${storefront}; changed_paths=${paths.length}.`);
       - name: Run repository checks
         shell: bash
+        env:
+          FLIPFLOP_CI_FULL_API_TESTS: ${{ steps.check-scope.outputs.full_api_tests || '1' }}
+          FLIPFLOP_CI_RUN_API_TESTS: ${{ steps.check-scope.outputs.run_api_tests || '1' }}
+          FLIPFLOP_CI_BUILD_ADMIN: ${{ steps.check-scope.outputs.build_admin || '1' }}
+          FLIPFLOP_CI_BUILD_STOREFRONT: ${{ steps.check-scope.outputs.build_storefront || '1' }}
         run: bash scripts/ci.sh
 
   tag-live-release:

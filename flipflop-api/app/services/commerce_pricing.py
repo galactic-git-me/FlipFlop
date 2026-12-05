@@ -130,7 +130,8 @@ def supplier_allowed(mode: FulfilmentMode, offer: SupplierOffer) -> bool:
         return offer.channel == "retail"
     if mode == FulfilmentMode.STANDARD:
         vendor = offer.supplier.strip().lower()
-        flexible_only = vendor.startswith("ebay") or vendor.startswith("vinted")
+        flexible_only = (vendor.startswith("ebay") or vendor.startswith("vinted")
+            or vendor.startswith("alibaba"))
         return offer.channel == "retail" and not flexible_only
     return True
 
@@ -147,6 +148,8 @@ def estimate_delivery_working_days(
     if observed_days is not None:
         return observed_days, "listing_estimate"
     vendor = supplier.strip().lower()
+    if vendor.startswith("alibaba"):
+        return None, "supplier_delivery_estimate_required"
     if vendor.startswith("amazon") and prime_eligible is True:
         return 1, "prime_default"
     if vendor.startswith("ebay") or vendor.startswith("vinted"):

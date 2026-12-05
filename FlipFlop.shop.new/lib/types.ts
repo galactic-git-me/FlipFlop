@@ -19,12 +19,23 @@ export interface CuratedBuild {
   playbook_id?: number
   missing_components: string[]
   price_gbp?: number
+  reviews?: BuildReview[]
   
   // Star Trek ship naming
   ship_name?: string
   ship_display_name?: string
   ship_series?: string
   ship_description?: string
+}
+
+export interface BuildReview {
+  source: string
+  source_url: string
+  text: string
+  author?: string | null
+  rating?: number | null
+  screenshot_url?: string | null
+  captured_at?: string
 }
 
 export interface CuratedBuildsResponse {

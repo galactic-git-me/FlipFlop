@@ -964,6 +964,7 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
             'default_slot_selections': snapshot['default_slot_selections']}
         upgrade_options = (cell.approved_upgrades or []) if cell and cell.is_live else []
         build_data['upgrade_options'] = upgrade_options
+        build_data['reviews'] = [item for item in (cell.reviews or []) if item.get('selected', True)] if cell else []
         listing_images = []
         if cell:
             for identity in (cell.bestseller_components or {}).values():
