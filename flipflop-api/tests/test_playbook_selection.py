@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
 from app.services.playbook_selection import (
-    _demand_tie_key, _has_current_supplier, _latest_amazon_bestseller_snapshot_query,
+    _demand_evidence_cache_key, _demand_tie_key, _has_current_supplier,
+    _latest_amazon_bestseller_snapshot_query, authored_requirement_candidate_allowed,
     bestseller_candidate_allowed,
     segment_topics, tier_order,
 )
@@ -91,6 +92,28 @@ def test_authored_out_of_range_exception_still_requires_exact_asin_link():
         rank=87,rank_current=True,range_reason=reason)
     assert not bestseller_candidate_allowed(asin='B000000003',linked_asin=None,
         rank=87,rank_current=True,range_reason=reason)
+
+
+def test_authored_retailer_listing_admission_requires_matching_role_and_captured_listing():
+    pin={'role':'motherboard','reason':'Gaming: required MSI B850 board; retailer capture'}
+    source={'listing_id':'retailer-listing-1','observed_at':'2026-12-05T08:00:00Z',
+        'url':'https://retailer.example/msi-b850','item_gbp':'159.99'}
+    assert authored_requirement_candidate_allowed(slot_role='motherboard',
+        listing_url=source['url'],range_pin=pin,requirement_source=source)
+    assert not authored_requirement_candidate_allowed(slot_role='gpu',listing_url=source['url'],
+        range_pin=pin,requirement_source=source)
+    assert not authored_requirement_candidate_allowed(slot_role='motherboard',
+        listing_url='https://retailer.example/other-product',range_pin=pin,requirement_source=source)
+    assert not authored_requirement_candidate_allowed(slot_role='motherboard',
+        listing_url=source['url'],range_pin=pin,requirement_source={**source,'item_gbp':'0'})
+
+
+def test_demand_evidence_cache_key_distinguishes_parent_variant_ids():
+    product={'asin':'B000000001','cpk':'CPK-1'}
+    common=({'B000000001'},{'CPK-1'},('gaming',))
+    first=_demand_evidence_cache_key([{**product,'variant_id':11}],*common)
+    second=_demand_evidence_cache_key([{**product,'variant_id':22}],*common)
+    assert first!=second
 
 
 def test_demand_snapshot_query_reads_only_latest_observation_per_asin():

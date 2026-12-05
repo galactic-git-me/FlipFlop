@@ -14,8 +14,13 @@ $tokens=$null
 $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../start-prometheus-services.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Startup script failed to parse'}
+$hostAssignment=$ast.Find({param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+    $node.Left.Extent.Text -eq '$env:OLLAMA_HOST'},$true)
+if(-not $hostAssignment -or $hostAssignment.Right.Extent.Text -ne "'127.0.0.1:11433'"){
+    throw 'Ollama upstream must bind to loopback so requests pass through the priority gateway'
+}
 $cleanup=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Stop-OrphanedOllamaRunners'},$true)
 Invoke-Expression $cleanup.Extent.Text
 Stop-OrphanedOllamaRunners
 if($stoppedIds.Count -ne 1 -or $stoppedIds[0] -ne 1){throw 'Cleanup stopped an active, unrelated or unreadable process'}
-'{"orphan_cleanup_checks_passed":4,"real_processes_stopped":0}'
+'{"orphan_cleanup_checks_passed":4,"ollama_upstream_loopback":true,"real_processes_stopped":0}'
