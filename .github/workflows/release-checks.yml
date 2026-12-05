@@ -31,6 +31,8 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       OLLAMA_MODEL: disabled-in-ci
+      STRIPE_SECRET_KEY: sk_test_flipflop_ci_only
+      STRIPE_WEBHOOK_SECRET: whsec_flipflop_ci_only
       FLIPFLOP_CI_FULL_API_TESTS: "1"
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/flipflop_release_test
       SYNC_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/flipflop_release_test
