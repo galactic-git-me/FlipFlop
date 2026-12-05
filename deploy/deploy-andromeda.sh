@@ -113,12 +113,21 @@ while IFS= read -r -d '' runtime_path; do
   git update-index --skip-worktree -- "$runtime_path"
 done < <(git ls-files -z -- runtime)
 
-unexpected_changes="$(git status --porcelain --untracked-files=all | awk '
-  {
-    path = substr($0, 4)
-    if (path !~ /^runtime\//) print
-  }
-')"
+unexpected_changes=""
+while IFS= read -r -d '' status_entry; do
+  status_code="${status_entry:0:2}"
+  status_path="${status_entry:3}"
+  if [[ "$status_path" != runtime/* ]]; then
+    unexpected_changes+="${status_path}"$'\n'
+  fi
+  # Porcelain -z emits a second NUL-delimited path for renames/copies.
+  if [[ "$status_code" == *R* || "$status_code" == *C* ]]; then
+    IFS= read -r -d '' status_original || true
+    if [[ -n "$status_original" && "$status_original" != runtime/* ]]; then
+      unexpected_changes+="${status_original}"$'\n'
+    fi
+  fi
+done < <(git status --porcelain=v1 -z --untracked-files=all)
 if [[ -n "$unexpected_changes" ]]; then
   log "Refusing to deploy over uncommitted changes outside production runtime state in $REPO_DIR."
   exit 1

@@ -11,7 +11,11 @@ param(
 
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^[0-9a-fA-F]{40}$')]
-    [string]$SourceSha
+    [string]$SourceSha,
+
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$MergeCommitSha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +29,16 @@ if (-not (Test-Path -LiteralPath $repoPath -PathType Container)) {
 $gitRoot = (& git -C $repoPath rev-parse --show-toplevel 2>$null)
 if ($LASTEXITCODE -ne 0 -or [System.IO.Path]::GetFullPath($gitRoot).TrimEnd('\') -ne $repoPath) {
     throw "Configured path is not the FlipFlop Git repository root: $repoPath"
+}
+
+$targetRef = "refs/remotes/origin/$TargetBranch"
+& git -C $repoPath fetch --quiet --no-tags origin "+refs/heads/${TargetBranch}:$targetRef"
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not refresh origin/$TargetBranch before cleanup; preserving all worktrees."
+}
+& git -C $repoPath merge-base --is-ancestor $MergeCommitSha $targetRef
+if ($LASTEXITCODE -ne 0) {
+    throw "Merge commit $MergeCommitSha is not reachable from origin/$TargetBranch; preserving all worktrees."
 }
 
 if ([string]::IsNullOrWhiteSpace($SourceBranch) -or $SourceBranch -cin @('dev', 'main')) {
@@ -51,15 +65,17 @@ foreach ($line in $worktrees) {
 }
 if ($record.ContainsKey('worktree')) { $records.Add([pscustomobject]$record) }
 
-$matches = @($records | Where-Object {
-    $_.branch -ceq $expectedBranch -and $_.HEAD -ieq $SourceSha
-})
+$branchWorktrees = @($records | Where-Object { $_.branch -ceq $expectedBranch })
+$matches = @($branchWorktrees | Where-Object { $_.HEAD -ieq $SourceSha })
 if ($matches.Count -eq 0) {
     Write-Output "No registered worktree matches $expectedBranch at $SourceSha; nothing removed."
     exit 0
 }
 if ($matches.Count -ne 1) {
     throw "Found $($matches.Count) matching worktrees; refusing ambiguous cleanup."
+}
+if ($branchWorktrees.Count -ne 1) {
+    throw "Found $($branchWorktrees.Count) worktrees for $SourceBranch; refusing branch cleanup."
 }
 
 $targetPath = [System.IO.Path]::GetFullPath($matches[0].worktree).TrimEnd('\')
@@ -68,9 +84,24 @@ if ($targetPath -eq $repoPath) {
     exit 0
 }
 
-$cleanupPrefix = $cleanupRoot + '\'
-if (-not $targetPath.StartsWith($cleanupPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Matching worktree is outside the configured CODING directory; refusing removal: $targetPath"
+$allowedRoots = @(
+    $cleanupRoot
+    [System.IO.Path]::GetFullPath('D:\CodexWorktrees\FlipFlop').TrimEnd('\')
+)
+$isAllowedPath = $false
+foreach ($allowedRoot in $allowedRoots) {
+    $prefix = $allowedRoot.TrimEnd('\') + '\'
+    if ($targetPath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $isAllowedPath = $true
+        break
+    }
+}
+if (-not $isAllowedPath) {
+    throw "Matching worktree is outside the approved CODING or D:\CodexWorktrees\FlipFlop roots; refusing removal: $targetPath"
+}
+$targetItem = Get-Item -LiteralPath $targetPath -Force
+if (($targetItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Matching worktree path is a junction or reparse point; refusing removal: $targetPath"
 }
 
 $worktreeBranch = (& git -C $targetPath branch --show-current 2>$null).Trim()
@@ -87,6 +118,13 @@ if ($changes.Count -gt 0) {
     Write-Warning "Worktree has local or ignored files; preserving $targetPath"
     exit 0
 }
+$activeProcesses = @(Get-CimInstance Win32_Process | Where-Object {
+    $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($targetPath)
+})
+if ($activeProcesses.Count -gt 0) {
+    Write-Warning "A process still references the worktree; preserving $targetPath"
+    exit 0
+}
 
 # Deliberately omit --force: Git must refuse removal if it detects local data.
 & git -C $repoPath worktree remove -- $targetPath
@@ -94,4 +132,15 @@ if ($LASTEXITCODE -ne 0) {
     throw "Git refused to remove the worktree; it was preserved: $targetPath"
 }
 
-Write-Output "Removed merged $TargetBranch worktree for $SourceBranch at $targetPath."
+$currentBranchHead = (& git -C $repoPath rev-parse $expectedBranch 2>$null).Trim()
+if ($LASTEXITCODE -eq 0 -and $currentBranchHead -ieq $SourceSha) {
+    # The merge commit is verified on the target branch above; delete only this exact local ref value.
+    & git -C $repoPath update-ref -d $expectedBranch $SourceSha
+    if ($LASTEXITCODE -ne 0) {
+        throw "The clean worktree was removed, but Git preserved local branch $SourceBranch because its ref changed."
+    }
+} elseif ($LASTEXITCODE -eq 0) {
+    throw "The clean worktree was removed, but local branch $SourceBranch moved to $currentBranchHead and was preserved."
+}
+
+Write-Output "Removed merged $TargetBranch worktree and exact local branch $SourceBranch at $targetPath."

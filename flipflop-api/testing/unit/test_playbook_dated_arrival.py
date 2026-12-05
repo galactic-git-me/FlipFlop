@@ -1,6 +1,7 @@
 """A supplier's dated arrival must preserve weekend timing in pace gates."""
 import json
 import unittest
+from decimal import Decimal
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -33,6 +34,39 @@ def offer_html(stock="InStock", premium=True):
 
 
 class DatedArrivalTests(unittest.TestCase):
+    def test_alibaba_requires_filtered_product_page_and_captures_high_range_plus_shipping(self):
+        from app.services.playbook_product_capture import supported_product_url
+        url = "https://www.alibaba.com/product-detail/Exact-GPU_1600000000000.html?verified=true&minOrder=1"
+        html = '''<h1>Exact GPU</h1>
+            <div class="sku" data-selected="true" data-sku-id="SKU-16G">16GB, black</div>
+            <div class="price-range">GBP 100.00 - GBP 125.00</div>
+            <div class="shipping">Shipping GBP 18.50; estimated delivery 35-45 business days</div>'''
+        self.assertFalse(supported_product_url("https://www.alibaba.com/product-detail/Exact-GPU_1600000000000.html"))
+        self.assertTrue(supported_product_url(url))
+        result = parse_product_capture(html, url)
+        self.assertEqual(result["status"], "captured")
+        self.assertEqual(result["sku"], "SKU-16G")
+        self.assertEqual(result["item_gbp"], "125.00")
+        self.assertEqual(result["delivery_gbp"], "18.50")
+        self.assertEqual(result["delivery_working_days"], 45)
+        self.assertTrue(result["postage_verified"])
+        self.assertEqual(result["stock_status"], "unknown")
+        available = parse_product_capture(html.replace('data-sku-id="SKU-16G"', 'data-sku-id="SKU-16G" data-stock="8"'), url)
+        unavailable = parse_product_capture(html.replace('data-sku-id="SKU-16G"', 'data-sku-id="SKU-16G" data-stock="0"'), url)
+        self.assertEqual(available["stock_status"], "available")
+        self.assertEqual(unavailable["stock_status"], "unavailable")
+        from app.services.commerce_pricing import estimate_delivery_working_days, FulfilmentMode, SupplierOffer, Condition, supplier_allowed
+        self.assertEqual(estimate_delivery_working_days("Alibaba", None), (None, "supplier_delivery_estimate_required"))
+        offer = SupplierOffer("alibaba", "retail", Condition.NEW, Decimal("125"), Decimal("18.50"),
+            Decimal("0"), Decimal("0"), datetime.now(timezone.utc).isoformat(), True, True, 45, Decimal("1"))
+        self.assertTrue(supplier_allowed(FulfilmentMode.FLEXIBLE, offer))
+        self.assertFalse(supplier_allowed(FulfilmentMode.STANDARD, offer))
+
+    def test_alibaba_rejects_missing_variant_shipping_or_delivery_estimate(self):
+        url = "https://www.alibaba.com/product-detail/Exact-GPU_1600000000000.html?verified=true&minOrder=1"
+        html = '<h1>Exact GPU</h1><div class="price-range">£100 - £125</div>'
+        self.assertEqual(parse_product_capture(html, url)["status"], "unresolved")
+
     @patch("app.services.playbook_product_capture.datetime", FixedClock)
     def test_amazon_selected_offer_uses_actual_weekdays(self):
         url = "https://www.amazon.co.uk/dp/B0DSR14511"

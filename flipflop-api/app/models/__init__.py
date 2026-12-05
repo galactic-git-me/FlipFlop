@@ -33,6 +33,7 @@ from app.models.benchmark import HardwareBenchmark, ComponentPerformanceMetric, 
 from app.models.catalogue import PlaybookSlot, CatalogueVariant, CaseCatalogue
 from app.models.catalogue_marketing_copy import CatalogueMarketingCopy
 from app.models.curated_build_segment import CuratedBuildSegment
+from app.models.curated_build_review import CuratedBuildReview
 from app.models.custom_build_settings import CustomBuildSettings
 from app.models.build_capacity import BuildCapacity
 from app.models.build_capacity_override import BuildCapacityOverride

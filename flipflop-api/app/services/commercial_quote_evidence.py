@@ -38,7 +38,8 @@ def supplier_identity(supplier, reference):
                          ("morecoco.co.uk", "morecoco"),
                          ("releases.ubuntu.com", "ubuntu"),
                          ("gamers-outlet.net", "gamers_outlet"),
-                         ("ebay.co.uk", "ebay"), ("ebay.com", "ebay"), ("vinted.co.uk", "vinted")):
+                         ("ebay.co.uk", "ebay"), ("ebay.com", "ebay"), ("vinted.co.uk", "vinted"),
+                         ("alibaba.com", "alibaba")):
         if host == domain or host.endswith("." + domain):
             return name
     name = (supplier or "").strip().casefold()
