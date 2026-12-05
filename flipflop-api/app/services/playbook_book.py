@@ -137,7 +137,7 @@ def project_cell(definition, segment, parent, proposals, snapshots, channels, di
         'checkout_enabled': bool(policy.get('checkout_enabled')),
         'availability_status': segment.availability_status if segment else 'not_configured',
         'software_profile': segment.software_profile if segment else None,
-        'reviews': segment.reviews or [] if segment else [],
+        'reviews': (getattr(segment, 'reviews', None) or []) if segment else [],
         'policy_version': policy.get('version'), 'history': events[:100],
         'history_coverage': 'Recorded proposal, review and operational events; earlier overwritten drafts cannot be reconstructed',
         'distribution': distribution,
