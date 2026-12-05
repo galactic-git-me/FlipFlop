@@ -91,7 +91,7 @@ foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContin
 Start-Sleep -Seconds 2
 Stop-OrphanedOllamaRunners
 
-$env:OLLAMA_HOST = '0.0.0.0:11433'
+$env:OLLAMA_HOST = '127.0.0.1:11433'
 $env:OLLAMA_NUM_PARALLEL = '4'
 $env:OLLAMA_GATEWAY_CONCURRENCY = '4'
 $localStateRoot = Join-Path $env:LOCALAPPDATA 'FlipFlop'

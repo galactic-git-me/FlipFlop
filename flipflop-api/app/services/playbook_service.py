@@ -1858,9 +1858,16 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                 rank=bestseller.get('rank')
 
                 source_url=bestseller.get('url') or listing.url
-                from app.services.playbook_selection import bestseller_candidate_allowed
-                if bestseller_candidate_allowed(asin=asin,linked_asin=amazon_asin(source_url),
-                        rank=rank,rank_current=bestseller.get('rank_current') is True,
+                from app.services.playbook_selection import (authored_requirement_candidate_allowed,
+                    bestseller_candidate_allowed)
+                pin=raw.get('curated_range_pin')
+                requirement_source=raw.get('playbook_requirement_source')
+                authored_requirement=authored_requirement_candidate_allowed(
+                    slot_role=slot.slot_type,listing_url=listing.url,range_pin=pin,
+                    requirement_source=requirement_source)
+                if authored_requirement or bestseller_candidate_allowed(asin=asin,
+                        linked_asin=amazon_asin(source_url),rank=rank,
+                        rank_current=bestseller.get('rank_current') is True,
                         range_reason=range_reason):
                     eligible.append(row)
             items=eligible

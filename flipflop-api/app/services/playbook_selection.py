@@ -55,6 +55,33 @@ def bestseller_candidate_allowed(*, asin, linked_asin, rank, rank_current, range
         and (current_top_twenty or current_bucket_member or exception))
 
 
+def authored_requirement_candidate_allowed(*, slot_role, listing_url, range_pin, requirement_source):
+    """Admit only an explicitly linked retailer listing for its pinned BOM role."""
+    range_pin=range_pin if isinstance(range_pin,dict) else {}
+    requirement_source=requirement_source if isinstance(requirement_source,dict) else {}
+    expected_role='storage' if slot_role=='storage_secondary' else slot_role
+    try:
+        item_price=Decimal(str(requirement_source.get('item_gbp')))
+    except (InvalidOperation,TypeError,ValueError):
+        return False
+    return bool(
+        range_pin.get('role')==expected_role
+        and isinstance(range_pin.get('reason'),str) and range_pin['reason'].strip()
+        and requirement_source.get('listing_id')
+        and requirement_source.get('observed_at')
+        and requirement_source.get('url')==listing_url
+        and item_price.is_finite() and item_price>0
+    )
+
+
+def _demand_evidence_cache_key(candidates, asins, cpks, topics):
+    """Keep per-variant evidence mappings isolated between Playbook parents."""
+    variant_ids=tuple(sorted(str(row.get('variant_id')) for row in candidates
+        if row.get('variant_id') is not None))
+    return ('playbook_selection_demand_v2',tuple(sorted(asins)),tuple(sorted(cpks)),
+        tuple(topics),variant_ids)
+
+
 def _money(value):
     try:
         number = Decimal(str(value))
@@ -328,7 +355,7 @@ async def load_demand_evidence(db, candidates, definition, *, now=None):
     asins={str(row.get('asin')).upper() for row in candidates if row.get('asin')}
     cpks={str(row.get('cpk')) for row in candidates if row.get('cpk') and not str(row.get('cpk')).startswith('asin:')}
     topics=segment_topics(definition)
-    cache_key=('playbook_selection_demand_v1',tuple(sorted(asins)),tuple(sorted(cpks)),tuple(topics))
+    cache_key=_demand_evidence_cache_key(candidates,asins,cpks,topics)
     session_info=getattr(db,'info',None)
     if not isinstance(session_info,dict):
         return {'status':'demand_snapshot_unavailable','evidence_by_variant':{},
