@@ -1,7 +1,7 @@
 """persist sourced feedback for curated builds
 
 Revision ID: 20261205_0001
-Revises: current DEV migration heads
+Revises: 20261129_expand_mpn
 Create Date: 2026-12-05 00:00:00.000000
 """
 from typing import Sequence, Union
@@ -11,14 +11,7 @@ import sqlalchemy as sa
 
 
 revision: str = "20261205_0001"
-down_revision: Union[str, Sequence[str], None] = (
-    "20260921_0003",
-    "20261012_0002",
-    "20261030_0001",
-    "20261030_dev_browser",
-    "20261031_0001",
-    "20261126_growth_dispatch",
-)
+down_revision: Union[str, None] = "20261129_expand_mpn"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
