@@ -62,10 +62,10 @@ def _build_asset_pack(
         directory = build_dir / folder
         return sorted((p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in _IMAGE_SUFFIXES), key=lambda p: p.name) if directory.is_dir() else []
 
-    def only_named_image(files: list[Path], preferred_stem: str) -> list[Path]:
-        """Serve only the explicitly authored showcase; never fall back to legacy exports."""
+    def preferred_image_or_all(files: list[Path], preferred_stem: str) -> list[Path]:
+        """Prefer the authored showcase when present; preserve uploaded cards otherwise."""
         preferred = next((path for path in files if path.stem.casefold() == preferred_stem.casefold()), None)
-        return [preferred] if preferred else []
+        return [preferred] if preferred else files
 
     pack = {key: [] for key in empty if key != "model_3d"}
     pack["model_3d"] = None
@@ -90,12 +90,12 @@ def _build_asset_pack(
                 continue
             seen_urls.add(url)
             pack["gallery"].append({"url": url, "title": row.get("title") or f"Build photograph {len(pack['gallery']) + 1}"})
-    specification_files = only_named_image(
+    specification_files = preferred_image_or_all(
         files_in("Specifications"), "Prometheus Neon Gaming PC Specification Poster"
     )
     pack["specifications"] = [{"url": url_for(path), "title": f"Specification card {index + 1}"} for index, path in enumerate(specification_files)]
     performance_titles = ["Overview and rankings", "Measured results and gaming estimates", "Productivity and system health", "Performance summary"]
-    performance_files = only_named_image(
+    performance_files = preferred_image_or_all(
         files_in("Performance"), "Prometheus Cyber-Tech Benchmark Showcase"
     )
     pack["performance"] = [{"url": url_for(path), "title": f"Performance card {index + 1} — {performance_titles[index] if index < len(performance_titles) else path.stem}"} for index, path in enumerate(performance_files)]
@@ -109,7 +109,7 @@ def _build_asset_pack(
         performance_html = legacy_index if legacy_index.is_file() else performance_html
     if performance_html.is_file():
         pack["performance_html"] = {"url": url_for(performance_html), "title": "Full performance report"}
-    registration_files = only_named_image(
+    registration_files = preferred_image_or_all(
         files_in("Registration"), "Registration Plate Template"
     )
     pack["registration"] = [{"url": url_for(path), "title": f"Registration plate {index + 1}"} for index, path in enumerate(registration_files)]

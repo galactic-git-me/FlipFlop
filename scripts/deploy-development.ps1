@@ -110,6 +110,11 @@ if (-not (Test-Path -LiteralPath $runtime)) {
                 if (Test-Path -LiteralPath $changedPath -PathType Leaf) {
                     $currentBlob = Invoke-Git @('hash-object', "--path=$changePath", $changedPath) $runtime
                     if ($currentBlob -ceq $targetBlob) {
+                        Invoke-Git @('add', '--', $changePath) $runtime | Out-Null
+                        $indexedBlob = Invoke-Git @('rev-parse', ":$changePath") $runtime
+                        if ($indexedBlob -cne $targetBlob) {
+                            throw "Runtime edit '$changePath' matched the target on disk but could not be reconciled to the target index blob."
+                        }
                         $matchingTargetSourcePaths += $changePath
                         continue
                     }
@@ -130,7 +135,7 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     foreach ($matchingTargetSourcePath in $matchingTargetSourcePaths) {
-        Write-Host "[DEV] Preserving runtime edit '$matchingTargetSourcePath'; its Git blob exactly matches the validated target commit."
+        Write-Host "[DEV] Reconciled runtime edit '$matchingTargetSourcePath' to the validated target blob before checkout."
     }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
     if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
