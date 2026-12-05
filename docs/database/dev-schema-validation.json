@@ -1,7 +1,7 @@
 {
-  "validated_at_utc": "2026-11-30T01:29:11.372169+00:00",
-  "source_commit": "18a973e512d5a9f03c185e5469e49e0544e16a5a",
-  "schema_head": "20261126_growth_dispatch",
+  "validated_at_utc": "2026-12-05T14:40:32.488507+00:00",
+  "source_commit": "1ea17f5cd7c8922ff157bfaee0799ed4d2ebd714",
+  "schema_head": "20261205_0001",
   "migration_sha256": {
     "flipflop-api/alembic/versions/097b6aff6ac2_merge_review_feedback_branch_with_.py": "17692f5edda90ca52fd4ea5adaae0a31cb14c285e3fdf98504a29ff406914ff0",
     "flipflop-api/alembic/versions/1f83fbbf32fa_merge_scan_price_branch_into_main.py": "92ce1e1219129ef674680517b902000b404631d44d78b15df03da48e9f57f8e0",
@@ -193,6 +193,8 @@
     "flipflop-api/alembic/versions/20261116_0002_component_price_range_snapshots.py": "5c2c3eee11c9213f1c4e2833f4b9e730d3f94f32983901568c233ca4f6beef2a",
     "flipflop-api/alembic/versions/20261122_0001_gem_radar_build_qa_events.py": "59d0157384aa45bb7e64dd7816a4b31ac8d4578f176ae8d87d1728c1c4223100",
     "flipflop-api/alembic/versions/20261126_0001_growth_dispatch_control.py": "412080b04943b06ab429dac53f5c4465611bf75c504c214f44201319762dbf9f",
+    "flipflop-api/alembic/versions/20261129_0005_expand_gem_radar_mpn.py": "a18fa03d14ad212af142cc976fc8d65c8dd82163e842fc34d5396fb1342554e8",
+    "flipflop-api/alembic/versions/20261205_0001_curated_build_reviews.py": "252ad1ce8891ce64b6b4f3d6a5b859c6a16f1dbf65bdc369c5665c0acccafecf",
     "flipflop-api/alembic/versions/3348793fd2db_add_cpk_to_gem_radar_favourites.py": "b7a0188041ddde4e007fbf269b0cf2601825610cb9410cd4c3526627ea12f2f7",
     "flipflop-api/alembic/versions/573cf6989b91_playbook_rich_authoring_fields.py": "4c0e0680090e918ea7b81d754f33d331766678275cc49c38ea6c72eb45907ba0",
     "flipflop-api/alembic/versions/6ce7c69805a2_merge_family_key_and_concurrent_flip_.py": "2a05e18474e4533aaff1f0b4b2b5f0ae6d2beee77165d3f47a2b18d8ba822ab8",
