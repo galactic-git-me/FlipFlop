@@ -207,21 +207,35 @@ if ($LASTEXITCODE -ne 0) { throw "DEV launcher preflight failed with exit code $
 
 $taskStarter = Join-Path $PSScriptRoot 'lib\Start-DevelopmentServerTask.ps1'
 . $taskStarter
-Write-Host "[DEV] Starting shared DEV services for commit $ExpectedCommit outside the GitHub Actions process tree."
-Start-DevelopmentServerTask -RuntimePath $runtime -RepositoryRoot $repo -StorefrontRepository $storefront `
-    -AdminPort $adminPort -StorefrontPort $storefrontPort
-$deadline = [DateTime]::UtcNow.AddMinutes(12)
+$storefrontCommit = Invoke-Git @('rev-parse', 'HEAD') $storefront
 $verified = $false
-do {
-    try {
-        $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
-        $admin = Invoke-RestMethod -Uri "http://127.0.0.1:$adminPort/build-info" -TimeoutSec 5
-        $storeResponse = Invoke-RestMethod -Uri "http://127.0.0.1:$storefrontPort/build-info" -TimeoutSec 5
-        if ($api.status -eq 'ok' -and $api.source_commit -ceq $ExpectedCommit -and $admin.source_commit -ceq $ExpectedCommit -and $storeResponse.source_commit -ceq (Invoke-Git @('rev-parse', 'HEAD') $storefront)) { $verified = $true; break }
-    } catch { }
-    Start-Sleep -Seconds 5
-} while ([DateTime]::UtcNow -lt $deadline)
+try {
+    $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
+    $admin = Invoke-RestMethod -Uri "http://127.0.0.1:$adminPort/build-info" -TimeoutSec 5
+    $storeResponse = Invoke-RestMethod -Uri "http://127.0.0.1:$storefrontPort/build-info" -TimeoutSec 5
+    $verified = $api.status -eq 'ok' -and $api.source_commit -ceq $ExpectedCommit -and
+        $admin.source_commit -ceq $ExpectedCommit -and $storeResponse.source_commit -ceq $storefrontCommit
+} catch { }
+
+if ($verified) {
+    Write-Host "[DEV] Shared DEV services already report API/admin $ExpectedCommit and storefront $storefrontCommit; keeping them running for verification."
+} else {
+    Write-Host "[DEV] Starting shared DEV services for commit $ExpectedCommit outside the GitHub Actions process tree."
+    Start-DevelopmentServerTask -RuntimePath $runtime -RepositoryRoot $repo -StorefrontRepository $storefront `
+        -AdminPort $adminPort -StorefrontPort $storefrontPort
+    $deadline = [DateTime]::UtcNow.AddMinutes(12)
+    do {
+        try {
+            $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
+            $admin = Invoke-RestMethod -Uri "http://127.0.0.1:$adminPort/build-info" -TimeoutSec 5
+            $storeResponse = Invoke-RestMethod -Uri "http://127.0.0.1:$storefrontPort/build-info" -TimeoutSec 5
+            if ($api.status -eq 'ok' -and $api.source_commit -ceq $ExpectedCommit -and
+                $admin.source_commit -ceq $ExpectedCommit -and $storeResponse.source_commit -ceq $storefrontCommit) { $verified = $true; break }
+        } catch { }
+        Start-Sleep -Seconds 5
+    } while ([DateTime]::UtcNow -lt $deadline)
+}
 if (-not $verified) { throw "DEV runtime did not report API/admin source $ExpectedCommit and a healthy storefront before timeout. Inspect Task Scheduler task 'FlipFlop Development Servers' and the runtime .run-logs." }
-& node (Join-Path $storefront 'scripts/verify-storefront-readiness.mjs') "http://127.0.0.1:$storefrontPort" 'http://127.0.0.1:4311' (Invoke-Git @('rev-parse', 'HEAD') $storefront) $ExpectedCommit
+& node (Join-Path $storefront 'scripts/verify-storefront-readiness.mjs') "http://127.0.0.1:$storefrontPort" 'http://127.0.0.1:4311' $storefrontCommit $ExpectedCommit
 if ($LASTEXITCODE -ne 0) { throw 'DEV storefront policy/product/media verification failed.' }
 Write-Host "[DEV] Deployment verified: API and admin report $ExpectedCommit; admin uses port $adminPort and storefront uses port $storefrontPort."
