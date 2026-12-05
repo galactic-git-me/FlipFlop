@@ -20,7 +20,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import re
 
-from sqlalchemy import select, text
+from sqlalchemy import String, bindparam, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gem_radar.cpk_market import robust_active_market
@@ -182,7 +183,10 @@ async def run_phase2_classification(
         if average is not None or count is not None
     }
 
-    await db.execute(text("DELETE FROM gem_radar_scored_listings WHERE search_run_id = :run_id"), {"run_id": SEARCH_RUN_ID})
+    # End the read transaction before per-listing scoring and optional external
+    # review lookups. The session may have read thousands of rows above; keeping
+    # that snapshot open across the scoring pass can block schema migrations.
+    await db.commit()
 
     classified_count = 0
     unsettled_count = 0
@@ -190,6 +194,7 @@ async def run_phase2_classification(
     recent_amazon_count = 0
     review_source_count = 0
     review_saved_count = 0
+    classified_listing_ids: set[str] = set()
 
     for row in listings:
         (
@@ -200,6 +205,7 @@ async def run_phase2_classification(
             delivery_text, delivery_postcode, prime_eligible, delivery_working_days,
             delivery_estimate_source, observed_review_average, observed_review_count, captured_url,
         ) = row
+        classified_listing_ids.add(listing_id)
 
         if source == "amazon" and observed_at >= datetime.utcnow() - timedelta(hours=24):
             recent_amazon_count += 1
@@ -234,59 +240,6 @@ async def run_phase2_classification(
                 preliminary_market = False
                 if market is None:
                     unsettled_count += 1
-
-        # Record demand snapshot for velocity tracking (Phase 2 enhancement).
-        if emit_side_effects:
-            await record_demand_snapshot(
-                db, listing_id, SEARCH_RUN_ID,
-                watch_count, bid_count, delivered_price
-            )
-        for alert in alerts_by_cpk.get(cpk, []):
-            alert.last_evaluated_at = datetime.utcnow()
-            if not component_alert_matches_listing(
-                alert, listing_cpk=cpk, listing_condition=normalised_condition,
-                observed_at=observed_at,
-            ):
-                continue
-            if alert.monitoring_status == "pending_evidence" and market is not None:
-                alert.market_reference_price_gbp = round(float(market.median) * 100)
-                alert.reference_basis = "market_median"
-                alert.target_price_gbp = round(float(market.median) * (1 - (alert.discount_threshold_pct or 15) / 100) * 100)
-                alert.reference_evidence_json = {
-                    "cpk": cpk, "basis": market.basis, "median_gbp": market.median,
-                    "sample_size": market.sample_size, "confidence": market.confidence,
-                    "captured_at": datetime.utcnow().isoformat(),
-                }
-                alert.monitoring_status = "armed"
-            if alert.monitoring_status != "armed" or alert.target_price_gbp is None:
-                continue
-            current_pennies = round(float(delivered_price) * 100)
-            if current_pennies <= alert.target_price_gbp:
-                # Only sources with reconstructable exact item URLs may fire.
-                # Search-page fallbacks are evidence discovery, not listings.
-                if source not in {"ebay", "amazon", "vinted"}:
-                    continue
-                exact_url = captured_url or fallback_listing_url(listing_id, source, title)
-                if not exact_url:
-                    continue
-                alert.triggered_at = datetime.utcnow()
-                alert.triggered_price_gbp = current_pennies
-                alert.triggered_listing_url = exact_url
-                alert.monitoring_status = "triggered"
-                alert.triggered_evidence_json = {
-                    "listing_id": listing_id, "url": exact_url, "title": title,
-                    "cpk": cpk, "source": source, "condition": normalised_condition,
-                    "item_price_gbp": float(item_price), "postage_gbp": float(postage_price or 0),
-                    "delivered_price_gbp": float(delivered_price),
-                    "observed_at": observed_at.isoformat(),
-                }
-                db.add(PriceAlertEvent(
-                    alert_id=alert.id,
-                    event_type="triggered",
-                    price_gbp=current_pennies,
-                    notes=f"{title} reached at least {alert.discount_threshold_pct or 15:.0f}% below its market reference",
-                ))
-                triggered_component_alerts.append((alert, Money(float(delivered_price), "GBP")))
 
         sold_count = len({_source.source_url or f"price:{_source.delivered_price}" for _source in sold_comps})
         active_count = max(0, len(active_cohorts.get((cpk, normalised_condition), [])) - 1)
@@ -369,6 +322,61 @@ async def run_phase2_classification(
                 review_count = reviews.review_count
         if review_average_rating is not None and review_count is not None and review_count > 0:
             review_saved_count += 1
+
+        # Start database writes only after all per-listing external I/O is done.
+        # This keeps the transaction below to one listing even when the review
+        # provider is slow.
+        if emit_side_effects:
+            await record_demand_snapshot(
+                db, listing_id, SEARCH_RUN_ID,
+                watch_count, bid_count, delivered_price
+            )
+        for alert in alerts_by_cpk.get(cpk, []):
+            alert.last_evaluated_at = datetime.utcnow()
+            if not component_alert_matches_listing(
+                alert, listing_cpk=cpk, listing_condition=normalised_condition,
+                observed_at=observed_at,
+            ):
+                continue
+            if alert.monitoring_status == "pending_evidence" and market is not None:
+                alert.market_reference_price_gbp = round(float(market.median) * 100)
+                alert.reference_basis = "market_median"
+                alert.target_price_gbp = round(float(market.median) * (1 - (alert.discount_threshold_pct or 15) / 100) * 100)
+                alert.reference_evidence_json = {
+                    "cpk": cpk, "basis": market.basis, "median_gbp": market.median,
+                    "sample_size": market.sample_size, "confidence": market.confidence,
+                    "captured_at": datetime.utcnow().isoformat(),
+                }
+                alert.monitoring_status = "armed"
+            if alert.monitoring_status != "armed" or alert.target_price_gbp is None:
+                continue
+            current_pennies = round(float(delivered_price) * 100)
+            if current_pennies <= alert.target_price_gbp:
+                # Only sources with reconstructable exact item URLs may fire.
+                # Search-page fallbacks are evidence discovery, not listings.
+                if source not in {"ebay", "amazon", "vinted"}:
+                    continue
+                exact_url = captured_url or fallback_listing_url(listing_id, source, title)
+                if not exact_url:
+                    continue
+                alert.triggered_at = datetime.utcnow()
+                alert.triggered_price_gbp = current_pennies
+                alert.triggered_listing_url = exact_url
+                alert.monitoring_status = "triggered"
+                alert.triggered_evidence_json = {
+                    "listing_id": listing_id, "url": exact_url, "title": title,
+                    "cpk": cpk, "source": source, "condition": normalised_condition,
+                    "item_price_gbp": float(item_price), "postage_gbp": float(postage_price or 0),
+                    "delivered_price_gbp": float(delivered_price),
+                    "observed_at": observed_at.isoformat(),
+                }
+                db.add(PriceAlertEvent(
+                    alert_id=alert.id,
+                    event_type="triggered",
+                    price_gbp=current_pennies,
+                    notes=f"{title} reached at least {alert.discount_threshold_pct or 15:.0f}% below its market reference",
+                ))
+                triggered_component_alerts.append((alert, Money(float(delivered_price), "GBP")))
 
         decision = opportunity.decision
 
@@ -513,6 +521,21 @@ async def run_phase2_classification(
                 matched_fav.last_matched_at = datetime.utcnow()
                 db.add(matched_fav)
 
+        # Each listing is an idempotent replacement and commits atomically.
+        # A failed sweep can resume/retry without retaining a transaction over
+        # the next listing's CPU work or external review request.
+        await db.commit()
+
+    # Preserve the previous sweep until all listings have been rebuilt. Only
+    # remove stale Phase 2 rows after the full pass succeeds.
+    stale_cleanup = text(
+        "DELETE FROM gem_radar_scored_listings "
+        "WHERE search_run_id = :run_id AND NOT (listing_id = ANY(:listing_ids))"
+    ).bindparams(bindparam("listing_ids", type_=ARRAY(String())))
+    await db.execute(
+        stale_cleanup,
+        {"run_id": SEARCH_RUN_ID, "listing_ids": sorted(classified_listing_ids)},
+    )
     await db.commit()
 
     if emit_side_effects:
