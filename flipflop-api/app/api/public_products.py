@@ -129,10 +129,14 @@ def _build_asset_pack(
         pack["specifications_html"] = {"url": url_for(specifications_html), "title": "Full specifications"}
 
     model_dir = build_dir / "3D Build"
-    model_files = sorted(
-        (path for path in model_dir.iterdir() if path.is_file() and path.suffix.lower() == ".glb"),
-        key=lambda path: ("complete_build" not in path.name.lower(), path.name),
-    ) if model_dir.is_dir() else []
+    preferred_model = model_dir / "Prometheus-Neon-Gaming-PC-optimized.glb" if build_id == 2 else None
+    if preferred_model and preferred_model.is_file():
+        model_files = [preferred_model]
+    else:
+        model_files = sorted(
+            (path for path in model_dir.iterdir() if path.is_file() and path.suffix.lower() == ".glb"),
+            key=lambda path: ("complete_build" not in path.name.lower(), path.name),
+        ) if model_dir.is_dir() else []
     if model_files:
         pack["model_3d"] = {"url": url_for(model_files[0]), "title": "Completed build 3D model"}
     return pack
