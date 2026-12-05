@@ -161,7 +161,9 @@ async def test_conflicting_approved_board_records_cannot_silently_certify_fit(db
     listing=Listing(external_id='conflicting-reviewed-board',source_id=0,source_name='amazon',
         title='MSI B550M PRO-VDH WIFI Motherboard M-ATX AM4 DDR4',price=100,
         url='https://www.amazon.co.uk/dp/B000000000',status='active',
-        raw_specs={'configurator':{'reviewed':True,'socket':'am5'}})
+        raw_specs={'configurator':{'reviewed':True,'socket':'am5'},
+            'bestseller':{'asin':'B000000000','url':'https://www.amazon.co.uk/dp/B000000000',
+                'rank':1,'rank_current':True}})
     db.add_all([slot,listing,board('MSI B550M PRO-VDH WIFI')]);await db.flush()
     db.add(CatalogueVariant(listing_id=listing.id,slot_id=slot.id,status='active',display_price=120,
         tier='budget',curated_for_builds=True));await db.flush()
@@ -182,10 +184,12 @@ async def test_hidden_catalogue_variants_are_never_playbook_candidates(db):
     slot=PlaybookSlot(playbook_id=parent.id,slot_type='motherboard')
     hidden=Listing(external_id='hidden-board-candidate',source_id=0,source_name='amazon',
         title='MSI B550M PRO-VDH WIFI Motherboard M-ATX AM4 DDR4',price=100,
-        url='https://www.amazon.co.uk/dp/B000000001',status='active')
+        url='https://www.amazon.co.uk/dp/B000000001',status='active',raw_specs={'bestseller':{
+            'asin':'B000000001','url':'https://www.amazon.co.uk/dp/B000000001','rank':1,'rank_current':True}})
     pending=Listing(external_id='pending-board-candidate',source_id=0,source_name='amazon',
         title='Gigabyte B550M DS3H Motherboard M-ATX AM4 DDR4',price=110,
-        url='https://www.amazon.co.uk/dp/B000000002',status='active')
+        url='https://www.amazon.co.uk/dp/B000000002',status='active',raw_specs={'bestseller':{
+            'asin':'B000000002','url':'https://www.amazon.co.uk/dp/B000000002','rank':2,'rank_current':True}})
     db.add_all([slot,hidden,pending]);await db.flush()
     db.add_all([
         CatalogueVariant(listing_id=hidden.id,slot_id=slot.id,status='hidden',display_price=120,

@@ -71,7 +71,7 @@ def _matches_requirement(role, title, specification):
 
 
 def select_curated_range(observations, builds):
-    """Top ten per hardware bucket, all ranked cases, plus authored exceptions.
+    """Top twenty per hardware bucket, plus authored exceptions.
 
     Input must already contain only eligible observations from each category's
     latest captured list. One best-ranked exact fallback is retained for each
@@ -89,9 +89,9 @@ def select_curated_range(observations, builds):
         if row.asin in {item.asin for item in items}:
             continue
         items.append(row)
-        # All eligible cases in the captured Best Sellers list are allowed;
-        # other hardware families remain limited to their top ten.
-        if bucket == "case" or len(items) <= 10:
+        # Each physical role, including PC cases, has its own top-twenty quota.
+
+        if len(items) <= 20:
             key = (row.category, row.asin)
             selected[key] = row
             reasons[key] = {"kind": "bestseller", "bucket": bucket, "rank": row.rank}

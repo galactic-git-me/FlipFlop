@@ -14,6 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
+. (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
 
 function Write-Host {
     [CmdletBinding()]
@@ -48,6 +49,9 @@ trap {
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $storefrontRoot = Resolve-DevStorefrontPath -RepositoryRoot $projectRoot
+$developmentPorts = Resolve-DevServerPorts
+$adminPort = $developmentPorts.Admin
+$storefrontPort = $developmentPorts.Storefront
 $logsDir = Join-Path $projectRoot 'logs'
 $apiRoot = Join-Path $projectRoot 'flipflop-api'
 $launcherRunId = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
@@ -308,7 +312,10 @@ $sourceCommit = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim(
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) {
     throw 'Could not determine the validated source commit for this DEV checkout.'
 }
-$sourceChanges = @(& git -C $projectRoot status --porcelain 2>$null)
+$sourceChanges = @(& git -C $projectRoot status --porcelain -- `
+    . `
+    ':(exclude)flipflop-api/data/ai_generated_builds.json' `
+    ':(exclude)flipflop-api/data/component-manual-discovery.json' 2>$null)
 if ($LASTEXITCODE -ne 0) { throw 'Could not determine whether the DEV source checkout has local changes.' }
 $sourceDirty = if ($sourceChanges.Count -gt 0) { 'true' } else { 'false' }
 $env:FLIPFLOP_SOURCE_COMMIT = $sourceCommit
@@ -340,8 +347,8 @@ New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
 
 $portsToClean = @()
 if (-not $NoBackend) { $portsToClean += 4311 }
-if (-not $NoAdmin) { $portsToClean += 4312 }
-if (-not $NoFrontend) { $portsToClean += 4313 }
+if (-not $NoAdmin) { $portsToClean += $adminPort }
+if (-not $NoFrontend) { $portsToClean += $storefrontPort }
 if ($GemRadarStandalone) { $portsToClean += 18000 }
 
 Write-Host '[*] Clearing selected development ports...' -ForegroundColor Cyan
@@ -385,7 +392,8 @@ $servers = @()
 $apiUrl = 'http://127.0.0.1:4311'
 
 if (-not $NoBackend) {
-    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"DEV_LOOPBACK_ADMIN_AUTH=true`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:4312`" && set `"FRONTEND_URL=http://localhost:4313`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
+    $corsOrigins = "http://localhost:$adminPort,http://127.0.0.1:$adminPort,http://localhost:$storefrontPort,http://127.0.0.1:$storefrontPort"
+    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"DEV_LOOPBACK_ADMIN_AUTH=true`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:$adminPort`" && set `"FRONTEND_URL=http://localhost:$storefrontPort`" && set `"CORS_ALLOWED_ORIGINS=$corsOrigins`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
     $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4311 -Color Yellow
 }
 
@@ -395,13 +403,13 @@ if ($GemRadarStandalone) {
 }
 
 if (-not $NoAdmin) {
-    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p 4312 -H 127.0.0.1"
-    $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port 4312 -Color Green
+    $command = "set `"NODE_ENV=development`" && set `"NEXT_DIST_DIR=.next-dev`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $adminPort -H 127.0.0.1"
+    $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port $adminPort -Color Green
 }
 
 if (-not $NoFrontend) {
-    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p 4313 -H 127.0.0.1"
-    $servers += Start-DevelopmentServer -Name 'frontend' -WorkingDirectory $storefrontRoot -Command $command -Port 4313 -Color Magenta
+    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $storefrontPort -H 127.0.0.1"
+    $servers += Start-DevelopmentServer -Name 'frontend' -WorkingDirectory $storefrontRoot -Command $command -Port $storefrontPort -Color Magenta
 }
 
 Write-Host '[*] Waiting for development servers...' -ForegroundColor Cyan

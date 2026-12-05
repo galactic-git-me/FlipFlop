@@ -49,10 +49,11 @@ router = APIRouter(prefix="/assets-3d", tags=["assets-3d"], dependencies=[Depend
 public_router = APIRouter(prefix="/assets-3d", tags=["assets-3d"])
 logger = logging.getLogger(__name__)
 
-_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+_APP_ROOT = Path(__file__).resolve().parents[2]
+_WORKSPACE_ROOT = _APP_ROOT.parent
 _REFERENCE_ROOT = _WORKSPACE_ROOT / "assets" / "3d-reference-images" / "catalogue"
 _APP_ENV = get_settings().app_env.strip().lower()
-_DEV_MEDIA_ROOT = _WORKSPACE_ROOT / "flipflop-api" / "data" / "3d-media"
+_DEV_MEDIA_ROOT = _APP_ROOT / "data" / "3d-media"
 _PUBLIC_MEDIA_ROOT = (
     _DEV_MEDIA_ROOT
     if _APP_ENV == "dev"
@@ -222,6 +223,15 @@ def _case_status_to_asset_status(case_status: str) -> str:
 
 
 def _serialize(a: Component3DAsset, source_video_refs: list[dict] | None = None) -> dict:
+    model_file_available = False
+    if a.glb_ref:
+        parsed_glb_ref = urlparse(a.glb_ref)
+        if parsed_glb_ref.scheme in {"http", "https"} and parsed_glb_ref.path.startswith("/api/3d-media/"):
+            media_name = Path(parsed_glb_ref.path).name
+            model_file_available = bool(media_name and (_DEV_MEDIA_ROOT / media_name).is_file())
+        elif parsed_glb_ref.scheme in {"http", "https"}:
+            model_file_available = True
+
     return {
         "id": a.id,
         "subject_type": a.subject_type.value,
@@ -232,6 +242,7 @@ def _serialize(a: Component3DAsset, source_video_refs: list[dict] | None = None)
         "version": a.version,
         "is_active": a.is_active,
         "glb_ref": a.glb_ref,
+        "model_file_available": model_file_available,
         "preview_image_ref": a.preview_image_ref,
         "source_image_refs": a.source_image_refs,
         "source_video_refs": source_video_refs or [],
@@ -291,10 +302,16 @@ async def _serialize_many(db: AsyncSession, assets: list[Component3DAsset]) -> l
             case.id: _youtube_refs(case.sourcing_3d_evidence)
             for case in cases
         }
-    return [
-        _serialize(asset, videos_by_case.get(asset.subject_id, []))
-        for asset in assets
-    ]
+    payloads = []
+    for asset in assets:
+        payload = _serialize(asset, videos_by_case.get(asset.subject_id, []))
+        if asset.glb_ref:
+            parsed_glb_ref = urlparse(asset.glb_ref)
+            if parsed_glb_ref.scheme in {"http", "https"} and parsed_glb_ref.path.startswith("/api/3d-media/"):
+                media_name = Path(parsed_glb_ref.path).name
+                payload["model_file_available"] = bool(media_name and (_DEV_MEDIA_ROOT / media_name).is_file())
+        payloads.append(payload)
+    return payloads
 
 
 @router.get("")
@@ -870,18 +887,27 @@ async def generate_variant_asset(
         media_asset_filter(media_category, family_key, siblings),
         Component3DAsset.status != Component3DAssetStatus.REJECTED,
     ).order_by(Component3DAsset.version.desc()).limit(1))).scalar_one_or_none()
+    missing_model_recovery = False
+    if latest and latest.status != Component3DAssetStatus.REJECTED:
+        if latest.is_active or latest.status == Component3DAssetStatus.FINAL:
+            raise HTTPException(status_code=409, detail="A published model exists for this component; restore its missing GLB before creating a new draft")
+        if not _serialize(latest).get("model_file_available", False):
+            # Keep the original draft and its audit trail; create a replacement
+            # version in a fresh review batch instead of overwriting it.
+            latest = None
+            missing_model_recovery = True
     if latest and latest.status != Component3DAssetStatus.REJECTED:
         if not body.comparison_draft:
             raise HTTPException(status_code=409, detail="A model already exists for this component; review or publish it before generating another")
         if latest.is_active or latest.status == Component3DAssetStatus.FINAL:
             raise HTTPException(status_code=409, detail="A published model cannot be replaced with a comparison draft")
-    elif body.comparison_draft:
+    elif body.comparison_draft and not missing_model_recovery:
         raise HTTPException(status_code=409, detail="A comparison draft requires an existing unpublished model")
     prior_version = (await db.execute(select(Component3DAsset.version).where(
         media_asset_filter(media_category, family_key, siblings),
     ).order_by(Component3DAsset.version.desc()).limit(1))).scalar_one_or_none()
     version = (prior_version or 0) + 1
-    review_batch_id = body.review_batch_id or str(uuid4())
+    review_batch_id = str(uuid4()) if missing_model_recovery else body.review_batch_id or str(uuid4())
     starting_review = {
         **approval,
         "generation": {

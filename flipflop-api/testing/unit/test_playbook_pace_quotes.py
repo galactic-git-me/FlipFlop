@@ -7,11 +7,11 @@ import unittest
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
-from app.services.playbook_pace_sources import component_pace_sources
+from app.services.playbook_pace_sources import _arrival_precedence, component_pace_sources
 
 from app.services.playbook_service import _parts_for_delivery_pace, estimate_delivery_products
 from app.schemas.commercial_quote import CellCommercialPolicy
-from app.services.commerce_pricing import Condition, SupplierOffer
+from app.services.commerce_pricing import Condition, FulfilmentMode, SupplierOffer, supplier_allowed
 from app.services.playbook_commercial_quote import PartEvidence, quote_delivery_modes
 from app.services.commercial_pilot_policy import DELIVERY_CEILINGS
 from app.services.commercial_quote_evidence import assess_stored_cell
@@ -21,6 +21,16 @@ from decimal import Decimal
 
 
 class PaceQuoteChecks(unittest.TestCase):
+    def test_captured_zero_day_digital_license_is_a_valid_arrival_estimate(self):
+        now = datetime.now(timezone.utc).isoformat()
+        source = {"delivery_working_days": 0, "delivery_estimate_source": "digital_delivery",
+            "observed_at": now}
+        self.assertTrue(_arrival_precedence(source)[0])
+        offer = SupplierOffer("Gamers Outlet", "software", Condition.NEW, Decimal("3.47"),
+            Decimal("0"), Decimal("0"), Decimal("0"), now, True, True, 0)
+        self.assertTrue(supplier_allowed(FulfilmentMode.PRIORITY, offer))
+        self.assertTrue(supplier_allowed(FulfilmentMode.STANDARD, offer))
+
     def test_newer_listing_observation_is_not_replaced_by_older_page_eta(self):
         url = "https://www.overclockers.co.uk/exact-cpu/PRO-AMD-02677.html"
         page = {"url": url, "identity_source": "exact_retailer_product_page",
@@ -213,6 +223,7 @@ class PaceQuoteChecks(unittest.TestCase):
         self.assertEqual(assessed["modes"]["flexible"]["expected_delivery_working_days"], 6)
 
     def test_mode_specific_current_supplier_sources_price_all_three_paces(self):
+        now = datetime.now(timezone.utc)
         costs = SimpleNamespace(model_dump=lambda: {"packaging": "0"})
         modes = {
             "fast_track": SimpleNamespace(maximum_delivery_working_days=5,
@@ -238,15 +249,15 @@ class PaceQuoteChecks(unittest.TestCase):
                 "source": "retailer", "item_gbp": str(price), "delivery_gbp": "5",
                 "postage_verified": True, "delivery_working_days": days,
                 "listing_type": listing_type,
-                "delivery_estimate_source": "captured supplier ETA", "observed_at": "2026-11-17T00:00:00+00:00"}
+                "delivery_estimate_source": "retailer_page_displayed_estimate", "observed_at": now.isoformat()}
             if listing_type == "auction":
                 result["listing_ends_at"] = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
             return result
         pace_sources = {
             "fast_track": [{"role": "cpu", "variant_id": 12, "available": True,
-                "sources": [source(100, 2)]}],
+                "sources": [source(100, 1)]}],
             "standard": [{"role": "cpu", "variant_id": 12, "available": True,
-                "sources": [source(90, 6)]}],
+                "sources": [source(90, 5)]}],
             # Flex may use the cheapest retailer fallback even when it is not
             # cheaper than Standard; auction savings are an option, not a gate.
             "flexible": [{"role": "cpu", "variant_id": 12, "available": True,
@@ -256,7 +267,7 @@ class PaceQuoteChecks(unittest.TestCase):
             "item_gbp": "0", "delivery_gbp": "0", "postage_verified": True,
             "delivery_working_days": 0, "listing_type": "software_download",
             "delivery_estimate_source": "official_software_download",
-            "observed_at": "2026-11-17T00:00:00+00:00"}
+            "observed_at": now.isoformat()}
         for mode in pace_sources:
             pace_sources[mode].append({"role": "os_secondary", "variant_id": 77,
                 "available": True, "sources": [free_os]})
@@ -274,9 +285,9 @@ class PaceQuoteChecks(unittest.TestCase):
 
         self.assertEqual(seen_landed, [105, 95, 115])
         self.assertTrue(result["fast_track"]["available"])
-        self.assertEqual(result["fast_track"]["supplier_arrival_working_days"], 2)
+        self.assertEqual(result["fast_track"]["supplier_arrival_working_days"], 1)
         self.assertTrue(result["standard"]["available"])
-        self.assertEqual(result["standard"]["supplier_arrival_working_days"], 6)
+        self.assertEqual(result["standard"]["supplier_arrival_working_days"], 5)
         self.assertTrue(result["flexible"]["available"])
         self.assertEqual(result["flexible"]["supplier_arrival_working_days"], 10)
         self.assertEqual(len(result["flexible"]["auction_options"]), 1)

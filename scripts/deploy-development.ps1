@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
+. (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
 
 function Write-Host {
     [CmdletBinding()]
@@ -145,6 +146,9 @@ if (Test-Path -LiteralPath $sourceEnvBase -PathType Leaf) {
 }
 
 $storefront = Resolve-DevStorefrontPath -RepositoryRoot $repo
+$developmentPorts = Resolve-DevServerPorts
+$adminPort = $developmentPorts.Admin
+$storefrontPort = $developmentPorts.Storefront
 if (-not (Test-Path -LiteralPath $storefront -PathType Container) -or -not (Test-Path -LiteralPath (Join-Path $storefront '.git'))) { throw "DEV storefront checkout is missing or not a Git checkout: $storefront" }
 $storefrontOrigin = Invoke-Git @('remote', 'get-url', 'origin') $storefront
 if ($storefrontOrigin -notmatch '^(https://github\.com/galactic-git-me/FlipFlop\.shop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop\.shop(?:\.git)?)$') {
@@ -160,11 +164,6 @@ if ((Invoke-Git @('rev-parse', 'HEAD') $storefront) -cne (Invoke-Git @('rev-pars
 Write-Host "[DEV] Runtime source and storefront prerequisites are ready for commit $ExpectedCommit."
 
 $launcher = Join-Path $runtime 'scripts\start-all-servers.ps1'
-$logs = Join-Path $runtime '.run-logs'
-New-Item -ItemType Directory -Path $logs -Force | Out-Null
-$runId = "dev-deploy-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
-$stdout = Join-Path $logs "$runId.out.log"
-$stderr = Join-Path $logs "$runId.err.log"
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 if (-not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath $pwsh)) { throw 'DEV launcher or PowerShell executable is unavailable.' }
 
@@ -176,26 +175,29 @@ $env:BUILD_ASSETS_DIR = Join-Path $repo 'builds'
 $env:FLIPFLOP_EXPECTED_SOURCE_COMMIT = $ExpectedCommit
 $env:FLIPFLOP_WORKTREE_REPO = $repo
 $env:FLIPFLOP_DEV_STOREFRONT_REPO = $storefront
+$env:FLIPFLOP_DEV_ADMIN_PORT = [string]$adminPort
+$env:FLIPFLOP_DEV_STOREFRONT_PORT = [string]$storefrontPort
 Write-Host '[DEV] Checking launcher prerequisites.'
 & $pwsh -NoProfile -ExecutionPolicy Bypass -File $launcher -AllowDetachedDev -CheckOnly
 if ($LASTEXITCODE -ne 0) { throw "DEV launcher preflight failed with exit code $LASTEXITCODE; ports were not intentionally changed." }
 
-Write-Host "[DEV] Starting shared DEV services for commit $ExpectedCommit."
-$process = Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher, '-AllowDetachedDev') `
-    -WorkingDirectory $runtime -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+$taskStarter = Join-Path $PSScriptRoot 'lib\Start-DevelopmentServerTask.ps1'
+. $taskStarter
+Write-Host "[DEV] Starting shared DEV services for commit $ExpectedCommit outside the GitHub Actions process tree."
+Start-DevelopmentServerTask -RuntimePath $runtime -RepositoryRoot $repo -StorefrontRepository $storefront `
+    -AdminPort $adminPort -StorefrontPort $storefrontPort
 $deadline = [DateTime]::UtcNow.AddMinutes(12)
 $verified = $false
 do {
-    if ($process.HasExited) { throw "DEV launcher exited with code $($process.ExitCode). See $stdout and $stderr." }
     try {
         $api = Invoke-RestMethod -Uri 'http://127.0.0.1:4311/health' -TimeoutSec 5
-        $admin = Invoke-RestMethod -Uri 'http://127.0.0.1:4312/build-info' -TimeoutSec 5
-        $storeResponse = Invoke-RestMethod -Uri 'http://127.0.0.1:4313/build-info' -TimeoutSec 5
+        $admin = Invoke-RestMethod -Uri "http://127.0.0.1:$adminPort/build-info" -TimeoutSec 5
+        $storeResponse = Invoke-RestMethod -Uri "http://127.0.0.1:$storefrontPort/build-info" -TimeoutSec 5
         if ($api.status -eq 'ok' -and $api.source_commit -ceq $ExpectedCommit -and $admin.source_commit -ceq $ExpectedCommit -and $storeResponse.source_commit -ceq (Invoke-Git @('rev-parse', 'HEAD') $storefront)) { $verified = $true; break }
     } catch { }
     Start-Sleep -Seconds 5
 } while ([DateTime]::UtcNow -lt $deadline)
-if (-not $verified) { throw "DEV runtime did not report API/admin source $ExpectedCommit and a healthy storefront before timeout. See $stdout and $stderr." }
-& node (Join-Path $storefront 'scripts/verify-storefront-readiness.mjs') 'http://127.0.0.1:4313' 'http://127.0.0.1:4311' (Invoke-Git @('rev-parse', 'HEAD') $storefront) $ExpectedCommit
+if (-not $verified) { throw "DEV runtime did not report API/admin source $ExpectedCommit and a healthy storefront before timeout. Inspect Task Scheduler task 'FlipFlop Development Servers' and the runtime .run-logs." }
+& node (Join-Path $storefront 'scripts/verify-storefront-readiness.mjs') "http://127.0.0.1:$storefrontPort" 'http://127.0.0.1:4311' (Invoke-Git @('rev-parse', 'HEAD') $storefront) $ExpectedCommit
 if ($LASTEXITCODE -ne 0) { throw 'DEV storefront policy/product/media verification failed.' }
-Write-Host "[DEV] Deployment verified: API and admin report $ExpectedCommit; storefront responds on port 4313."
+Write-Host "[DEV] Deployment verified: API and admin report $ExpectedCommit; admin uses port $adminPort and storefront uses port $storefrontPort."

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from app.services.bestseller_catalogue_sync import (
+    _bestseller_source_record,
     _case_catalogue_price,
     _importable_bestseller_observation,
     _observation_catalogue_price,
@@ -47,6 +48,19 @@ def test_historical_authored_product_recovers_identity_but_not_old_rank_or_price
     assert row.price==347 and row.rank==42
     assert _historical_target_identities([row],{('gpu',row.asin)},targets)==[]
     assert _historical_target_identities([row],set(),{'cpu':set(),'gpu':{'another-model'}})==[]
+
+
+def test_historical_identity_source_record_allows_unavailable_optional_metrics():
+    from datetime import datetime
+    row=SimpleNamespace(id=7,asin='B000000000',cpk='exact-product',category='gpu',rank=None,
+        list_name='Amazon GPU Best Sellers',price=None,captured_at=datetime(2026,12,1),
+        url='https://www.amazon.co.uk/dp/B000000000?ref=rank',historical_identity_only=True)
+    source=_bestseller_source_record(row,'pending')
+    assert source['rating'] is None
+    assert source['review_count'] is None
+    assert source['sales_velocity'] is None
+    assert source['rank_current'] is False
+    assert source['url']=='https://www.amazon.co.uk/dp/B000000000'
 
 
 def test_historical_identity_requires_fresh_exact_page_price_before_catalogue_materialization():
