@@ -91,6 +91,7 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
     $unexpectedRuntimeChanges = @()
     $changedRuntimeStatePaths = @()
+    $matchingTargetSourcePaths = @()
     foreach ($entry in ($runtimeStatus -split "`r?`n")) {
         if ([string]::IsNullOrWhiteSpace($entry)) { continue }
         if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
@@ -99,6 +100,26 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         if ($runtimeStatePaths -ccontains $changePath -and $changeCode -ceq ' M') {
             $changedRuntimeStatePaths += $changePath
             continue
+        }
+        if ($changeCode -ceq ' M') {
+            $targetRevision = '{0}:{1}' -f $ExpectedCommit, $changePath
+            $targetBlobOutput = & git -C $runtime rev-parse --verify $targetRevision 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $targetBlob = ($targetBlobOutput -join "`n").Trim()
+                $changedPath = Join-Path $runtime $changePath
+                if (Test-Path -LiteralPath $changedPath -PathType Leaf) {
+                    $currentBlob = Invoke-Git @('hash-object', "--path=$changePath", $changedPath) $runtime
+                    if ($currentBlob -ceq $targetBlob) {
+                        Invoke-Git @('add', '--', $changePath) $runtime | Out-Null
+                        $indexedBlob = Invoke-Git @('rev-parse', ":$changePath") $runtime
+                        if ($indexedBlob -cne $targetBlob) {
+                            throw "Runtime edit '$changePath' matched the target on disk but could not be reconciled to the target index blob."
+                        }
+                        $matchingTargetSourcePaths += $changePath
+                        continue
+                    }
+                }
+            }
         }
         $unexpectedRuntimeChanges += $entry
     }
@@ -112,6 +133,9 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         if ($currentStateBlob -cne $targetStateBlob) {
             throw "DEV runtime cache '$runtimeStatePath' has local changes and the target commit changes its source blob; preserving the cache and refusing deployment."
         }
+    }
+    foreach ($matchingTargetSourcePath in $matchingTargetSourcePaths) {
+        Write-Host "[DEV] Reconciled runtime edit '$matchingTargetSourcePath' to the validated target blob before checkout."
     }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
     if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
