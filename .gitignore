@@ -84,3 +84,6 @@ flipflop-api/tmp_pricing_diagnosis.py
 # Preserve large diagnostic exports locally; keep authored reports in Git.
 docs/playbook/**/search-matching*before-snapshot.json
 docs/playbook/specifications/2026-10-22/release/reconstructed-readiness-*.json
+
+**/.next/
+/meshy-v2-migration/

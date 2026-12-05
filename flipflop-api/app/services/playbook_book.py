@@ -16,7 +16,7 @@ def cell_state(segment):
     return {key: getattr(segment, key, None) for key in (
         'components', 'selling_price', 'proposed_selling_price', 'is_live',
         'availability_status', 'budget_min', 'budget_max', 'software_profile',
-        'approved_upgrades', 'bestseller_components', 'allow_flip_component_sources')}
+        'approved_upgrades', 'bestseller_components', 'allow_flip_component_sources', 'reviews')}
 
 
 def record_cell_event(db, cell_id, event, reason, before, after, actor_id=0):
@@ -137,6 +137,7 @@ def project_cell(definition, segment, parent, proposals, snapshots, channels, di
         'checkout_enabled': bool(policy.get('checkout_enabled')),
         'availability_status': segment.availability_status if segment else 'not_configured',
         'software_profile': segment.software_profile if segment else None,
+        'reviews': segment.reviews or [] if segment else [],
         'policy_version': policy.get('version'), 'history': events[:100],
         'history_coverage': 'Recorded proposal, review and operational events; earlier overwritten drafts cannot be reconstructed',
         'distribution': distribution,

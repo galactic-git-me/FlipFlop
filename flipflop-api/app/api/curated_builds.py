@@ -1,4 +1,5 @@
 """Admin API for the curated-build playbook and catalogue subset."""
+import asyncio
 import json
 import re
 from datetime import datetime
@@ -6,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models.catalogue import CatalogueVariant, PlaybookSlot
 from app.models.curated_build_segment import CuratedBuildSegment
+from app.models.curated_build_review import CuratedBuildReview
 from app.models.listing import Listing, ListingStatus
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
@@ -28,6 +30,132 @@ from app.routes.admin_auth import get_current_admin
 from app.models.admin_user import AdminUser
 
 router = APIRouter(prefix="/curated-builds", tags=["curated-builds"], dependencies=[Depends(get_current_admin)])
+
+
+def _review_fingerprint(cpu: str, gpu: str) -> str:
+    from hashlib import sha256
+    normalized = lambda value: re.sub(r"[^a-z0-9]+", "", value.casefold())
+    return sha256(f"{normalized(cpu)}|{normalized(gpu)}".encode()).hexdigest()
+
+
+@router.get("/reviews")
+async def list_build_reviews(cpu: str, gpu: str, db: AsyncSession = Depends(get_db)):
+    """Read the persistent feedback cache for a CPU/GPU combination."""
+    fingerprint = _review_fingerprint(cpu, gpu)
+    rows = (await db.execute(select(CuratedBuildReview).where(
+        CuratedBuildReview.fingerprint == fingerprint
+    ).order_by(CuratedBuildReview.captured_at.desc()))).scalars().all()
+    return {"fingerprint": fingerprint, "items": [{
+        "id": row.id, "cpu": row.cpu, "gpu": row.gpu, "source": row.source,
+        "source_url": row.source_url, "text": row.text, "author": row.author,
+        "rating": row.rating, "screenshot_url": row.screenshot_url,
+        "captured_at": row.captured_at.isoformat(), "metadata": row.metadata_json or {},
+        "kind": (row.metadata_json or {}).get("kind"), "score": (row.metadata_json or {}).get("score"),
+        "subreddit": (row.metadata_json or {}).get("subreddit"), "selected": False,
+    } for row in rows]}
+
+
+@router.get("/reviews/search")
+async def search_build_feedback(cpu: str, gpu: str):
+    """Search Reddit's public JSON search for relevant discussion threads."""
+    try:
+        items = await _search_reddit_feedback(cpu, gpu)
+    except HTTPException as exc:
+        raise exc
+    return {"query": f'"{cpu}" "{gpu}"', "items": items,
+        "notice": "Discussion threads are not verified reviews; inspect each source before attaching it."}
+
+
+async def _search_reddit_feedback(cpu: str, gpu: str) -> list[dict]:
+    queries = [f'"{cpu}" "{gpu}"', f'"{cpu}"', f'"{gpu}"']
+    url = "https://www.reddit.com/search.json"
+    try:
+        async with httpx.AsyncClient(timeout=12, headers={"User-Agent": "FlipFlopFeedbackResearch/1.0 (admin-requested public search)"}) as client:
+            responses = await asyncio.gather(*(client.get(url, params={"q": query, "sort": "relevance", "t": "all", "limit": 20}) for query in queries))
+            for response in responses:
+                if response.status_code in (401, 403, 429):
+                    raise HTTPException(status_code=503, detail="Reddit public search is unavailable or rate-limited; try later or add a manual source capture.")
+                response.raise_for_status()
+            payloads = [response.json() for response in responses]
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"Reddit search failed: {exc.__class__.__name__}") from exc
+    items = []
+    seen_urls = set()
+    for payload, query in zip(payloads, queries):
+        for child in (payload.get("data", {}).get("children") or []):
+            post = child.get("data") or {}
+            permalink = post.get("permalink")
+            title = str(post.get("title") or "").strip()
+            body = str(post.get("selftext") or "").strip()
+            if not permalink or not title:
+                continue
+            source_url = f"https://www.reddit.com{permalink}"
+            if source_url in seen_urls:
+                continue
+            seen_urls.add(source_url)
+            items.append({"source": "Reddit", "source_url": source_url,
+                "text": (title + (" — " + body[:350] if body else ""))[:500],
+                "author": post.get("author"), "captured_at": datetime.utcfromtimestamp(post.get("created_utc", 0)).isoformat() + "Z",
+                "score": post.get("score"), "subreddit": post.get("subreddit"), "kind": "discussion", "matched_query": query, "selected": False})
+    return items
+
+
+class ReviewCaptureInput(BaseModel):
+    cpu: str = Field(min_length=1, max_length=255)
+    gpu: str = Field(min_length=1, max_length=255)
+    source: str = Field(min_length=1, max_length=80)
+    source_url: str = Field(min_length=8, max_length=2000)
+    text: str = Field(min_length=10, max_length=5000)
+    author: str | None = Field(default=None, max_length=255)
+    rating: float | None = Field(default=None, ge=0, le=5)
+    screenshot_url: str | None = Field(default=None, max_length=2000)
+    metadata: dict = Field(default_factory=dict)
+
+
+@router.post("/reviews/capture")
+async def capture_build_review(body: ReviewCaptureInput, db: AsyncSession = Depends(get_db)):
+    """Persist operator-reviewed source material (licensed/manual captures only)."""
+    if not body.source_url.startswith(("https://", "http://")):
+        raise HTTPException(status_code=422, detail="Review source URL must be absolute HTTP(S)")
+    fingerprint = _review_fingerprint(body.cpu, body.gpu)
+    row = (await db.execute(select(CuratedBuildReview).where(
+        CuratedBuildReview.fingerprint == fingerprint,
+        CuratedBuildReview.source_url == body.source_url,
+    ))).scalar_one_or_none()
+    if row is None:
+        row = CuratedBuildReview(fingerprint=fingerprint, cpu=body.cpu, gpu=body.gpu,
+            source=body.source, source_url=body.source_url, text=body.text,
+            author=body.author, rating=body.rating, screenshot_url=body.screenshot_url,
+            metadata_json=body.metadata)
+        db.add(row)
+    else:
+        for key, value in body.model_dump(exclude={"cpu", "gpu"}).items():
+            setattr(row, "metadata_json" if key == "metadata" else key, value)
+        row.cpu, row.gpu = body.cpu, body.gpu
+    await db.flush()
+    return {"id": row.id, "fingerprint": fingerprint, "source_url": row.source_url}
+
+
+@router.post("/reviews/screenshot")
+async def upload_review_screenshot(file: UploadFile = File(...)):
+    """Store a manually captured review crop; no source page is scraped here."""
+    content_type = (file.content_type or "").lower()
+    suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(content_type)
+    if suffix is None:
+        raise HTTPException(status_code=415, detail="Upload a PNG, JPEG, or WebP screenshot crop")
+    data = await file.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Screenshot crop must be 5 MB or smaller")
+    signatures = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".webp": b"RIFF"}
+    if not data.startswith(signatures[suffix]) or (suffix == ".webp" and data[8:12] != b"WEBP"):
+        raise HTTPException(status_code=415, detail="Uploaded file does not match its image type")
+    directory = Path(__file__).resolve().parents[2] / "data" / "uploads" / "review-evidence"
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid4().hex}{suffix}"
+    (directory / name).write_bytes(data)
+    return {"screenshot_url": f"/api/uploads/review-evidence/{name}"}
 
 
 @router.get("/draft-playbook")
@@ -346,6 +474,7 @@ class SegmentInput(BaseModel):
     components: dict[str, int] | None = None
     software_profile: dict | None = None
     approved_upgrades: list[dict] | None = None
+    reviews: list[dict] | None = None
     allow_flip_component_sources: bool | None = None
     selling_price: float | None = None
     is_live: bool | None = None
@@ -510,6 +639,7 @@ def _segment_json(segment: CuratedBuildSegment) -> dict:
         "components": segment.components or {},
         "software_profile": segment.software_profile,
         "approved_upgrades": segment.approved_upgrades or [],
+        "reviews": segment.reviews or [],
         "bestseller_components": segment.bestseller_components or {},
         "allow_flip_component_sources": segment.allow_flip_component_sources,
         "selling_price": segment.selling_price,
@@ -925,6 +1055,7 @@ async def upsert_segment(body: SegmentInput, db: AsyncSession = Depends(get_db),
         CuratedBuildSegment.customer_type == body.customer_type,
         CuratedBuildSegment.budget_level == body.budget_level,
     ))).scalar_one_or_none()
+    created_segment = segment is None
     if body.budget_min is not None:
         peers = (await db.execute(select(CuratedBuildSegment).where(
             CuratedBuildSegment.customer_type == body.customer_type,
@@ -961,6 +1092,14 @@ async def upsert_segment(body: SegmentInput, db: AsyncSession = Depends(get_db),
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "reviews" in body.model_fields_set:
+        reviews = body.reviews or []
+        if len(reviews) > 20:
+            raise HTTPException(status_code=422, detail="A build can show at most 20 selected reviews")
+        for review in reviews:
+            if not isinstance(review, dict) or not review.get("source_url") or not review.get("text"):
+                raise HTTPException(status_code=422, detail="Each selected review requires source_url and text")
+        segment.reviews = reviews
     if body.allow_flip_component_sources is not None:
         segment.allow_flip_component_sources = body.allow_flip_component_sources
     if body.selling_price is not None:
@@ -970,6 +1109,48 @@ async def upsert_segment(body: SegmentInput, db: AsyncSession = Depends(get_db),
         segment.component_cost_snapshot = sum(item["price"] or 0 for item in context.values())
     if body.is_live is not None:
         segment.is_live = body.is_live
+    from app.services.curated_build_policy import definitions
+    definition = next((item for item in definitions()["builds"]
+        if item["segment"].casefold() == segment.customer_type.casefold()
+        and item["tier"].casefold() == segment.budget_level.casefold()), None)
+    if segment.reviews is None:
+        if definition and definition.get("components", {}).get("cpu") and definition.get("components", {}).get("gpu"):
+            fingerprint = _review_fingerprint(definition["components"]["cpu"], definition["components"]["gpu"])
+            cached = (await db.execute(select(CuratedBuildReview).where(CuratedBuildReview.fingerprint == fingerprint)
+                .order_by(CuratedBuildReview.captured_at.desc()).limit(20))).scalars().all()
+            segment.reviews = [{"source": row.source, "source_url": row.source_url, "text": row.text,
+                "author": row.author, "rating": row.rating, "screenshot_url": row.screenshot_url,
+                "captured_at": row.captured_at.isoformat(), "selected": False} for row in cached]
+    if created_segment and definition and definition.get("components", {}).get("cpu") and definition.get("components", {}).get("gpu"):
+        fingerprint = _review_fingerprint(definition["components"]["cpu"], definition["components"]["gpu"])
+        cached_rows = (await db.execute(select(CuratedBuildReview).where(
+            CuratedBuildReview.fingerprint == fingerprint
+        ).order_by(CuratedBuildReview.captured_at.desc()).limit(20))).scalars().all()
+        if cached_rows:
+            segment.reviews = [{"id": row.id, "source": row.source, "source_url": row.source_url, "text": row.text,
+                "author": row.author, "rating": row.rating, "screenshot_url": row.screenshot_url,
+                "captured_at": row.captured_at.isoformat(), "selected": False} for row in cached_rows]
+        if not cached_rows:
+            try:
+                candidates = await _search_reddit_feedback(definition["components"]["cpu"], definition["components"]["gpu"])
+                new_rows = []
+                for candidate in candidates:
+                    row = CuratedBuildReview(
+                        fingerprint=fingerprint, cpu=definition["components"]["cpu"],
+                        gpu=definition["components"]["gpu"], source="Reddit",
+                        source_url=candidate["source_url"], text=candidate["text"],
+                        author=candidate.get("author"),
+                        captured_at=datetime.fromisoformat(candidate["captured_at"].removesuffix("Z")),
+                        metadata_json={"kind": "discussion", "score": candidate.get("score"),
+                                       "subreddit": candidate.get("subreddit"), "selected": False},
+                    )
+                    db.add(row)
+                    new_rows.append((row, candidate))
+                if new_rows:
+                    await db.flush()
+                    segment.reviews = [{**candidate, "id": row.id, "selected": False} for row, candidate in new_rows[:20]]
+            except HTTPException as exc:
+                log.info("curated_build_reviews.initial_search_unavailable", segment_id=segment.id, detail=exc.detail)
     if segment.is_live:
         from app.api.public_catalogue import public_playbook_slots, public_list_cases
         from app.services.curated_build_policy import definitions
@@ -989,6 +1170,19 @@ async def upsert_segment(body: SegmentInput, db: AsyncSession = Depends(get_db),
     await db.flush()
     record_segment_event(db, segment, "cell_edited", "Operator edited the cell definition", before, getattr(admin,"id",0))
     return _segment_json(segment)
+
+
+@router.put("/segments/{segment_id}/reviews")
+async def update_segment_reviews(segment_id: int, body: list[dict], db: AsyncSession = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    segment = await db.get(CuratedBuildSegment, segment_id)
+    if segment is None:
+        raise HTTPException(status_code=404, detail="Playbook segment not found")
+    if len(body) > 20 or any(not isinstance(item, dict) or not item.get("source_url") or not item.get("text") for item in body):
+        raise HTTPException(status_code=422, detail="Provide up to 20 reviews, each with source_url and text")
+    before = cell_state(segment)
+    segment.reviews = body
+    record_segment_event(db, segment, "reviews_updated", "Operator selected external feedback for this build", before, getattr(admin, "id", 0))
+    return {"segment_id": segment.id, "reviews": segment.reviews}
 
 
 class BestsellerComponentInput(BaseModel):

@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
+from urllib.parse import parse_qs
 import httpx
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
@@ -21,7 +22,7 @@ CAPTURED_SUPPLIER_HOSTS={
     'hardvance.co.uk','www.hardvance.co.uk',
     'senetic.co.uk','www.senetic.co.uk',
 }
-PARSER_VERSION=18
+PARSER_VERSION=19
 
 
 def max_working_days_for_calendar_duration(calendar_days):
@@ -54,6 +55,16 @@ def supported_product_url(url):
             # Bluetooth 5.0); the supplier SKU remains constrained separately.
             legacy_sku_page=bool(re.fullmatch(r'/[a-z0-9][a-z0-9.-]+/[a-z]{2,4}-[a-z0-9]{2,6}-[a-z0-9]{2,6}\.html',path))
             return legacy_product or current_sku_page or legacy_sku_page
+        if host in {'alibaba.com','www.alibaba.com'}:
+            # Alibaba's sourcing controls are encoded in the page URL. Do not
+            # capture an unfiltered offer: require verified supplier and MOQ=1.
+            query={key.casefold():value for key,value in parse_qs(parsed.query).items()}
+            verified=any(value.casefold() in {'true','1','yes'} for key,values in query.items()
+                if 'verified' in key or 'supplier' in key and 'type' in key for value in values)
+            minimum=next((value for key,values in query.items()
+                if key in {'minorder','min_order','moq','minimumorder'} for value in values),None)
+            return bool(re.fullmatch(r'/product-detail/[^/]+\.html',parsed.path,re.I)
+                and verified and minimum=='1')
         if host in {'gamers-outlet.net','www.gamers-outlet.net'}:
             return bool(re.fullmatch(r'/en/buy-[a-z0-9-]+',parsed.path.casefold()))
         if host in {'corsair.com','www.corsair.com'}:
@@ -547,6 +558,52 @@ def _amazon_dom_capture(soup,url):
 def parse_product_capture(html,url):
     soup=BeautifulSoup(html,'html.parser')
     host=(urlsplit(url).hostname or '').casefold()
+    if host in {'alibaba.com','www.alibaba.com'}:
+        # Alibaba prices commonly represent a range across variants. Only
+        # trust a single, explicitly selected variant and use the range high
+        # end as the conservative item cost. Require product-detail evidence,
+        # verified-seller/MOQ controls, shipping cost, and an arrival estimate.
+        from urllib.parse import parse_qs
+        query={key.casefold():value for key,value in parse_qs(urlsplit(url).query).items()}
+        verified=any(value.casefold() in {'true','1','yes'} for key,values in query.items()
+            if 'verified' in key or key in {'suppliertype','supplier_type'} for value in values)
+        minimum=next((value for key,values in query.items()
+            if key in {'minorder','min_order','moq','minimumorder'} for value in values),None)
+        if not verified or minimum!='1' or not re.fullmatch(r'/product-detail/[^/]+\.html',urlsplit(url).path,re.I):
+            return {'status':'unresolved','reason':'Alibaba requires verified-supplier and minimum-order-quantity=1 filters'}
+        title_node=soup.select_one('h1')
+        title=' '.join(title_node.get_text(' ',strip=True).split()) if title_node else ''
+        selected=(soup.select_one('[data-selected="true"][data-sku-id]')
+            or soup.select_one('[data-sku-id][aria-checked="true"]')
+            or soup.select_one('input[name="skuId"]:checked'))
+        sku=(selected.get('data-sku-id') or selected.get('value') or '').strip() if selected else ''
+        selected_label=' '.join(selected.get_text(' ',strip=True).split()) if selected else ''
+        price_text=' '.join((soup.select_one('[class*="price-range"]') or soup.select_one('[class*="price"]') or soup).get_text(' ',strip=True).split())
+        prices=[Decimal(value.replace(',','')) for value in re.findall(r'(?:GBP\s*|US\$|\$|£)\s*([\d,]+(?:\.\d{1,2})?)',price_text,re.I)]
+        currency='GBP' if '£' in price_text or re.search(r'\bGBP\b',price_text,re.I) else 'USD' if '$' in price_text else None
+        shipping_text=' '.join((soup.select_one('[class*="shipping"]') or soup).get_text(' ',strip=True).split())
+        shipping_match=re.search(r'(?:shipping|delivery)\D{0,30}(?:GBP\s*|£|US\$|\$)\s*([\d,]+(?:\.\d{1,2})?)',shipping_text,re.I)
+        shipping_currency='GBP' if shipping_match and ('£' in shipping_text or re.search(r'\bGBP\b',shipping_text,re.I)) else 'USD' if shipping_match else None
+        eta_match=re.search(r'(?:estimated\s+delivery|delivery\s+date|arrives?)\D{0,35}(\d{1,2})\s*(?:-|to)\s*(\d{1,2})\s*(business\s+days?|working\s+days?|days?)',shipping_text,re.I)
+        calendar_days=int(eta_match.group(2)) if eta_match and 'business' not in eta_match.group(3).casefold() and 'working' not in eta_match.group(3).casefold() else None
+        working_days=int(eta_match.group(2)) if eta_match and calendar_days is None else max_working_days_for_calendar_duration(calendar_days)
+        if not (title and sku and selected_label and len(prices)>=2 and currency=='GBP'
+                and shipping_match and shipping_currency=='GBP' and eta_match):
+            return {'status':'unresolved','reason':'Alibaba exact selected variant, GBP price range, UK shipping cost, or delivery estimate is missing'}
+        postage=amount(shipping_match.group(1).replace(',',''))
+        return {'status':'captured','url':url,'observed_at':datetime.now(timezone.utc).isoformat(),
+            'title':title,'sku':sku,'mpn':sku,'condition':'new',
+            'condition_evidence':'Alibaba listing selected variant; condition not independently verified',
+            'item_gbp':amount(max(prices)),'delivery_gbp':postage,'postage_verified':postage is not None,
+            'delivery_calendar_days':calendar_days,
+            'delivery_working_days':working_days,
+            'delivery_estimate_source':'retailer_page_displayed_estimate',
+            'delivery_destination':'UK delivery estimate','stock_status':'available',
+            'stock_evidence':'Alibaba product detail page with selected SKU and verified-supplier filter',
+            'product_properties':{'Selected variant':selected_label,'Alibaba seller filter':'verified supplier',
+                'Minimum order quantity':'1','Displayed price range':price_text[:300],
+                'Delivery estimate':shipping_text[:500]},'product_image_urls':[],
+            'engineering_reviewed':False,'prime_eligible':None}
     if host in {'senetic.co.uk','www.senetic.co.uk'}:
         # Senetic's Product JSON-LD is ex-VAT. Use the exact product page's
         # tax-inclusive price, visible availability and displayed UK delivery.

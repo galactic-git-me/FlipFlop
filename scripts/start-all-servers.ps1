@@ -55,6 +55,15 @@ $storefrontPort = $developmentPorts.Storefront
 $logsDir = Join-Path $projectRoot 'logs'
 $apiRoot = Join-Path $projectRoot 'flipflop-api'
 $launcherRunId = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
+$managedRepositoryRoots = @($projectRoot)
+$configuredRepositoryRoot = [Environment]::GetEnvironmentVariable('FLIPFLOP_WORKTREE_REPO')
+if (-not [string]::IsNullOrWhiteSpace($configuredRepositoryRoot) -and (Test-Path -LiteralPath $configuredRepositoryRoot -PathType Container)) {
+    $configuredRepositoryRoot = (Resolve-Path -LiteralPath $configuredRepositoryRoot).Path.TrimEnd('\')
+    $configuredOrigin = (& git -C $configuredRepositoryRoot remote get-url origin 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $configuredOrigin -match '^(https://github\.com/galactic-git-me/FlipFlop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop(?:\.git)?)$') {
+        if ($managedRepositoryRoots -notcontains $configuredRepositoryRoot) { $managedRepositoryRoots += $configuredRepositoryRoot }
+    }
+}
 
 function Get-ApiEnvironmentValue([string]$Name) {
     if ($Name -eq 'OLLAMA_BASE_URL') {
@@ -135,7 +144,7 @@ function Stop-FlipFlopProcessTree([int]$ProcessId) {
     # validate its parent chain so a DEV child is recognized without trusting its path alone.
     for ($depth = 0; $ancestor -and $depth -lt 12; $depth++) {
         $commandLine = [string]$ancestor.CommandLine
-        if ($commandLine -match [regex]::Escape($projectRoot)) { $hasRepositoryContext = $true }
+        if (@($managedRepositoryRoots | Where-Object { $commandLine -match [regex]::Escape($_) }).Count -gt 0) { $hasRepositoryContext = $true }
         if ($commandLine -match 'run_dev\.py|next dev|next-server|start-server\.js|uvicorn') { $hasFlipFlopServerCommand = $true }
         if ($ancestor.Name -eq 'cmd.exe' -and
             $commandLine -match [regex]::Escape($logsDir) -and
@@ -170,7 +179,8 @@ function Stop-DevelopmentProcesses([int[]]$Ports) {
             Where-Object { $_.CommandLine -match 'run_dev\.py' -and $_.CommandLine -match '--port\s+4311' } |
             ForEach-Object {
                 $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)" -ErrorAction SilentlyContinue
-                if ($parent -and $parent.CommandLine -match [regex]::Escape($projectRoot) -and $parent.CommandLine -match 'run_dev\.py') {
+                $parentHasRepositoryContext = $parent -and @($managedRepositoryRoots | Where-Object { $parent.CommandLine -match [regex]::Escape($_) }).Count -gt 0
+                if ($parentHasRepositoryContext -and $parent.CommandLine -match 'run_dev\.py') {
                     Stop-FlipFlopProcessTree -ProcessId $parent.ProcessId
                 }
             }

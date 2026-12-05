@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronLeft, ChevronRight, RefreshCw, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, X, ExternalLink, Check } from "lucide-react";
 import { api } from "@/lib/api";
 import { supplierArrivalEstimate } from "@/lib/commercial-readiness";
 import dynamic from "next/dynamic";
@@ -753,6 +753,8 @@ export default function PlaybookBook({
   const [density, setDensity] = useState<"compact" | "detailed">("compact");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewMessage, setReviewMessage] = useState("");
   const [customer, setCustomer] = useState("all");
   const detailRef = useRef<HTMLElement>(null);
   const load = useCallback(async () => {
@@ -795,6 +797,33 @@ export default function PlaybookBook({
   const selectPage = (next: BookPage) => {
     setPage(next);
     updateUrl(next, selected, density);
+  };
+  const loadReviewCache = async () => {
+    if (!current) return;
+    const cpu = current.definition.components.cpu;
+    const gpu = current.definition.components.gpu;
+    if (!cpu || !gpu) { setReviewMessage("This build needs both an identified CPU and GPU before feedback can be matched."); return; }
+    setReviewBusy(true); setReviewMessage("");
+    try {
+      const response = await fetch(`/proxy-api/curated-builds/reviews?${new URLSearchParams({cpu,gpu})}`, {credentials:"include",cache:"no-store"});
+      if (!response.ok) throw new Error(`Review cache returned HTTP ${response.status}`);
+      const result = await response.json() as {items:Array<{source:string;source_url:string;text:string;author?:string|null;rating?:number|null;screenshot_url?:string|null;captured_at:string}>};
+      if (!result.items.length) setReviewMessage("No saved feedback matches this CPU/GPU combination yet. Source capture must use permitted or manually supplied evidence; restricted scraping is not run automatically.");
+      else setReviewMessage(`${result.items.length} cached source item${result.items.length === 1 ? "" : "s"} loaded for review. Tick the items you want attached to this build.`);
+      setBook(previous => previous ? {...previous,cells:previous.cells.map(cell=>cell.cell_id===current.cell_id?{...cell,reviews:[...result.items.map(item=>({...item,selected:current.reviews?.some(existing=>existing.source_url===item.source_url)??false})),...(current.reviews??[]).filter(existing=>!result.items.some(item=>item.source_url===existing.source_url))]}:cell)}:previous);
+    } catch (error) { setReviewMessage(error instanceof Error?error.message:"Could not load cached feedback."); }
+    finally { setReviewBusy(false); }
+  };
+  const toggleReview = async (review: NonNullable<BookCell["reviews"]>[number], checked: boolean) => {
+    if (!current?.segment_id) { setReviewMessage("Save this curated build cell before attaching reviews."); return; }
+    const reviews = [...(current.reviews ?? [])];
+    const next = checked ? [...reviews.filter(item=>item.source_url!==review.source_url),{...review,selected:true}] : reviews.filter(item=>item.source_url!==review.source_url);
+    try {
+      const response = await fetch(`/proxy-api/curated-builds/segments/${current.segment_id}/reviews`, {method:"PUT",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify(next)});
+      if (!response.ok) throw new Error(`Could not save selected reviews (HTTP ${response.status}).`);
+      setBook(previous=>previous?{...previous,cells:previous.cells.map(cell=>cell.cell_id===current.cell_id?{...cell,reviews:next}:cell)}:previous);
+      setReviewMessage(checked?"Review saved to this build.":"Review removed from this build.");
+    } catch(error) {setReviewMessage(error instanceof Error?error.message:"Could not save selected review.");}
   };
   const selectCell = (id: string | null) => {
     setSelected(id);
@@ -1099,6 +1128,12 @@ export default function PlaybookBook({
             </button>
           </header>
           {current.offer && <button type="button" onClick={() => setMediaCell(current)} className="rounded border border-cyan-400/40 px-3 py-2 text-sm text-cyan-200">Photos &amp; 3D models</button>}
+          {page === "reviews" && <section aria-label="Build feedback" className="space-y-3 rounded-lg border border-white/10 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-semibold">Customer feedback evidence</h4><p className="text-xs text-slate-400">External community feedback is attributed to its source and is not a FlipFlop customer review.</p></div><button type="button" disabled={reviewBusy} onClick={()=>void loadReviewCache()} className="rounded border border-cyan-400/40 px-3 py-2 text-sm text-cyan-200 disabled:opacity-50">{reviewBusy?"Loading…":"Collect / refresh feedback"}</button></div>
+            {reviewMessage&&<p role="status" className="text-sm text-amber-200">{reviewMessage}</p>}
+            {current.reviews?.some(review => review.selected) ? <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3">{current.reviews.filter(review => review.selected).map((review,index)=><article key={review.source_url+index} className="w-72 shrink-0 snap-start overflow-hidden rounded-xl border border-white/10 bg-black/20">{review.screenshot_url&&<img src={review.screenshot_url} alt={`Captured feedback from ${review.source}`} className="h-36 w-full object-cover"/>}<div className="space-y-2 p-3"><p className="text-sm leading-5">“{review.text}”</p><p className="text-xs text-slate-400">{review.author||"Community member"} · {review.source}{review.rating!=null?` · ${review.rating}/5`:""}</p><a href={review.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-cyan-300">View source <ExternalLink className="h-3 w-3"/></a></div></article>)}</div>:<p className="text-sm text-slate-400">No feedback selected for this build yet.</p>}
+            {current.reviews?.filter(review=>review.selected!==undefined).map((review,index)=><label key={review.source_url+index} className="flex cursor-pointer items-start gap-2 rounded border border-white/10 p-3 text-sm"><input type="checkbox" checked={Boolean(review.selected)} onChange={event=>void toggleReview(review,event.target.checked)} /><span className="min-w-0 flex-1"><span className="font-medium">{review.source}</span><span className="ml-2 text-xs text-slate-400">{review.author||"Community member"}</span><span className="mt-1 block line-clamp-2 text-slate-300">{review.text}</span></span>{review.selected&&<Check className="h-4 w-4 text-emerald-300"/>}</label>)}
+          </section>}
           <CellPage cell={currentWithHistory ?? current} page={page} detail />
           {(page === "pricing" || page === "approvals") && <PlaybookMarketReview key={current.cell_id} cell={current} onUpdated={() => void load()} />}
           {current.segment_id != null && (

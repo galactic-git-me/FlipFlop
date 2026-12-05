@@ -1546,6 +1546,8 @@ def _supplier_arrival_estimate(part, source=None):
         vendor='eBay'
     elif host=='vinted.co.uk' or host.endswith('.vinted.co.uk'):
         vendor='Vinted'
+    elif host=='alibaba.com' or host.endswith('.alibaba.com'):
+        vendor='Alibaba'
     if not vendor and url:
         vendor=host
     if not vendor:

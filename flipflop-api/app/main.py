@@ -591,6 +591,7 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS platform_category_id VARCHAR(30)",
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS platform_category_name VARCHAR(150)",
             "ALTER TABLE gem_radar_scored_listings ADD COLUMN IF NOT EXISTS cpk VARCHAR(64)",
+            "ALTER TABLE curated_build_segments ADD COLUMN IF NOT EXISTS reviews JSON NOT NULL DEFAULT '[]'",
             ))
             # Canonical Product Keys can be up to 64 characters. ADD COLUMN IF
             # NOT EXISTS does not widen an older VARCHAR(16) column, so normalize
@@ -1071,6 +1072,7 @@ async def _migrate_add_columns():
         ("playbook_proposals", "proposed_at",      "TIMESTAMP DEFAULT (NOW() AT TIME ZONE 'utc')"),
         ("playbook_proposals", "resolved_at",      "TIMESTAMP"),
         ("playbook_proposals", "resolved_by",      "VARCHAR(100)"),
+        ("curated_build_segments", "reviews", "JSON"),
         # Thumbnail images — scraped by the extension all along (imageUrl on
         # ExtractedListing) but never persisted or surfaced anywhere.
         ("gem_radar_scored_listings", "image_url", "VARCHAR(1000)"),

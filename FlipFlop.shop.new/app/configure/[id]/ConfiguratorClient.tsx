@@ -122,6 +122,30 @@ export function ConfiguratorClient({ build, cases }: Props) {
               </div>
             </div>
 
+            {build.reviews?.length ? (
+              <section aria-labelledby="build-reviews-title" className="bg-[var(--card-bg)] border border-[var(--card-border)] rounded-lg p-6">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 id="build-reviews-title" className="text-2xl font-bold">Reviews</h2>
+                    <p className="mt-1 text-sm text-[var(--muted)]">Independent community feedback about components in this build. These are not reviews of a FlipFlop PC or customer experience.</p>
+                  </div>
+                  <span className="text-xs text-[var(--muted)]">{build.reviews.length} selected source{build.reviews.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-3" aria-label="Community feedback carousel">
+                  {build.reviews.map((review, index) => (
+                    <article key={`${review.source_url}-${index}`} className="w-80 shrink-0 snap-start overflow-hidden rounded-lg border border-[var(--card-border)]">
+                      {review.screenshot_url ? <img src={review.screenshot_url} alt={`Screenshot of feedback from ${review.source}`} className="h-40 w-full object-cover" loading="lazy" /> : null}
+                      <div className="space-y-3 p-4">
+                        <p className="text-sm leading-relaxed">“{review.text}”</p>
+                        <p className="text-xs text-[var(--muted)]">{review.author || 'Community member'} · {review.source}{review.rating != null ? ` · ${review.rating}/5` : ''}</p>
+                        <a href={review.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-[var(--accent)] underline">View original source</a>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
             {/* Case Selection */}
             <div className="bg-[var(--card-bg)] border border-[var(--card-border)] rounded-lg p-6">
               <h2 className="text-2xl font-bold mb-4">Select Case</h2>

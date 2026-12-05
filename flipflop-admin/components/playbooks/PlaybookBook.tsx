@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, Check } from "lucide-react";
 import type { ReactNode } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -36,6 +37,10 @@ export default function PlaybookBook(props:Props) {
   const [needsMe,setNeedsMe] = useState(false);
   const [heatmapMetric,setHeatmapMetric] = useState<HeatmapMetric>("profit");
   const [pricingError,setPricingError] = useState("");
+  const [reviewBusy,setReviewBusy] = useState(false);
+  const [reviewMessage,setReviewMessage] = useState("");
+  const [reviewCapture,setReviewCapture] = useState({source:"PCPartPicker UK",source_url:"",text:"",author:""});
+  const [reviewScreenshot,setReviewScreenshot] = useState<File|null>(null);
   const bookRequestInFlight=useRef(false);
   const load=useCallback(async () => {
     if(bookRequestInFlight.current) return;
@@ -64,7 +69,142 @@ export default function PlaybookBook(props:Props) {
   const heatmapLabel=heatmapMetric === "profit" ? "Estimated profit per build (£)" : heatmapMetric === "price" ? "Recommended price (£)" : "Recorded matching complete-PC sold listings";
   const heatmapNumber=(value:number)=>heatmapMetric === "sales" ? new Intl.NumberFormat("en-GB",{maximumFractionDigits:1}).format(value) : bookMoney(value);
   const current=cells.find(cell => cell.cell_id===selected);
-  const customers=[...new Set(cells.map(cell=>cell.customer_type))];
+  useEffect(() => {
+    if (!current || !current.segment_id || (current.reviews && current.reviews.length > 0)) return;
+    const cpu = current.definition.components.cpu;
+    const gpu = current.definition.components.gpu;
+    if (!cpu || !gpu) return;
+    let cancelled = false;
+    fetch(`/proxy-api/curated-builds/reviews?${new URLSearchParams({ cpu, gpu })}`, { credentials: "include", cache: "no-store" })
+      .then(async response => {
+        if (!response.ok) throw new Error(`Review cache returned HTTP ${response.status}`);
+        return await response.json() as { items: NonNullable<BookCell["reviews"]> };
+      })
+      .then(result => {
+        if (cancelled || !result.items.length) return;
+        setBook(previous => previous ? { ...previous, cells: previous.cells.map(cell => cell.cell_id === current.cell_id
+          ? { ...cell, reviews: result.items.map(item => ({ ...item, selected: current.reviews?.some(existing => existing.source_url === item.source_url) ?? false })) }
+          : cell) } : previous);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [current?.cell_id, current?.segment_id]);
+  const loadReviewCache = async () => {
+    if (!current) return;
+    const cpu = current.definition.components.cpu;
+    const gpu = current.definition.components.gpu;
+    if (!cpu || !gpu) {
+      setReviewMessage("This build needs both an identified CPU and GPU before feedback can be matched.");
+      return;
+    }
+    setReviewBusy(true);
+    setReviewMessage("");
+    try {
+      const query = new URLSearchParams({ cpu, gpu });
+      const [cacheResponse, searchResponse] = await Promise.all([
+        fetch(`/proxy-api/curated-builds/reviews?${query}`, { credentials: "include", cache: "no-store" }),
+        fetch(`/proxy-api/curated-builds/reviews/search?${query}`, { credentials: "include", cache: "no-store" }),
+      ]);
+      if (!cacheResponse.ok) throw new Error(`Review cache returned HTTP ${cacheResponse.status}`);
+      const cached = await cacheResponse.json() as { items: NonNullable<BookCell["reviews"]> };
+      const found = searchResponse.ok
+        ? await searchResponse.json() as { items: NonNullable<BookCell["reviews"]>; notice?: string }
+        : { items: [], notice: "Reddit public search is unavailable; you can still add a manual source capture." };
+      const cachedUrls = new Set(cached.items.map(item => item.source_url));
+      const saved = await Promise.all(found.items.filter(item => !cachedUrls.has(item.source_url)).map(async item => {
+        const response = await fetch(`/proxy-api/curated-builds/reviews/capture?${query}`, {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cpu, gpu, source: item.source, source_url: item.source_url, text: item.text,
+            author: item.author ?? null, metadata: { kind: "discussion", score: item.score ?? null, subreddit: item.subreddit ?? null, selected: false } }),
+        });
+        if (!response.ok) return null;
+        return { ...item, id: (await response.json() as { id: number }).id };
+      }));
+      const persistedNewItems = saved.filter((item): item is NonNullable<typeof item> => item !== null);
+      const items = [...cached.items, ...persistedNewItems];
+      setReviewMessage(`${cached.items.length + persistedNewItems.length} cached and ${found.items.length} Reddit discussion matches loaded. ${found.notice ?? "Inspect source threads; discussions are not verified product reviews."} PCPartPicker must be added through permitted/manual capture.`);
+      setBook(previous => previous ? {
+        ...previous,
+        cells: previous.cells.map(cell => cell.cell_id === current.cell_id ? {
+          ...cell,
+          reviews: [
+            ...items.map(item => ({ ...item, selected: current.reviews?.some(existing => existing.source_url === item.source_url) ?? false })),
+            ...(current.reviews ?? []).filter(existing => !items.some(item => item.source_url === existing.source_url)),
+          ],
+        } : cell),
+      } : previous);
+    } catch (error) {
+      setReviewMessage(error instanceof Error ? error.message : "Could not load feedback.");
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const toggleReview = async (review: NonNullable<BookCell["reviews"]>[number], checked: boolean) => {
+    if (!current?.segment_id) {
+      setReviewMessage("Save this curated build cell before attaching reviews.");
+      return;
+    }
+    try {
+      let selectedReview = review;
+      if (checked && !review.id) {
+        const cpu = current.definition.components.cpu ?? "";
+        const gpu = current.definition.components.gpu ?? "";
+        const capture = await fetch(`/proxy-api/curated-builds/reviews/capture?${new URLSearchParams({ cpu, gpu })}`, {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cpu, gpu, source: review.source, source_url: review.source_url, text: review.text,
+            author: review.author ?? null, metadata: { kind: review.kind ?? "discussion", score: review.score ?? null, subreddit: review.subreddit ?? null } }),
+        });
+        if (!capture.ok) throw new Error(`Could not cache source item (HTTP ${capture.status}).`);
+        selectedReview = { ...review, id: (await capture.json() as { id: number }).id };
+      }
+      const next = checked
+        ? [...(current.reviews ?? []).filter(item => item.source_url !== review.source_url), { ...selectedReview, selected: true }]
+        : (current.reviews ?? []).filter(item => item.source_url !== review.source_url);
+      const response = await fetch(`/proxy-api/curated-builds/segments/${current.segment_id}/reviews`, {
+        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next),
+      });
+      if (!response.ok) throw new Error(`Could not save selected feedback (HTTP ${response.status}).`);
+      setBook(previous => previous ? { ...previous, cells: previous.cells.map(cell => cell.cell_id === current.cell_id ? { ...cell, reviews: next } : cell) } : previous);
+      setReviewMessage(checked ? "Feedback saved to the shared cache and this build." : "Feedback removed from this build; the shared cache entry is retained.");
+    } catch (error) {
+      setReviewMessage(error instanceof Error ? error.message : "Could not save selection.");
+    }
+  };
+
+  const captureManualReview = async () => {
+    if (!current) return;
+    const cpu = current.definition.components.cpu;
+    const gpu = current.definition.components.gpu;
+    if (!cpu || !gpu || !reviewCapture.source_url || !reviewCapture.text) {
+      setReviewMessage("CPU, GPU, source URL and feedback text are required.");
+      return;
+    }
+    setReviewBusy(true);
+    try {
+      let screenshot_url: string | undefined;
+      if (reviewScreenshot) {
+        const form = new FormData();
+        form.append("file", reviewScreenshot);
+        const upload = await fetch("/proxy-api/curated-builds/reviews/screenshot", { method: "POST", credentials: "include", body: form });
+        if (!upload.ok) throw new Error(`Screenshot upload failed (HTTP ${upload.status}).`);
+        screenshot_url = (await upload.json() as { screenshot_url: string }).screenshot_url;
+      }
+      const response = await fetch(`/proxy-api/curated-builds/reviews/capture?${new URLSearchParams({ cpu, gpu })}`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cpu, gpu, source: reviewCapture.source, source_url: reviewCapture.source_url,
+          text: reviewCapture.text, author: reviewCapture.author || null, screenshot_url, metadata: { kind: "manual_capture" } }),
+      });
+      if (!response.ok) throw new Error(`Could not save capture (HTTP ${response.status}).`);
+      setReviewCapture(value => ({ ...value, source_url: "", text: "", author: "" }));
+      setReviewScreenshot(null);
+      setReviewMessage("Source capture saved to the shared CPU/GPU feedback cache. Use Collect / refresh feedback to review and select it.");
+    } catch (error) {
+      setReviewMessage(error instanceof Error ? error.message : "Could not save manual capture.");
+    } finally {
+      setReviewBusy(false);
+    }
+  };  const customers=[...new Set(cells.map(cell=>cell.customer_type))];
   const tiers=["Budget","Mid-range","High-end"];
   return <section aria-label="The Playbook" className="space-y-4 text-slate-100">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-2xl font-semibold">The Playbook</h2><p className="text-sm text-slate-400">Top-selling components, linked supplier costs and suggested prices for each segment.</p></div><button onClick={() => void load()} className="rounded border border-white/20 px-3 py-2 text-sm">Refresh</button></header>
@@ -110,7 +250,7 @@ export default function PlaybookBook(props:Props) {
         </td>;
       })}</tr>)}</tbody>
     </table></div>}
-    {current && <section ref={detailsRef} aria-label="Selected build details" className="space-y-3 rounded-lg border border-white/15 p-4"><div className="flex justify-between"><h3 className="font-semibold">{current.name}</h3><button onClick={()=>setSelected(null)} className="text-sm underline">Close details</button></div><ul className="space-y-1 text-sm">{current.offer?.components.map(part=><li key={part.role}><span className="uppercase text-cyan-300">{part.role}</span> · <a href={part.suggested_supplier_offer?.url ?? part.source_url} target="_blank" rel="noopener noreferrer" className="text-cyan-200 underline">{(part.quantity ?? 1)>1 ? `${part.quantity} × ` : ""}{part.title}</a> · {bookMoney(part.suggested_supplier_offer?.item_gbp ?? part.listing_price_gbp)}<span className="text-slate-400"> · supplier postage {part.suggested_supplier_offer ? part.suggested_supplier_offer.delivery_gbp == null ? "£0.00 (default)" : bookMoney(part.suggested_supplier_offer.delivery_gbp) : part.supplier_postage_gbp == null ? "£0.00 (default)" : bookMoney(part.supplier_postage_gbp)}</span></li>)}</ul>{current.offer && <ComponentPaceOptions offer={current.offer} />}{current.pricing_guidance && <details className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-cyan-200">Suggested price and stored sold evidence</summary><p className="mt-2 text-sm">{current.pricing_guidance.market_advice.summary}</p><p className="mt-2 text-xs text-amber-200">{current.pricing_guidance.profit_check?.basis ?? "Profit cannot be verified until the complete build is costed."}</p>{current.pricing_guidance.cost_allowances_gbp && <dl className="mt-2 grid grid-cols-2 gap-1 text-xs text-slate-400">{Object.entries(current.pricing_guidance.cost_allowances_gbp).map(([key,value])=><div key={key}><dt>{key.replaceAll("_"," ")} allowance</dt><dd>{bookMoney(value)}</dd></div>)}</dl>}{current.pricing_guidance.market_advice.model && <p className="text-xs text-slate-500">Local model: {current.pricing_guidance.market_advice.model}</p>}<ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-400">{[...current.pricing_guidance.gaps,...current.pricing_guidance.assumptions].map((gap,index)=><li key={index}>{gap}</li>)}</ul>{current.pricing_guidance.market_advice.comparisons?.map(row=><a key={row.id} href={row.url} target="_blank" rel="noopener noreferrer" className="mt-2 block text-xs text-cyan-200 underline">{row.title} · {bookMoney(row.total_gbp)} · {row.kind}</a>)}</details>}{current.offer?.compatibility_review && <details className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-cyan-200">Automated LLM compatibility review · {current.offer.compatibility_review.status.replaceAll("_", " ")}</summary><p className="mt-2 text-xs text-slate-300">{current.offer.compatibility_review.summary}</p><ul className="mt-2 space-y-1 text-xs">{current.offer.compatibility_review.checks.map((row,index)=><li key={`${row.pair}-${index}`}><strong>{row.pair.replaceAll("_", " ↔ ")}</strong> · {row.verdict.replaceAll("_", " ")} · {row.explanation}{row.evidence.length ? <span className="text-slate-500"> · Evidence: {row.evidence.join(", ")}</span> : null}</li>)}</ul><p className="mt-2 text-xs text-amber-200">LLM assessment is advisory. Source-backed physical checks below determine whether this build can be published.</p>{current.offer.compatibility_review.model && <p className="mt-1 text-xs text-slate-500">{current.offer.compatibility_review.provider} · {current.offer.compatibility_review.model}</p>}</details>}{current.offer?.planning_compatibility && <details className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-cyan-200">Compatibility for this planned build</summary><ul className="mt-2 space-y-1 text-xs">{current.offer.planning_compatibility.checks.map(row=><li key={row.check}>{row.status === "pass" ? "✓" : "Needs correction"} {row.check}: {row.detail}</li>)}</ul><p className="mt-3 text-xs text-slate-400">Assembly checks</p><ul className="mt-1 list-disc pl-5 text-xs text-slate-400">{current.offer.planning_compatibility.assembly_notes.map(note=><li key={note}>{note}</li>)}</ul></details>}{current.automation_reason && <p className="text-sm text-amber-200">{current.automation_reason}</p>}{Boolean(current.offer?.blockers.length) && <details><summary className="cursor-pointer text-sm text-amber-200">Checks before publishing</summary><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-400">{current.offer?.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul></details>}<p className="text-xs text-slate-500">Last assessment: {current.proposal_observed_at ? new Date(current.proposal_observed_at).toLocaleString("en-GB") : "Not yet recorded"}</p></section>}
+    {current && <section ref={detailsRef} aria-label="Selected build details" className="space-y-3 rounded-lg border border-white/15 p-4"><div className="flex justify-between"><h3 className="font-semibold">{current.name}</h3><button onClick={()=>setSelected(null)} className="text-sm underline">Close details</button></div><ul className="space-y-1 text-sm">{current.offer?.components.map(part=><li key={part.role}><span className="uppercase text-cyan-300">{part.role}</span> · <a href={part.suggested_supplier_offer?.url ?? part.source_url} target="_blank" rel="noopener noreferrer" className="text-cyan-200 underline">{(part.quantity ?? 1)>1 ? `${part.quantity} × ` : ""}{part.title}</a> · {bookMoney(part.suggested_supplier_offer?.item_gbp ?? part.listing_price_gbp)}<span className="text-slate-400"> · supplier postage {part.suggested_supplier_offer ? part.suggested_supplier_offer.delivery_gbp == null ? "£0.00 (default)" : bookMoney(part.suggested_supplier_offer.delivery_gbp) : part.supplier_postage_gbp == null ? "£0.00 (default)" : bookMoney(part.supplier_postage_gbp)}</span></li>)}</ul>{current.offer && <ComponentPaceOptions offer={current.offer} />}{current.pricing_guidance && <details className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-cyan-200">Suggested price and stored sold evidence</summary><p className="mt-2 text-sm">{current.pricing_guidance.market_advice.summary}</p><p className="mt-2 text-xs text-amber-200">{current.pricing_guidance.profit_check?.basis ?? "Profit cannot be verified until the complete build is costed."}</p>{current.pricing_guidance.cost_allowances_gbp && <dl className="mt-2 grid grid-cols-2 gap-1 text-xs text-slate-400">{Object.entries(current.pricing_guidance.cost_allowances_gbp).map(([key,value])=><div key={key}><dt>{key.replaceAll("_"," ")} allowance</dt><dd>{bookMoney(value)}</dd></div>)}</dl>}{current.pricing_guidance.market_advice.model && <p className="text-xs text-slate-500">Local model: {current.pricing_guidance.market_advice.model}</p>}<ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-400">{[...current.pricing_guidance.gaps,...current.pricing_guidance.assumptions].map((gap,index)=><li key={index}>{gap}</li>)}</ul>{current.pricing_guidance.market_advice.comparisons?.map(row=><a key={row.id} href={row.url} target="_blank" rel="noopener noreferrer" className="mt-2 block text-xs text-cyan-200 underline">{row.title} · {bookMoney(row.total_gbp)} · {row.kind}</a>)}</details>}{current.offer?.compatibility_review && <details className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-cyan-200">Automated LLM compatibility review · {current.offer.compatibility_review.status.replaceAll("_", " ")}</summary><p className="mt-2 text-xs text-slate-300">{current.offer.compatibility_review.summary}</p><ul className="mt-2 space-y-1 text-xs">{current.offer.compatibility_review.checks.map((row,index)=><li key={`${row.pair}-${index}`}><strong>{row.pair.replaceAll("_", " ↔ ")}</strong> · {row.verdict.replaceAll("_", " ")} · {row.explanation}{row.evidence.length ? <span className="text-slate-500"> · Evidence: {row.evidence.join(", ")}</span> : null}</li>)}</ul><p className="mt-2 text-xs text-amber-200">LLM assessment is advisory. Source-backed physical checks below determine whether this build can be published.</p>{current.offer.compatibility_review.model && <p className="mt-1 text-xs text-slate-500">{current.offer.compatibility_review.provider} · {current.offer.compatibility_review.model}</p>}</details>}{current.offer?.planning_compatibility && <details className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-cyan-200">Compatibility for this planned build</summary><ul className="mt-2 space-y-1 text-xs">{current.offer.planning_compatibility.checks.map(row=><li key={row.check}>{row.status === "pass" ? "✓" : "Needs correction"} {row.check}: {row.detail}</li>)}</ul><p className="mt-3 text-xs text-slate-400">Assembly checks</p><ul className="mt-1 list-disc pl-5 text-xs text-slate-400">{current.offer.planning_compatibility.assembly_notes.map(note=><li key={note}>{note}</li>)}</ul></details>}{current.automation_reason && <p className="text-sm text-amber-200">{current.automation_reason}</p>}{Boolean(current.offer?.blockers.length) && <details><summary className="cursor-pointer text-sm text-amber-200">Checks before publishing</summary><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-400">{current.offer?.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul></details>}<div className="space-y-3 rounded border border-white/10 p-3"><div className="flex items-center justify-between gap-3"><div><h4 className="font-semibold">Reviews</h4><p className="text-xs text-slate-400">Attributed community feedback, not FlipFlop customer reviews.</p></div><button type="button" disabled={reviewBusy} onClick={()=>void loadReviewCache()} className="rounded border border-cyan-400/40 px-3 py-2 text-xs text-cyan-200 disabled:opacity-50">{reviewBusy?"Loading…":"Collect / refresh feedback"}</button></div>{reviewMessage&&<p role="status" className="text-sm text-amber-200">{reviewMessage}</p>}<form className="grid gap-2 rounded bg-black/20 p-3" onSubmit={event=>{event.preventDefault();void captureManualReview();}}><p className="text-xs font-medium text-slate-300">Add permitted/manual source capture (PCPartPicker if captured from an allowed page)</p><input aria-label="Review source" value={reviewCapture.source} onChange={event=>setReviewCapture(value=>({...value,source:event.target.value}))} className="rounded border border-white/15 bg-[#0b1119] p-2 text-sm"/><input aria-label="Source page URL" type="url" required placeholder="Source page URL" value={reviewCapture.source_url} onChange={event=>setReviewCapture(value=>({...value,source_url:event.target.value}))} className="rounded border border-white/15 bg-[#0b1119] p-2 text-sm"/><input aria-label="Reviewer name" placeholder="Author (optional)" value={reviewCapture.author} onChange={event=>setReviewCapture(value=>({...value,author:event.target.value}))} className="rounded border border-white/15 bg-[#0b1119] p-2 text-sm"/><textarea aria-label="Feedback text" required minLength={10} maxLength={5000} placeholder="Short excerpt or factual summary permitted by the source" value={reviewCapture.text} onChange={event=>setReviewCapture(value=>({...value,text:event.target.value}))} className="min-h-24 rounded border border-white/15 bg-[#0b1119] p-2 text-sm"/><input aria-label="Review screenshot crop" type="file" accept="image/png,image/jpeg,image/webp" onChange={event=>setReviewScreenshot(event.target.files?.[0]??null)} className="text-xs"/><button disabled={reviewBusy} className="justify-self-start rounded border border-white/20 px-3 py-2 text-xs disabled:opacity-50">Save source capture</button></form>{current.reviews?.some(review=>review.selected)?<div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2">{current.reviews.filter(review=>review.selected).map((review,index)=><article key={review.source_url+index} className="w-72 shrink-0 snap-start overflow-hidden rounded border border-white/10">{review.screenshot_url&&<img src={review.screenshot_url} alt={`Feedback from ${review.source}`} className="h-32 w-full object-cover"/>}<div className="space-y-2 p-3"><p className="text-sm">“{review.text}”</p><p className="text-xs text-slate-400">{review.author||"Community member"} · {review.source}{review.rating!=null?` · ${review.rating}/5`:""}</p><a href={review.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-cyan-300">Source <ExternalLink className="h-3 w-3"/></a></div></article>)}</div>:<p className="text-sm text-slate-400">No external feedback selected.</p>}{current.reviews?.filter(review=>review.selected!==undefined).map((review,index)=><label key={review.source_url+index} className="flex items-start gap-2 rounded border border-white/10 p-2 text-sm"><input type="checkbox" checked={Boolean(review.selected)} onChange={event=>void toggleReview(review,event.target.checked)}/><span className="min-w-0 flex-1"><strong>{review.source}</strong><span className="ml-2 text-xs text-slate-400">{review.author||"Community member"}</span><span className="mt-1 block line-clamp-2 text-slate-300">{review.text}</span></span>{review.selected&&<Check className="h-4 w-4 text-emerald-300"/>}</label>)}<p className="text-xs text-slate-500">Screenshots and source URLs are retained with selected evidence where supplied.</p></div><p className="text-xs text-slate-500">Last assessment: {current.proposal_observed_at ? new Date(current.proposal_observed_at).toLocaleString("en-GB") : "Not yet recorded"}</p></section>}
     <details onToggle={event=>setAdvanced(event.currentTarget.open)} className="rounded border border-white/10 p-3"><summary className="cursor-pointer text-sm text-slate-500">Advanced diagnostics</summary>{advanced && <><PlaybookOperatingRules onUpdated={()=>void load()} /><Advanced {...props} /></>}</details>
     {media && <MediaDialog cell={media} onClose={()=>{setMedia(null);void load();}} />}
   </section>;
