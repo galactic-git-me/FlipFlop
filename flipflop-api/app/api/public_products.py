@@ -64,6 +64,10 @@ def _build_asset_pack(
 
     def preferred_image_or_all(files: list[Path], preferred_stem: str) -> list[Path]:
         """Prefer the authored showcase when present; preserve uploaded cards otherwise."""
+        # This is the authored card set for build 002. Other builds keep every
+        # uploaded card even if a filename happens to share one of these stems.
+        if build_id != 2:
+            return files
         preferred = next((path for path in files if path.stem.casefold() == preferred_stem.casefold()), None)
         return [preferred] if preferred else files
 
