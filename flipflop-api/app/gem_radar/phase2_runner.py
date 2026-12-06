@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import re
 
-from sqlalchemy import String, bindparam, select, text
+from sqlalchemy import String, and_, bindparam, or_, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +41,8 @@ from app.services.price_alert_emails import send_price_alert_email
 from app.services.ebay_catalog import get_product_reviews
 
 SEARCH_RUN_ID = "cpk-phase2-classify"
+ALERT_EMAIL_OUTBOX_BATCH_SIZE = 50
+ALERT_EMAIL_OUTBOX_STALE_CLAIM_MINUTES = 10
 
 
 @dataclass
@@ -52,6 +54,96 @@ class Phase2Result:
     review_source_count: int = 0
     review_saved_count: int = 0
     coverage_errors: list[str] = field(default_factory=list)
+
+
+async def dispatch_pending_component_alert_emails(db: AsyncSession) -> int:
+    """Deliver committed Phase 2 alert events, retaining failed sends for retry.
+
+    The trigger event is written atomically with the alert transition. A
+    separate short claim transaction prevents concurrent sweeps from sending
+    the same event; DB state is committed before any SMTP/network work.
+    """
+    if not is_enabled(FeatureFlags.PRICE_ALERTS_EMAIL_ENABLED):
+        return 0
+
+    now = datetime.utcnow()
+    stmt = (
+        select(PriceAlertEvent)
+        .join(PriceAlert, PriceAlert.id == PriceAlertEvent.alert_id)
+        .where(
+            PriceAlert.alert_type == "component",
+            or_(
+                and_(
+                    PriceAlertEvent.email_delivery_status == "pending",
+                    or_(
+                        PriceAlertEvent.email_delivery_next_attempt_at.is_(None),
+                        PriceAlertEvent.email_delivery_next_attempt_at <= now,
+                    ),
+                ),
+                and_(
+                    PriceAlertEvent.email_delivery_status == "processing",
+                    or_(
+                        PriceAlertEvent.email_delivery_claimed_at.is_(None),
+                        PriceAlertEvent.email_delivery_claimed_at
+                        <= now - timedelta(minutes=ALERT_EMAIL_OUTBOX_STALE_CLAIM_MINUTES),
+                    ),
+                ),
+            ),
+        )
+        .order_by(PriceAlertEvent.id)
+        .limit(ALERT_EMAIL_OUTBOX_BATCH_SIZE)
+        .with_for_update(skip_locked=True, of=PriceAlertEvent)
+    )
+    events = list((await db.execute(stmt)).scalars().all())
+    deliveries = []
+    for event in events:
+        event.email_delivery_status = "processing"
+        event.email_delivery_attempts = (event.email_delivery_attempts or 0) + 1
+        event.email_delivery_claimed_at = now
+        event.email_delivery_next_attempt_at = None
+        event.email_delivery_last_error = None
+        deliveries.append((event.id, event.alert_id, event.price_gbp, event.email_delivery_attempts))
+    # Release row locks and DB connections before reading any alert details or
+    # contacting the email provider.
+    await db.commit()
+
+    for event_id, alert_id, price_gbp, attempts in deliveries:
+        error_message = None
+        sent = False
+        try:
+            alert = await db.get(PriceAlert, alert_id)
+            if alert is None or price_gbp is None:
+                error_message = "The triggered alert or its price is missing."
+            else:
+                sent = await send_price_alert_email(
+                    db,
+                    alert,
+                    Money(float(price_gbp) / 100, "GBP"),
+                    release_db_connection_before_send=True,
+                )
+                if not sent:
+                    error_message = "The email provider did not confirm delivery."
+        except Exception as exc:
+            await db.rollback()
+            error_message = str(exc)
+
+        event = await db.get(PriceAlertEvent, event_id)
+        if event is None:
+            await db.rollback()
+            continue
+        event.email_delivery_claimed_at = None
+        event.email_delivery_last_error = error_message[:1000] if error_message else None
+        if sent:
+            event.email_delivery_status = "sent"
+            event.email_delivery_sent_at = datetime.utcnow()
+            event.email_delivery_next_attempt_at = None
+        else:
+            event.email_delivery_status = "pending"
+            retry_minutes = min(60, 2 ** min(max(attempts - 1, 0), 6))
+            event.email_delivery_next_attempt_at = datetime.utcnow() + timedelta(minutes=retry_minutes)
+        await db.commit()
+
+    return len(deliveries)
 
 
 def component_alert_matches_listing(
@@ -78,6 +170,11 @@ def component_alert_matches_listing(
 async def run_phase2_classification(
     db: AsyncSession, *, enrich_product_reviews: bool = True, emit_side_effects: bool = True,
 ) -> Phase2Result:
+    if emit_side_effects:
+        # Recover notifications committed by an earlier sweep before starting
+        # any new classification work. Triggered alerts are intentionally not
+        # selected as new matches, so their outbox records are the retry path.
+        await dispatch_pending_component_alert_emails(db)
     policy = await load_opportunity_policy(db)
 
     result = await db.execute(
@@ -168,7 +265,6 @@ async def run_phase2_classification(
     if emit_side_effects and is_enabled(FeatureFlags.PRICE_ALERTS_RULES_ENABLED):
         for component_alert in component_price_alerts:
             alerts_by_cpk[component_alert.cpk].append(component_alert)
-    triggered_component_alerts: list[tuple[PriceAlert, Money]] = []
     existing_reviews = {
         listing_id: (average, count)
         for listing_id, average, count in (
@@ -375,8 +471,9 @@ async def run_phase2_classification(
                     event_type="triggered",
                     price_gbp=current_pennies,
                     notes=f"{title} reached at least {alert.discount_threshold_pct or 15:.0f}% below its market reference",
+                    email_delivery_status="pending",
+                    email_delivery_attempts=0,
                 ))
-                triggered_component_alerts.append((alert, Money(float(delivered_price), "GBP")))
 
         decision = opportunity.decision
 
@@ -539,8 +636,7 @@ async def run_phase2_classification(
     await db.commit()
 
     if emit_side_effects:
-        for alert, trigger_price in triggered_component_alerts:
-            await send_price_alert_email(db, alert, trigger_price)
+        await dispatch_pending_component_alert_emails(db)
 
     return Phase2Result(
         total_cpk_tagged=len(listings),

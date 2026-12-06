@@ -1,7 +1,7 @@
 """Price alert models for Phase 2 Price Alerts feature."""
 
 from datetime import datetime
-from sqlalchemy import String, Integer, DateTime, Boolean, ForeignKey, Float, JSON
+from sqlalchemy import String, Integer, DateTime, Boolean, ForeignKey, Float, JSON, Index
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -61,7 +61,20 @@ class PriceAlertEvent(Base):
     price_gbp: Mapped[int | None] = mapped_column(Integer)
     # Human-readable notes (e.g., "User dismissed alert after reviewing current price")
     notes: Mapped[str | None] = mapped_column(String(500))
+    # A Phase 2 trigger event is also its durable email outbox record. These
+    # fields are set in the same transaction as the alert transition so a
+    # failed sweep can retry delivery without re-matching the triggered alert.
+    email_delivery_status: Mapped[str | None] = mapped_column(String(20))
+    email_delivery_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    email_delivery_next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    email_delivery_claimed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    email_delivery_sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    email_delivery_last_error: Mapped[str | None] = mapped_column(String(1000))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_price_alert_events_email_delivery_retry", "email_delivery_status", "email_delivery_next_attempt_at"),
+    )
 
     def __repr__(self):
         return f"<PriceAlertEvent {self.id} alert={self.alert_id} type={self.event_type}>"
