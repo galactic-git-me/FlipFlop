@@ -145,7 +145,14 @@ async def sync_gem_radar_catalogue_listings(db: AsyncSession) -> int:
 
     external_ids = [str(row["listing_id"]) for row in rows]
     existing_result = await db.execute(
-        select(Listing).where(Listing.external_id.in_(external_ids))
+        # Playbook catalogue sync also locks overlapping listings. Acquire this
+        # batch in primary-key order before mutating any row so concurrent
+        # catalogue writers use the same lock order and cannot form a cycle.
+        select(Listing)
+        .where(Listing.external_id.in_(external_ids))
+        .order_by(Listing.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     existing = {listing.external_id: listing for listing in existing_result.scalars().all()}
     now = datetime.utcnow()
