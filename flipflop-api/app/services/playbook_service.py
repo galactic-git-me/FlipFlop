@@ -7,6 +7,7 @@ not operator-entered numbers.
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
+import hashlib
 import json
 import re
 from urllib.parse import urlsplit
@@ -1144,7 +1145,7 @@ def _pending_requirement_candidate_matches(candidate, definition):
 
 
 def assemble_components(definition, candidates, *, delivery_mode=None, performance_baselines=None,
-        fit_check=None, search_limit=100000, tier=None):
+        fit_check=None, case_fit_check=None, preferred_case_variant_id=None, search_limit=100000, tier=None):
     """Assemble a draft, searching reviewed alternatives when a fit predicate is supplied."""
     pools={role:[] for role in (*HARDWARE_ROLES,'storage_secondary','os','os_secondary')}
     storage_items=[item.strip() for item in str(definition.get('components',{}).get('storage') or '').split('+') if item.strip()]
@@ -1379,6 +1380,22 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
             if full_atx:
                 values=[row for row in values if not re.search(r'\ba3\b|\bmini[ -]?itx\b',row['title'],re.I)
                     and not ((row.get('engineering') or {}).get('form_factor') in {'micro_atx','mini_itx'})]
+        if role=='case':
+            if case_fit_check:
+                values=[row for row in values if case_fit_check(chosen,row)]
+            values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+            saved=next((row for row in values if row.get('variant_id')==preferred_case_variant_id),None)
+            if saved is not None:
+                values=[saved]+[row for row in values if row is not saved]
+            elif values:
+                seed=int(hashlib.sha256(str(definition.get('id') or definition.get('name') or '').encode()).hexdigest()[:8],16)
+                offset=seed%len(values)
+                values=values[offset:]+values[:offset]
+            return [{**row,'_selection_trace':{'status':'randomized_compatible_case','tier':tier or definition.get('tier'),
+                'role':'case','rule':'stable pseudo-random default among current cases that fit the selected motherboard; compatible alternatives remain selectable',
+                'eligible_candidate_count':len(values),'tier_order_position':position,
+                'motherboard_variant_id':(chosen.get('motherboard') or {}).get('variant_id')}}
+                for position,row in enumerate(values,1)]
         from app.services.playbook_selection import tier_order
         return tier_order(values,role,tier or definition.get('tier'),preferred,
             definition.get('use') or definition.get('segment') or '',
@@ -1440,7 +1457,7 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
 
 
 def automatic_policy(parts, definition, parent, settings, *, definition_sha256_override=None,
-        include_market=True, version=1):
+        include_market=True, version=1, repricing_targets=None):
     from app.schemas.commercial_quote import CellCommercialPolicy
     from app.services.commercial_quote_evidence import definition_hash
     landed=sum((_decimal(part.get('landed_gbp')) or Decimal(0) for part in parts.values()),Decimal(0))
@@ -1467,7 +1484,9 @@ def automatic_policy(parts, definition, parent, settings, *, definition_sha256_o
             'insurance':'15.00','payment_fixed':'0.20','expected_failure_cost':'0.00',
             'allocated_overhead':_money(landed*Decimal('.10')),'other_variable_costs':'0.00'},
             'minimum_contribution_gbp':str(floor if mode=='flexible' else target),
-            'minimum_margin_fraction':margin,'premium_gbp':str(getattr(settings,'speedy_delivery_price_gbp',0) if mode=='fast_track' else 0),
+            'minimum_margin_fraction':margin,
+            'repricing_price_gbp':str((repricing_targets or {}).get(mode)) if (repricing_targets or {}).get(mode) is not None else None,
+            'premium_gbp':str(getattr(settings,'speedy_delivery_price_gbp',0) if mode=='fast_track' else 0),
             'workshop_working_days':1,'courier_working_days':2,
             'maximum_delivery_working_days':None if mode=='flexible' else target_days}
     mappings={part['slot_id']:(part['variant_id'],f"variant:{part['variant_id']}") for role,part in parts.items() if role!='case'}
@@ -1682,7 +1701,7 @@ def _eligible_flexible_auctions(parts, pace_sources, *, now=None):
     return eligible
 
 
-def estimate_delivery_products(parts, definition, parent, settings, *, pace_sources=None):
+def estimate_delivery_products(parts, definition, parent, settings, *, pace_sources=None, apply_repricing=False):
     from app.services.playbook_commercial_quote import mode_economics
     required=set(required_parts(definition))
     allowed_roles=required | ({'wireless_adapter'} if 'wireless_adapter' in parts else set())
@@ -1705,7 +1724,14 @@ def estimate_delivery_products(parts, definition, parent, settings, *, pace_sour
         landed=sum((_decimal(part.get('listing_price_gbp')) or Decimal(0))
             + (_decimal(part.get('supplier_postage_gbp')) or Decimal(0))
             for part in mode_parts.values())
-        policy=automatic_policy(mode_parts,definition,parent,settings)
+        repricing_targets={}
+        if apply_repricing:
+            baseline=_baseline_for_repricing(parent,definition['id'])
+            position=_cumulative_repricing_position(baseline,mode,
+                {'component_pace_options':pace_sources or {}},threshold=Decimal('0.05')) if baseline else None
+            if position is not None and position.get('repricing_price_gbp') is not None:
+                repricing_targets[mode]=position['repricing_price_gbp']
+        policy=automatic_policy(mode_parts,definition,parent,settings,repricing_targets=repricing_targets)
         if policy is None:
             outputs[mode]={'available':False,'recommended_price_gbp':None,
                 'reason':'Automatic business rule refresh is required'}
@@ -2265,6 +2291,14 @@ async def paid_component_sales(db, window_days=90):
 async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_index=None,
         paid_component_sales=None):
     paid_component_sales=paid_component_sales or {'by_cell':{},'all_cells':{}}
+    saved_segment=(await db.execute(select(CuratedBuildSegment).where(
+        CuratedBuildSegment.customer_type==definition['segment'],
+        CuratedBuildSegment.budget_level==definition['tier']))).scalar_one_or_none()
+    preferred_case_variant_id=(saved_segment.components or {}).get('case') if saved_segment else None
+    if preferred_case_variant_id is None:
+        previous_offer=((parent.pricing_model or {}).get('managed_offers') or {}).get(definition['id']) or {}
+        prior_case=next((part for part in previous_offer.get('components') or [] if part.get('role')=='case'),None)
+        preferred_case_variant_id=prior_case.get('variant_id') if prior_case else None
     cell_sales=paid_component_sales['by_cell'].get(definition['id'],{})
     all_sales=paid_component_sales['all_cells']
     # Media readiness is a publication gate, never a product-identity filter.
@@ -2274,7 +2308,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         _candidate_performance(candidate['role'],candidate['title'],benchmark_index or {}),
         'cell_paid_orders_90d':cell_sales.get(candidate['variant_id'],0),
         'all_cell_paid_orders_90d':all_sales.get(candidate['variant_id'],0)} for candidate in candidates]
-    from app.services.playbook_selection import load_demand_evidence
+    from app.services.playbook_selection import load_demand_evidence, _landed_cost
     try:
         demand_snapshot=await load_demand_evidence(db,candidates,definition)
     except Exception as exc:
@@ -2306,8 +2340,40 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             if role!='case' and not role.startswith('os')},chassis_for(selected),
             gpu_required='gpu' in required_roles(definition))
         return _selected_fit_passes(checks,set(selected),complete)
+    def case_fit_check(selected,candidate):
+        board=selected.get('motherboard')
+        case=cases.get(candidate.get('case_catalogue_id'))
+        if (not board or not case or getattr(case.status,'value',case.status)!='active'
+                or candidate.get('catalogue_approved') is not True
+                or not _has_current_supplier(candidate) or _landed_cost(candidate) is None):return False
+        board_factor=str(fit_engineering(board).get('form_factor') or '').casefold().replace('-','_').replace(' ','_')
+        if not board_factor:
+            title=board.get('title','').casefold()
+            board_factor='micro_atx' if re.search(r'\b(?:micro[ -]?atx|matx)\b',title) else 'mini_itx' if re.search(r'\bmini[ -]?itx\b',title) else 'atx' if re.search(r'\batx\b',title) else ''
+        board_factor={'matx':'micro_atx','m_atx':'micro_atx','itx':'mini_itx'}.get(board_factor,board_factor)
+        supported=(fit_engineering(candidate).get('supported_form_factors') or [])
+        if isinstance(supported,str):supported=[supported]
+        supported={str(value).casefold().replace('-','_').replace(' ','_') for value in supported}
+        if not supported:
+            chassis_factor=str(case.form_factor or '').casefold().replace('-','_').replace(' ','_')
+            chassis_factor={'m_atx':'matx'}.get(chassis_factor,chassis_factor)
+            supported={'atx':['atx','micro_atx','mini_itx'],'matx':['micro_atx','mini_itx'],
+                'micro_atx':['micro_atx','mini_itx'],'itx':['mini_itx'],'mini_itx':['mini_itx']}.get(chassis_factor,[])
+        normalized={'matx':'micro_atx','m_atx':'micro_atx','itx':'mini_itx'}
+        supported={normalized.get(value,value) for value in supported}
+        if not board_factor or board_factor not in supported:return False
+        from app.services.playbook_planning_checks import case_conflicts
+        return not case_conflicts(selected,candidate)
+    def complete_case_fit(candidate):
+        selected={role:value for role,value in parts.items() if role!='case'}
+        selected['case']=candidate
+        engineering={role:fit_engineering(part) for role,part in selected.items()
+            if role!='case' and not role.startswith('os')}
+        checks=_evaluate_playbook_fit(engineering,chassis_for(selected),
+            gpu_required='gpu' in required_roles(definition))
+        return _selected_fit_passes(checks,set(selected),True)
     parts,blockers=assemble_components(definition,candidates,performance_baselines=baselines,
-        fit_check=fit_check,tier=definition.get('tier'))
+        fit_check=fit_check,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
     for part in parts.values():
         _store_supplier_arrival_default(part)
     for role,part in parts.items():
@@ -2326,7 +2392,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         # source and price proposals before the operator can review the facts.
         standard_parts,standard_blockers=assemble_components(definition,candidates,
             delivery_mode='standard',performance_baselines=baselines,fit_check=fit_check,
-            tier=definition.get('tier'))
+            case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
         if set(standard_parts)==set(required_parts(definition)) and not standard_blockers:
             standard_policy=automatic_policy(standard_parts,definition,parent,settings)
             if standard_policy:
@@ -2410,7 +2476,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     from app.services.playbook_pace_sources import component_pace_sources
     commercial_policy=automatic_policy(parts,definition,parent,settings)
     pace_sources=await component_pace_sources(parts,commercial_policy,db)
-    delivery=estimate_delivery_products(parts,definition,parent,settings,pace_sources=pace_sources)
+    delivery=estimate_delivery_products(parts,definition,parent,settings,pace_sources=pace_sources,apply_repricing=True)
     delivery=withhold_incomplete_bom_prices(delivery,[*unmodelled_components,*wireless_missing_bom])
     if definition.get('components',{}).get('os') and 'os' not in parts:
         for row in delivery.values():
@@ -2430,6 +2496,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         # The operator's explicit supplier-review action is the only importer;
         # this read-only assessment uses previously approved evidence, if any.
         policy=automatic_policy(parts,definition,parent,settings)
+        policy=_lock_policy_to_offer_prices(policy,{'delivery_products':delivery})
         capacities=await current_capacity_ids(db)
         body=SimpleNamespace(curated_build_id=definition['id'],capacity_evidence_ids=capacities,nonnew_consent=False,
             model_dump=lambda **_: {'curated_build_id':definition['id'],'capacity_evidence_ids':capacities})
@@ -2499,7 +2566,8 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         'authored_workload':definition.get('use'),
         'candidate_pool_rule':'Only current top-20 Amazon UK bestseller products with exact ASIN/URL identity, or an explicitly recorded authored requirement exception, enter physical-role selection; each selected role still needs an underlying supplier listing.',
         'segment_fit_rule':'Apply each role\'s authored cell specification and workload-related benchmark floor before tier ordering; then run the existing full-build compatibility and local review gates.',
-        'tier_rule':{'Budget':'lowest verified landed cost','Mid-range':'median verified landed cost within the segment-fit eligible pool','High-end':'best same-source benchmark performance for CPU/GPU and best evidence-backed capability fit for other roles'}[definition['tier']],
+        'tier_rule':{'Budget':'nearest-rank 10th percentile of verified landed cost','Mid-range':'nearest-rank 50th percentile of verified landed cost','High-end':'nearest-rank 90th percentile of verified landed cost after the authored performance floor'}[definition['tier']],
+        'percentile_method':'nearest-rank over distinct current segment-fit products with verified landed price; performance remains an eligibility floor, demand evidence only breaks ties',
         'demand_snapshot':{key:value for key,value in demand_snapshot.items()
             if key not in {'evidence_by_variant'}},
         'component_selections':[{
@@ -2517,7 +2585,16 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     offer={'cell_id':definition['id'],'playbook_id':parent.id,'segment':definition['segment'],'tier':definition['tier'],
         'name':definition['name'],'description':definition.get('description'),'intended_use':definition.get('use'),
         'components':[{key:value for key,value in part.items()
-            if key not in {'demand_evidence','_selection_trace'}} for part in parts.values()],'case_choices':[] if mvp_mode(parent) else [part for part in candidates if part['role']=='case'],
+            if key not in {'demand_evidence','_selection_trace'}} for part in parts.values()],
+        'case_choices':[{**part,'deterministic_fit_verified':True,
+            'is_default':part.get('variant_id')==(parts.get('case') or {}).get('variant_id'),
+            'landed_cost_delta_gbp':(_money((_decimal(part.get('landed_gbp')) or Decimal(0))
+                - (_decimal((parts.get('case') or {}).get('landed_gbp')) or Decimal(0)))
+                if _decimal(part.get('landed_gbp')) is not None and _decimal((parts.get('case') or {}).get('landed_gbp')) is not None else None)}
+            for part in candidates if part['role']=='case' and case_fit_check(
+                {role:value for role,value in parts.items() if role!='case'},part)
+            and complete_case_fit(part) and _has_current_supplier(part)
+            and _landed_cost(part) is not None],
         'paid_order_signal_window_days':90,
         'delivery_eligible_variant_ids':{mode:[part['variant_id'] for part in candidates
             if (part.get('delivery_eligibility') or {}).get(mode,False)] for mode in MODES},
@@ -2575,6 +2652,8 @@ async def approve_proposal(db,proposal_id,revision,actor_id):
     current=await apply_configured_cell_budget_gate(db,definition,parent,current)
     if current['revision_sha256']!=revision:
         raise HTTPException(409,'Catalogue products, prices or availability changed; refresh and review the new proposal')
+    repricing_baseline=_baseline_for_repricing(parent,definition['id'])
+    current['price_change_review']=component_price_change_review(repricing_baseline,current)
     saved_compatibility=(proposal.proposed_data or {}).get('compatibility_review')
     if saved_compatibility:
         from app.services.compatibility_llm_review import validate_compatibility_review
@@ -2597,6 +2676,7 @@ async def approve_proposal(db,proposal_id,revision,actor_id):
     policy=automatic_policy(parts,definition,parent,await db.get(AppSettings,1))
     if policy is None:
         raise HTTPException(409,'The automatic commercial policy is not complete')
+    policy=_lock_policy_to_offer_prices(policy,current)
     policy=publication_delivery_policy(policy,current)
     publication_upgrades=_publication_upgrade_rows(current)
     source_parts={}
@@ -2687,9 +2767,28 @@ async def approve_proposal(db,proposal_id,revision,actor_id):
     policy=policy.model_copy(update={'version':int((cells.get(definition['id']) or {}).get('version',0))+1,'checkout_enabled':True})
     cells[definition['id']]=policy.model_dump(mode='json')
     managed=dict(pricing.get('managed_offers') or {})
+    previous_managed=deepcopy(managed.get(definition['id']) or {})
     managed[definition['id']]={**current,'approved_revision_sha256':revision,'approved_policy_version':policy.version,'approved_at':datetime.now(timezone.utc).isoformat(),
         'published_upgrade_candidate_indexes':[row['candidate_index'] for row in publication_upgrades]}
-    parent.pricing_model={**pricing,'commercial_cells':cells,'managed_offers':managed}
+    repricing_baselines=dict(pricing.get('repricing_baselines') or {})
+    existing_baseline=repricing_baselines.get(definition['id'])
+    review=current.get('price_change_review') or {}
+    legacy_baseline_incomplete=bool(previous_managed and not previous_managed.get('component_pace_options'))
+    if not existing_baseline or legacy_baseline_incomplete or (actor_id!=0 and review.get('required')):
+        baseline_source=(current if legacy_baseline_incomplete or actor_id!=0 and review.get('required') else previous_managed or current)
+        repricing_baselines[definition['id']]={**_repricing_snapshot(baseline_source),
+            'repricing_baseline_revision_sha256':revision if baseline_source is current else baseline_source.get('approved_revision_sha256') or baseline_source.get('revision_sha256'),
+            'repricing_baseline_updated_at':datetime.now(timezone.utc).isoformat(),
+            'repricing_baseline_reason':('owner_approved_cumulative_reprice' if actor_id!=0 and review.get('required') else
+                'baseline_initialized_from_current_due_legacy_missing_costs' if legacy_baseline_incomplete else
+                'migrated_existing_managed_offer' if previous_managed else 'initial_approved_price')}
+    if actor_id!=0 and review.get('required') and mvp_enabled(parent):
+        rules=dict(pricing.get('mvp_autonomy') or {})
+        anchors=dict(rules.get('price_anchors') or {})
+        anchors[definition['id']]=current['delivery_products']['standard']['recommended_price_gbp']
+        pricing['mvp_autonomy']={**rules,'price_anchors':anchors}
+    parent.pricing_model={**pricing,'commercial_cells':cells,'managed_offers':managed,
+        'repricing_baselines':repricing_baselines}
     proposal.status='approved';proposal.resolved_at=datetime.utcnow();proposal.resolved_by=str(actor_id)
     await db.flush()
     return {'proposal_id':proposal.id,'status':'approved','published':True,'policy_version':policy.version,
@@ -2955,60 +3054,134 @@ async def approve_all_current_supplier_sources(db,expected_proposals,actor_id):
     return totals
 
 
-def component_price_change_review(previous_offer, current_offer, *, threshold=Decimal('0.05')):
-    """Compare each role's total landed cost with its last approved pace cost."""
-    def source_costs(offer):
-        costs={}
-        for mode, options in (offer.get('component_pace_options') or {}).items():
-            for option in options or []:
-                sources=option.get('sources') or []
-                if not sources:
-                    continue
-                source=sources[0]
-                role=str(option.get('role') or '')
-                if not role:
-                    continue
-                try:
-                    item=Decimal(str(source['item_gbp']))
-                    delivery=Decimal(str(source.get('delivery_gbp') or '0'))
-                    quantity=Decimal(str(option.get('quantity') or 1))
-                except (KeyError,TypeError,ValueError,ArithmeticError):
-                    continue
-                if (not item.is_finite() or not delivery.is_finite() or not quantity.is_finite()
-                        or item<0 or delivery<0 or quantity<=0):
-                    continue
-                costs[(mode,role)]={
-                    'landed_gbp':(item+delivery)*quantity,
-                    'postage_verified':source.get('postage_verified') is True,
-                    'supplier_url':source.get('url'),
-                    'variant_id':option.get('variant_id'),
-                }
-        return costs
+def _repricing_snapshot(offer):
+    offer=offer or {}
+    return {'revision_sha256':offer.get('revision_sha256'),
+        'approved_revision_sha256':offer.get('approved_revision_sha256'),
+        'delivery_products':deepcopy(offer.get('delivery_products') or {}),
+        'component_pace_options':deepcopy(offer.get('component_pace_options') or {})}
 
-    before=source_costs(previous_offer or {})
-    after=source_costs(current_offer or {})
-    changes=[]
-    for key in sorted(before.keys() & after.keys()):
-        old=before[key];new=after[key]
-        if old['landed_gbp']==new['landed_gbp']:
+
+def _baseline_for_repricing(parent, cell_id):
+    pricing=parent.pricing_model or {}
+    return ((pricing.get('repricing_baselines') or {}).get(cell_id)
+        or (pricing.get('managed_offers') or {}).get(cell_id) or {})
+
+
+def _lock_policy_to_offer_prices(policy, offer):
+    if policy is None:return None
+    for mode,quote in (offer.get('delivery_products') or {}).items():
+        price=quote.get('recommended_price_gbp') if isinstance(quote,dict) else None
+        if mode in policy.modes and price is not None:
+            policy.modes[mode].repricing_price_gbp=Decimal(str(price))
+    return policy
+
+
+def _baseline_pace_costs(offer, mode):
+    costs={}
+    pace_options=offer.get('component_pace_options') or {}
+    for option in pace_options.get(mode) or []:
+        sources=option.get('sources') or []
+        if mode=='flexible':
+            fixed=[source for source in sources if str(source.get('listing_type') or '').casefold()
+                in {'buy_it_now','fixed_price','retail','software_download'}]
+            if not fixed:
+                standard=next((row for row in pace_options.get('standard') or []
+                    if row.get('role')==option.get('role') and row.get('variant_id')==option.get('variant_id')),None)
+                fixed=list(standard.get('sources') or []) if standard else []
+            sources=fixed
+        if not sources or not option.get('role'):continue
+        source=sources[0]
+        try:
+            item=Decimal(str(source['item_gbp']))
+            delivery=Decimal(str(source.get('delivery_gbp') or '0'))
+            quantity=Decimal(str(option.get('quantity') or 1))
+        except (KeyError,TypeError,ValueError,ArithmeticError):
             continue
-        mode,role=key
-        verified=old['postage_verified'] and new['postage_verified']
-        movement=(abs(new['landed_gbp']-old['landed_gbp'])/old['landed_gbp']
-            if verified and old['landed_gbp']>0 else Decimal('Infinity'))
-        if not verified or movement>threshold:
-            old_quote=((previous_offer or {}).get('delivery_products') or {}).get(mode) or {}
-            new_quote=((current_offer or {}).get('delivery_products') or {}).get(mode) or {}
-            changes.append({
-                'mode':mode,'role':role,
-                'old_variant_id':old['variant_id'],'new_variant_id':new['variant_id'],
-                'old_supplier_url':old['supplier_url'],'new_supplier_url':new['supplier_url'],
-                'old_landed_gbp':str(old['landed_gbp']),'new_landed_gbp':str(new['landed_gbp']),
-                'change_fraction':None if not verified else str(movement),
-                'review_reason':'landed_cost_evidence_incomplete' if not verified else 'landed_cost_change_over_threshold',
-                'old_build_price_gbp':old_quote.get('recommended_price_gbp'),
-                'new_build_price_gbp':new_quote.get('recommended_price_gbp'),
-            })
+        if not all(value.is_finite() and value>=0 for value in (item,delivery,quantity)) or quantity<=0:continue
+        costs[str(option['role'])]={'landed_gbp':(item+delivery)*quantity,
+            'postage_verified':source.get('postage_verified') is True,
+            'supplier_url':source.get('url'),'variant_id':option.get('variant_id')}
+    return costs
+
+
+def _cumulative_repricing_position(baseline, mode, current_offer, *, threshold=Decimal('0.05')):
+    previous_quote=((baseline.get('delivery_products') or {}).get(mode) or {})
+    previous_price=previous_quote.get('recommended_price_gbp')
+    if previous_price is None:return None
+    try:previous_price=Decimal(str(previous_price))
+    except (TypeError,ValueError,ArithmeticError):return None
+    if not previous_price.is_finite() or previous_price<=0:return None
+    old=_baseline_pace_costs(baseline,mode)
+    new=_baseline_pace_costs(current_offer,mode)
+    roles=set(old)|set(new)
+    if not roles or any(role not in old or role not in new
+            or not old[role]['postage_verified'] or not new[role]['postage_verified'] for role in roles):
+        return {'status':'review_incomplete','required':True,'reason':'landed_cost_evidence_incomplete',
+            'previous_build_price_gbp':str(previous_price),'repricing_price_gbp':str(previous_price),
+            'old_landed_gbp':None,'new_landed_gbp':None,'change_gbp':None,'change_fraction':None,'components':[]}
+    old_total=sum((old[role]['landed_gbp'] for role in roles),Decimal(0))
+    new_total=sum((new[role]['landed_gbp'] for role in roles),Decimal(0))
+    delta=new_total-old_total
+    if old_total<=0:
+        required=True
+        movement=None
+    else:
+        movement=abs(delta)/old_total
+        required=movement>=threshold
+    # Below 5%, the price moves £-for-£ automatically, but the cost baseline
+    # remains frozen until the owner approves the threshold-triggered reprice.
+    target=previous_price+delta
+    component_changes=[{'role':role,'old_landed_gbp':str(old[role]['landed_gbp']),
+        'new_landed_gbp':str(new[role]['landed_gbp']),
+        'change_gbp':str(new[role]['landed_gbp']-old[role]['landed_gbp']),
+        'old_supplier_url':old[role].get('supplier_url'),'new_supplier_url':new[role].get('supplier_url'),
+        'old_variant_id':old[role].get('variant_id'),'new_variant_id':new[role].get('variant_id')}
+        for role in sorted(roles) if old[role]['landed_gbp']!=new[role]['landed_gbp']]
+    return {'status':'approval_required' if required else 'below_threshold',
+        'required':required,'reason':'cumulative_landed_cost_change_at_or_above_threshold' if required else None,
+        'previous_build_price_gbp':str(previous_price),'repricing_price_gbp':str(target),
+        'old_landed_gbp':str(old_total),'new_landed_gbp':str(new_total),
+        'change_gbp':str(delta),'change_fraction':str(movement) if movement is not None else None,
+        'threshold_fraction':str(threshold),'components':component_changes}
+
+
+def component_price_change_review(previous_offer, current_offer, *, threshold=Decimal('0.05')):
+    """Compare cumulative per-pace BOM cost with the last owner-approved repricing."""
+    if not previous_offer:
+        return {'required':False,'threshold_fraction':str(threshold),'changes':[]}
+    if not previous_offer.get('component_pace_options'):
+        old_prices=previous_offer.get('delivery_products') or {}
+        new_prices=(current_offer or {}).get('delivery_products') or {}
+        changes=[{'mode':mode,'review_reason':'repricing_baseline_missing',
+            'old_build_price_gbp':(old_prices.get(mode) or {}).get('recommended_price_gbp'),
+            'new_build_price_gbp':(new_prices.get(mode) or {}).get('recommended_price_gbp'),
+            'old_landed_gbp':None,'new_landed_gbp':None,'change_gbp':None,
+            'change_fraction':None,'threshold_fraction':str(threshold),'components':[]}
+            for mode in ('standard','fast_track','flexible')
+            if (old_prices.get(mode) or {}).get('recommended_price_gbp') is not None
+            and (new_prices.get(mode) or {}).get('recommended_price_gbp') is not None]
+        return {'required':bool(changes),'threshold_fraction':str(threshold),'changes':changes}
+    changes=[]
+    for mode in ('standard','fast_track','flexible'):
+        old_quote=((previous_offer.get('delivery_products') or {}).get(mode) or {})
+        if old_quote.get('recommended_price_gbp') is None:continue
+        old=_baseline_pace_costs(previous_offer,mode)
+        new=_baseline_pace_costs(current_offer or {},mode)
+        roles=set(old)|set(new)
+        if not roles:continue
+        position=_cumulative_repricing_position(previous_offer,mode,current_offer or {},threshold=threshold)
+        if position is None:continue
+        if not position.get('required'):continue
+        changes.append({'mode':mode,'review_reason':position.get('reason'),
+            'old_build_price_gbp':position.get('previous_build_price_gbp'),
+            'new_build_price_gbp':position.get('repricing_price_gbp'),
+            'old_landed_gbp':position.get('old_landed_gbp'),
+            'new_landed_gbp':position.get('new_landed_gbp'),
+            'change_gbp':position.get('change_gbp'),
+            'change_fraction':position.get('change_fraction'),
+            'threshold_fraction':position.get('threshold_fraction'),
+            'components':position.get('components') or []})
     return {'required':bool(changes),'threshold_fraction':str(threshold),'changes':changes}
 
 
@@ -3058,7 +3231,7 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
         offer=await build_cell_offer(db,definition,parent,settings,pools[parent.id],benchmark_index,paid_sales)
         offer=await _stock_replacements(db,offer,parent,pools[parent.id])
         offer=await apply_configured_cell_budget_gate(db,definition,parent,offer)
-        approved_offer=((parent.pricing_model or {}).get('managed_offers') or {}).get(definition['id']) or {}
+        approved_offer=_baseline_for_repricing(parent,definition['id'])
         offer['price_change_review']=component_price_change_review(approved_offer,offer)
         history=(await db.execute(select(PlaybookProposal).where(PlaybookProposal.playbook_id==parent.id,
             PlaybookProposal.action=='UPDATE').order_by(PlaybookProposal.id.desc()))).scalars().all()
@@ -3131,7 +3304,7 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             if offer.get('availability_replacements'):
                 existing.reason='Availability replacement candidate; compatibility, exact source, pricing and publication rules rechecked'
         if (offer.get('price_change_review') or {}).get('required'):
-            existing.reason='Owner review required: landed-cost movement exceeds 5% or cost evidence is incomplete'
+            existing.reason='Owner review required: cumulative landed-cost movement is at or above 5% or cost evidence is incomplete'
         compatibility_proposals[id(offer)]=existing
         offers.append(offer)
     if compatibility_tasks:

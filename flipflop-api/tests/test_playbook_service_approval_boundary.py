@@ -6,6 +6,13 @@ import pytest
 from app.services import catalogue_price_import, playbook_service
 
 
+def _automatic_policy_stub():
+    return SimpleNamespace(
+        enabled_modes=list(playbook_service.MODES),
+        modes={mode: SimpleNamespace(repricing_price_gbp=None) for mode in playbook_service.MODES},
+    )
+
+
 def test_cell_budget_gate_disables_only_paces_over_the_ceiling():
     offer={"tier":"Budget","blockers":[],"delivery_products":{
         "fast_track":{"available":True,"recommended_price_gbp":"1325.00"},
@@ -112,7 +119,7 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
     monkeypatch.setattr(playbook_service, "assemble_components", lambda *_args, **_kwargs: (parts, []))
     monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
     monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
-    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: SimpleNamespace(enabled_modes=playbook_service.MODES))
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: _automatic_policy_stub())
     monkeypatch.setattr(
         playbook_service,
         "component_delivery_eligibility",
@@ -157,6 +164,7 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
     settings = SimpleNamespace()
 
     empty_db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalar_one_or_none=lambda: None,
         scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(
         empty_db, definition, parent, settings, [], benchmark_index={}
@@ -229,7 +237,7 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
 
     def policy(*_args):
-        return SimpleNamespace(modes={mode: object() for mode in playbook_service.MODES})
+        return _automatic_policy_stub()
 
     monkeypatch.setattr(playbook_service, "automatic_policy", policy)
     monkeypatch.setattr(playbook_service, "component_delivery_eligibility", lambda part, _policy: {
@@ -272,6 +280,7 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     definition = {"id": "TEST-DELIVERY", "segment": "Gaming", "tier": "Budget", "name": "Test build",
         "components": {"cpu": "AMD Ryzen 5 5600", "gpu": "NVIDIA GeForce RTX 4060"}}
     empty_db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalar_one_or_none=lambda: None,
         scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(empty_db, definition,
         SimpleNamespace(id=7, profit_strategy={}, pricing_model={}), SimpleNamespace(), candidates, benchmark_index={})
@@ -309,8 +318,7 @@ async def test_unverified_windows_remains_an_os_choice_without_blocking_build_pu
     monkeypatch.setattr(playbook_service, "assemble_components", lambda *_args, **_kwargs: (parts, []))
     monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
     monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
-    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: SimpleNamespace(
-        enabled_modes=playbook_service.MODES))
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: _automatic_policy_stub())
     monkeypatch.setattr(playbook_service, "component_delivery_eligibility", lambda *_args: {
         mode: True for mode in playbook_service.MODES
     })
@@ -333,6 +341,7 @@ async def test_unverified_windows_remains_an_os_choice_without_blocking_build_pu
         "components": {"cpu": "CPU product", "gpu": "GPU product", "os": "Windows licence"},
     }
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalar_one_or_none=lambda: None,
         scalars=lambda: SimpleNamespace(all=lambda: []))))
     offer = await playbook_service.build_cell_offer(
         db, definition, SimpleNamespace(id=7, profit_strategy={}, pricing_model={}),
@@ -697,19 +706,20 @@ async def test_queued_rebuild_does_not_cancel_an_active_supplier_refresh(monkeyp
 def _price_review_offer(item_gbp, *, url='https://supplier.example/cpu', postage_verified=True):
     pace_options={mode:[{'role':'cpu','variant_id':7,'sources':[{
         'url':url,'item_gbp':str(item_gbp),'delivery_gbp':'0.00',
-        'postage_verified':postage_verified,
+        'listing_type':'retail','postage_verified':postage_verified,
     }]}] for mode in ('standard','fast_track','flexible')}
     delivery_products={mode:{'recommended_price_gbp':'500.00'}
         for mode in ('standard','fast_track','flexible')}
     return {'component_pace_options':pace_options,'delivery_products':delivery_products}
 
 
-def test_landed_cost_change_at_five_percent_does_not_require_review():
+def test_landed_cost_change_at_five_percent_requires_review_and_passes_pounds_through():
     before=_price_review_offer('100.00')
     current=_price_review_offer('105.00')
     result=playbook_service.component_price_change_review(before,current)
-    assert result['required'] is False
-    assert result['changes']==[]
+    assert result['required'] is True
+    assert {row['new_build_price_gbp'] for row in result['changes']}=={'505.00'}
+    assert all(row['change_gbp']=='5.00' for row in result['changes'])
 
 
 def test_landed_cost_change_over_five_percent_requires_review_for_each_pace():
@@ -718,8 +728,8 @@ def test_landed_cost_change_over_five_percent_requires_review_for_each_pace():
     result=playbook_service.component_price_change_review(before,current)
     assert result['required'] is True
     assert {row['mode'] for row in result['changes']}=={'standard','fast_track','flexible'}
-    assert all(row['review_reason']=='landed_cost_change_over_threshold' for row in result['changes'])
-    assert all(row['old_build_price_gbp']=='500.00' and row['new_build_price_gbp']=='500.00'
+    assert all(row['review_reason']=='cumulative_landed_cost_change_at_or_above_threshold' for row in result['changes'])
+    assert all(row['old_build_price_gbp']=='500.00' and row['new_build_price_gbp']=='505.01'
         for row in result['changes'])
 
 

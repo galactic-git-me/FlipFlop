@@ -395,7 +395,7 @@ async def maintain_offers(db, parents, offers):
             continue
         reason = publication_limit_reason(parent, definitions_by_id[cell_id], offer)
         if (offer.get('price_change_review') or {}).get('required'):
-            reason = 'A component landed-cost movement over 5% or incomplete postage evidence needs owner review'
+            reason = 'A cumulative component landed-cost movement at or above 5% or incomplete postage evidence needs owner review'
         if was_published_before and not mvp_enabled(parent):
             # Replacement automation has a distinct bounded ceiling and price
             # movement rule; it never opts into new-cell initial publication.
@@ -415,7 +415,7 @@ async def maintain_offers(db, parents, offers):
             except (KeyError, TypeError, ValueError, InvalidOperation):
                 reason = 'Prior replacement price or budget guardrails are unavailable'
         if (offer.get('price_change_review') or {}).get('required'):
-            reason = 'A component landed-cost movement over 5% or incomplete postage evidence needs owner review'
+            reason = 'A cumulative component landed-cost movement at or above 5% or incomplete postage evidence needs owner review'
         if offer["blockers"] or reason:
             exceptions.append({"cell_id":cell_id, "reason":reason or offer["blockers"][0]})
             continue

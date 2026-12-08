@@ -262,81 +262,77 @@ def _dedupe_products(values):
     return result
 
 
+def _nearest_rank_percentile(values, percentile):
+    ordered=sorted(values)
+    if not ordered:return None
+    index=max(0,min(len(ordered)-1,(len(ordered)*percentile+99)//100-1))
+    return ordered[index]
+
+
 def tier_order(values, role, tier, preferred='', workload='', performance_baseline=None):
-    """Order candidates after authored segment and compatibility filters run."""
+    """Choose a near-rank price percentile after segment/compatibility filters."""
     rows=list(values)
     if not rows:return rows
     if tier not in {'Budget','Mid-range','High-end'}:return rows
-    hardware_roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','case','psu','cooling'}
+    if role=='case':return rows
+    hardware_roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','psu','cooling'}
     if role not in hardware_roles:
         return [{**row,'_selection_trace':{'status':'not_tiered','tier':tier,'role':role,
-            'rule':'authored software/licence requirement; hardware price-tier sorting not applied',
+            'rule':'non-price-tiered requirement; hardware price-tier sorting not applied',
             'eligible_candidate_count':len(rows),'tier_order_position':position}}
             for position,row in enumerate(rows,1)]
     available=[row for row in rows if _has_current_supplier(row)]
     if available:rows=available
     rows=_dedupe_products(rows)
-    priced=[row for row in rows if _landed_cost(row) is not None]
-    if tier in {'Budget','Mid-range'}:
-        rows=priced
-        if not rows:return []
-    median=None
-    if priced:
-        costs=sorted(_landed_cost(row) for row in priced)
-        median=(costs[(len(costs)-1)//2]+costs[len(costs)//2])/2
-    if tier=='Budget':
-        ordered=sorted(rows,key=lambda row:(
-            *_availability_key(row),_landed_cost(row) is None,
-            _landed_cost(row) if _landed_cost(row) is not None else Decimal('Infinity'),
-            _demand_tie_key(row),row.get('rank') or 100000,row.get('variant_id') or 0))
-        rule='lowest verified landed cost; fresh source and demand evidence break ties'
-    elif tier=='Mid-range' and priced:
-        ordered=sorted(rows,key=lambda row:(
-            *_availability_key(row),_landed_cost(row) is None,
-            abs(_landed_cost(row)-median) if _landed_cost(row) is not None else Decimal('Infinity'),
-            _demand_tie_key(row),row.get('rank') or 100000,row.get('variant_id') or 0))
-        rule='landed cost nearest the median of the segment-fit eligible pool; demand evidence breaks ties'
-    elif tier=='High-end':
-        baseline=performance_baseline or {}
-        metric=baseline.get('metric')
-        benchmark_source=baseline.get('benchmark_source')
-        if role in {'cpu','gpu'}:
-            if not metric or not benchmark_source:return []
-            rows=[row for row in rows if
+    baseline=performance_baseline or {}
+    metric=baseline.get('metric')
+    benchmark_source=baseline.get('benchmark_source')
+    benchmark_floor=None
+    if role in {'cpu','gpu'} and metric and benchmark_source:
+        benchmark_floor=_money(baseline.get(metric))
+    if tier=='High-end' and role in {'cpu','gpu'} and benchmark_floor is None:return []
+    if role in {'cpu','gpu'} and metric and benchmark_source and benchmark_floor is not None:
+        rows=[row for row in rows if
                 (row.get('performance_evidence') or {}).get('benchmark_source')==benchmark_source
                 and (_money((row.get('performance_evidence') or {}).get('confidence_score')) or Decimal(0))>=Decimal('0.8')
-                and isinstance((row.get('performance_evidence') or {}).get(metric),(int,float))]
-            if not rows:return []
-        ordered=sorted(rows,key=lambda row:(
-            *_availability_key(row),tuple(-value for value in _capability_key(row,role,workload,metric)),
-            _demand_tie_key(row),_landed_cost(row) if _landed_cost(row) is not None else Decimal('Infinity'),
-            row.get('rank') or 100000,row.get('variant_id') or 0))
-        rule='best evidenced performance or capability fit; demand evidence breaks ties'
-    else:
-        ordered=rows
-        rule='existing segment-fit candidate order; no comparable price pool'
+                and _money((row.get('performance_evidence') or {}).get(metric)) is not None
+                and _money((row.get('performance_evidence') or {}).get(metric))>=benchmark_floor]
+    priced=[row for row in rows if _landed_cost(row) is not None]
+    if not priced:return []
+    rows=priced
+    costs=[_landed_cost(row) for row in rows]
+    median=_nearest_rank_percentile(costs,50)
+    percentile={'Budget':10,'Mid-range':50,'High-end':90}[tier]
+    target=_nearest_rank_percentile(costs,percentile)
+    ranked_costs=sorted(costs)
+    rule=f'{percentile}th percentile of verified landed prices among distinct segment-fit products; demand evidence breaks equal-price ties'
+    ordered=sorted(rows,key=lambda row:(
+        *_availability_key(row),abs(_landed_cost(row)-target),
+        _demand_tie_key(row),row.get('rank') or 100000,row.get('variant_id') or 0))
     annotated=[]
     for position,row in enumerate(ordered,1):
         perf=row.get('performance_evidence') or {}
-        perf_metric=(performance_baseline or {}).get('metric') if role in {'cpu','gpu'} and tier=='High-end' else None
+        perf_metric=metric if role in {'cpu','gpu'} and tier=='High-end' else None
         if not perf_metric or not isinstance(perf.get(perf_metric),(int,float)):
             perf_metric=next((key for key in ('gaming_score','workstation_score','overall_score')
                 if isinstance(perf.get(key),(int,float))),None)
         evidence=row.get('demand_evidence') or {}
+        price=_landed_cost(row)
         annotated.append({**row,'_selection_trace':{
             'status':'ranked','tier':tier,'rule':rule,'role':role,
             'eligible_candidate_count':len(ordered),'tier_order_position':position,
-            'selected_landed_cost_gbp':str(_landed_cost(row)) if _landed_cost(row) is not None else None,
+            'selected_landed_cost_gbp':str(price),
+            'target_price_percentile':percentile,'target_price_gbp':str(target),
+            'selected_price_rank_percentile':round(100*ranked_costs.index(price)/max(len(ranked_costs)-1,1),1),
             'eligible_price_median_gbp':str(median) if median is not None else None,
             'authored_segment_specification':preferred or None,
             'workload':workload or None,
             'performance_metric':perf_metric,
-            'performance_used_for_selection':tier=='High-end' and role in {'cpu','gpu'},
-            'capability_used_for_selection':tier=='High-end',
+            'performance_used_as_segment_floor':benchmark_floor is not None and role in {'cpu','gpu'},
+            'performance_used_for_selection':False,
+            'capability_key':list(_capability_key(row,role,workload,metric)),
             'performance_value':perf.get(perf_metric) if perf_metric else None,
             'performance_source':perf.get('benchmark_source') if perf_metric else None,
-            'capability_key':list(_capability_key(row,role,workload,
-                (performance_baseline or {}).get('metric'))),
             'demand_tie_break':'eBay sampled CPK-matched sold count, Amazon rank/reviews and exact CPU/GPU Steam share; Google Trends remains segment context',
             'demand_evidence':evidence,
         }})

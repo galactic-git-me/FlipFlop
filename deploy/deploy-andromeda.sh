@@ -167,11 +167,38 @@ log "Building production API, Gem Radar, and admin"
 # Starting the legacy compose storefront would contend for its live port 3020.
 docker compose -f "$COMPOSE_FILE" build api gemradar-worker admin
 
+STACK_QUIESCED=0
+restore_quiesced_services() {
+  local deploy_status=$?
+  trap - EXIT
+  if [[ "$STACK_QUIESCED" == "1" ]]; then
+    log "Deployment exited before replacing the production stack; restarting the existing API and Gem Radar worker containers."
+    if ! docker compose -f "$COMPOSE_FILE" start api gemradar-worker; then
+      log "Could not restart the existing API and Gem Radar worker containers."
+      [[ "$deploy_status" -ne 0 ]] || deploy_status=1
+    fi
+  fi
+  exit "$deploy_status"
+}
+trap restore_quiesced_services EXIT
+
+log "Stopping production database clients so in-flight jobs release transactions before migration"
+STACK_QUIESCED=1
+docker compose -f "$COMPOSE_FILE" stop api gemradar-worker
+
+open_transactions="$(docker compose -f "$COMPOSE_FILE" exec -T postgres psql -U flipper -d pcflipper -At -c \
+  'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL;')"
+if [[ ! "$open_transactions" =~ ^0$ ]]; then
+  log "Refusing migration because $open_transactions production database transaction(s) remain open after stopping the application clients."
+  exit 1
+fi
+
 log "Applying database migrations"
 docker compose -f "$COMPOSE_FILE" run --rm api alembic -x reconcile_existing=true upgrade head
 
 log "Starting production stack"
 docker compose -f "$COMPOSE_FILE" up -d api gemradar-worker admin
+STACK_QUIESCED=0
 
 healthy=0
 running_sha=""

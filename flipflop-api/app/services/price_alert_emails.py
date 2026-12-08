@@ -27,6 +27,8 @@ async def send_price_alert_email(
     db: AsyncSession,
     alert: PriceAlert,
     current_price: Money,
+    *,
+    release_db_connection_before_send: bool = False,
 ) -> bool:
     """
     Send price drop notification email to user.
@@ -38,6 +40,10 @@ async def send_price_alert_email(
 
     Returns:
         True if email sent or suppressed by flag, False on error
+
+    ``release_db_connection_before_send`` is for the durable outbox worker,
+    which has already committed its claim and can safely end any short lookup
+    transaction before awaiting the external email provider.
     """
     # Check if email feature is enabled
     if not is_enabled(FeatureFlags.PRICE_ALERTS_EMAIL_ENABLED):
@@ -103,6 +109,9 @@ async def send_price_alert_email(
             </body>
         </html>
         """
+
+        if release_db_connection_before_send and db.in_transaction():
+            await db.commit()
 
         # Send email
         sent = await send_email_async(

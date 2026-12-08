@@ -21,7 +21,7 @@ class ProposalDeliveryTests(unittest.IsolatedAsyncioTestCase):
             'engineering': {}}
             for i, role in enumerate(roles, 1)}
         policy = SimpleNamespace(enabled_modes=list(service.MODES),
-            modes={mode: object() for mode in service.MODES})
+            modes={mode: SimpleNamespace(repricing_price_gbp=None) for mode in service.MODES})
         assessments = {mode: ({'offerable': False, 'reason': 'No eligible source for '+mode}
             if mode in unavailable else {'offerable': True, 'price_gbp': '100.00',
                 'contribution_gbp': '20.00', 'true_cost_gbp': '80.00',
@@ -46,6 +46,7 @@ class ProposalDeliveryTests(unittest.IsolatedAsyncioTestCase):
             'name': 'Test build', 'components': {'cpu': 'CPU product', 'gpu': 'GPU product'}}
         parent = SimpleNamespace(id=7, profit_strategy={}, pricing_model={})
         db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+            scalar_one_or_none=lambda: None,
             scalars=lambda: SimpleNamespace(all=lambda: []))))
         with ExitStack() as stack:
             for name, value in patches.items():

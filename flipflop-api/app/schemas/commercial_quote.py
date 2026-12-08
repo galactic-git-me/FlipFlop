@@ -32,6 +32,7 @@ class ModePolicy(StrictModel):
     costs: OperatingCosts
     minimum_contribution_gbp: Money
     minimum_margin_fraction: Annotated[Decimal, Field(ge=Decimal("0.10"), lt=1, allow_inf_nan=False)]
+    repricing_price_gbp: Money | None = None
     premium_gbp: Money
     # Includes queue, assembly, QA and packing, after the slowest part arrives.
     workshop_working_days: int = Field(ge=1, le=60)
