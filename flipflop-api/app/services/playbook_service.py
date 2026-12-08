@@ -2308,7 +2308,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         _candidate_performance(candidate['role'],candidate['title'],benchmark_index or {}),
         'cell_paid_orders_90d':cell_sales.get(candidate['variant_id'],0),
         'all_cell_paid_orders_90d':all_sales.get(candidate['variant_id'],0)} for candidate in candidates]
-    from app.services.playbook_selection import load_demand_evidence, _landed_cost
+    from app.services.playbook_selection import load_demand_evidence, _landed_cost, _has_current_supplier
     try:
         demand_snapshot=await load_demand_evidence(db,candidates,definition)
     except Exception as exc:
