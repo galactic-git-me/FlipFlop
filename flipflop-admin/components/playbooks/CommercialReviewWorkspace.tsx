@@ -675,6 +675,33 @@ export default function CommercialReviewWorkspace({
                         </ul>
                       </section>
                     )}
+                    {offer.price_change_review?.required && (
+                      <section
+                        aria-label="Cumulative repricing approval"
+                        className="rounded border border-rose-700/70 bg-rose-950/20 p-4"
+                      >
+                        <h3 className="font-semibold text-rose-200">
+                          Owner approval required: cumulative component-cost change
+                        </h3>
+                        <p className="mt-1 text-sm text-slate-300">
+                          The supplier-cost change is measured against the last approved repricing. Each proposed build-price change passes through the same pound amount; existing margin and market checks still apply.
+                        </p>
+                        <ul className="mt-3 space-y-2 text-sm">
+                          {offer.price_change_review.changes.map((change) => (
+                            <li key={change.mode}>
+                              <strong className="capitalize">{change.mode.replace(/_/g, " ")}</strong>: component cost {money(change.old_landed_gbp)} → {money(change.new_landed_gbp)} ({money(change.change_gbp)}); cumulative movement {change.change_fraction != null ? `${(Number(change.change_fraction) * 100).toFixed(1)}%` : "not calculable"}. Build price {money(change.old_build_price_gbp)} → {money(change.new_build_price_gbp)}.
+                              {change.components.length > 0 && (
+                                <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-400">
+                                  {change.components.map((component) => (
+                                    <li key={component.role}>{component.role}: {money(component.old_landed_gbp)} → {money(component.new_landed_gbp)} ({money(component.change_gbp)})</li>
+                                  ))}
+                                </ul>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
                     {offer.blockers.length > 0 && (
                       <section
                         aria-label="Service work remaining"
@@ -913,6 +940,11 @@ export default function CommercialReviewWorkspace({
                         {offer.upsells.length} alternatives)
                       </summary>
                       <ul className="mt-3 space-y-2 text-sm">
+                        {offer.case_choices.map((caseOption) => (
+                          <li key={`case:${caseOption.variant_id}`} className="rounded border border-slate-800 p-3">
+                            <strong>Case: </strong>{caseOption.title}{caseOption.is_default ? " · default for this build" : " · compatible alternative"} · landed cost {money(caseOption.landed_gbp)} · landed-cost change {money(caseOption.landed_cost_delta_gbp)}
+                          </li>
+                        ))}
                         {offer.upsells.map((item) => (
                           <li
                             key={`${item.role}:${item.component.variant_id}`}
