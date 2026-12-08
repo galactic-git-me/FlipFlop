@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 import re
 
-from sqlalchemy import bindparam, select, text
+from sqlalchemy import String, bindparam, select, text
 from app.gem_radar.identity import is_full_system_listing
 
 
@@ -303,6 +303,16 @@ def _apply_exact_product_page_capture(row, listing, preview):
     return updated
 
 
+def _canonical_listing_urls_query(listing_ids):
+    """Bind canonical Listing.external_id values as text, including empty lists."""
+    query = text('''
+      SELECT external_id,url
+      FROM listings
+      WHERE external_id IN :ids AND status='active' AND url IS NOT NULL
+    ''').bindparams(bindparam('ids', expanding=True, type_=String()))
+    return query, {'ids': [str(listing_id) for listing_id in listing_ids]}
+
+
 async def stored_offers(db, cpks):
     """Latest capture per listing, never an old low price from that listing's history."""
     if 'simple_playbook_supplier_offers' not in db.info:
@@ -344,12 +354,8 @@ async def stored_offers(db, cpks):
         # observation's evidence JSON. Recover that URL for the link only;
         # recorded_offer still marks the capture unverified and stock unknown
         # unless a product-page capture provides those facts.
-        canonical_query=text('''
-          SELECT external_id,url
-          FROM listings
-          WHERE external_id IN :ids AND status='active' AND url IS NOT NULL
-        ''').bindparams(bindparam('ids', expanding=True))
-        canonical=(await db.execute(canonical_query,{'ids':missing})).all()
+        canonical_query, canonical_params = _canonical_listing_urls_query(missing)
+        canonical=(await db.execute(canonical_query,canonical_params)).all()
         canonical_urls={listing_id:url for listing_id,url in canonical
             if urlsplit(url).hostname in UK_HOSTS}
         for row in rows:
