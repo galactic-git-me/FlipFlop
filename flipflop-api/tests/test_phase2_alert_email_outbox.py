@@ -25,8 +25,9 @@ def outbox_event(**overrides):
 
 def fake_session(event, alert):
     db = MagicMock()
-    db.execute = AsyncMock()
-    db.execute.return_value.scalars.return_value.all.return_value = [event]
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = [event]
+    db.execute = AsyncMock(return_value=result)
     db.get = AsyncMock(side_effect=[alert, event])
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
@@ -80,6 +81,8 @@ async def test_failed_delivery_remains_retryable_with_backoff(monkeypatch):
 @pytest.mark.asyncio
 async def test_email_kill_switch_leaves_outbox_untouched(monkeypatch):
     db = MagicMock()
+    db.execute = AsyncMock()
+    db.commit = AsyncMock()
     monkeypatch.setattr("app.gem_radar.phase2_runner.is_enabled", lambda _flag: False)
 
     assert await dispatch_pending_component_alert_emails(db) == 0
