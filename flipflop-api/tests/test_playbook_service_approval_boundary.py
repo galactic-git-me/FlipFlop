@@ -6,6 +6,13 @@ import pytest
 from app.services import catalogue_price_import, playbook_service
 
 
+def _automatic_policy_stub():
+    return SimpleNamespace(
+        enabled_modes=list(playbook_service.MODES),
+        modes={mode: SimpleNamespace(repricing_price_gbp=None) for mode in playbook_service.MODES},
+    )
+
+
 def test_cell_budget_gate_disables_only_paces_over_the_ceiling():
     offer={"tier":"Budget","blockers":[],"delivery_products":{
         "fast_track":{"available":True,"recommended_price_gbp":"1325.00"},
@@ -112,7 +119,7 @@ async def test_build_offer_assesses_approved_evidence_without_importing_supplier
     monkeypatch.setattr(playbook_service, "assemble_components", lambda *_args, **_kwargs: (parts, []))
     monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
     monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
-    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: SimpleNamespace(enabled_modes=playbook_service.MODES))
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: _automatic_policy_stub())
     monkeypatch.setattr(
         playbook_service,
         "component_delivery_eligibility",
@@ -230,7 +237,7 @@ async def test_build_offer_selects_standard_eligible_benchmark_qualified_shared_
     monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
 
     def policy(*_args):
-        return SimpleNamespace(modes={mode: object() for mode in playbook_service.MODES})
+        return _automatic_policy_stub()
 
     monkeypatch.setattr(playbook_service, "automatic_policy", policy)
     monkeypatch.setattr(playbook_service, "component_delivery_eligibility", lambda part, _policy: {
@@ -311,8 +318,7 @@ async def test_unverified_windows_remains_an_os_choice_without_blocking_build_pu
     monkeypatch.setattr(playbook_service, "assemble_components", lambda *_args, **_kwargs: (parts, []))
     monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
     monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
-    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: SimpleNamespace(
-        enabled_modes=playbook_service.MODES))
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: _automatic_policy_stub())
     monkeypatch.setattr(playbook_service, "component_delivery_eligibility", lambda *_args: {
         mode: True for mode in playbook_service.MODES
     })

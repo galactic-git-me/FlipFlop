@@ -21,7 +21,7 @@ class ProposalDeliveryTests(unittest.IsolatedAsyncioTestCase):
             'engineering': {}}
             for i, role in enumerate(roles, 1)}
         policy = SimpleNamespace(enabled_modes=list(service.MODES),
-            modes={mode: object() for mode in service.MODES})
+            modes={mode: SimpleNamespace(repricing_price_gbp=None) for mode in service.MODES})
         assessments = {mode: ({'offerable': False, 'reason': 'No eligible source for '+mode}
             if mode in unavailable else {'offerable': True, 'price_gbp': '100.00',
                 'contribution_gbp': '20.00', 'true_cost_gbp': '80.00',
