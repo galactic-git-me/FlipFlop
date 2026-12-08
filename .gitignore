@@ -87,3 +87,14 @@ docs/playbook/specifications/2026-10-22/release/reconstructed-readiness-*.json
 
 **/.next/
 /meshy-v2-migration/
+
+# Local browser artifacts and generated runtime state
+**/.playwright-cli/
+**/playwright-report/
+**/test-results/
+**/.ebay-profile*/
+**/ebay_playwright_state.json
+**/ebay_*_token_cache.json
+**/ai_generated_builds.json
+**/ram_watch_seen.json
+**/scheduler_state.json
