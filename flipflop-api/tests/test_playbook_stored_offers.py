@@ -3,8 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import String
+from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
 
 from app.services.playbook_stored_offers import (
+    _canonical_listing_urls_query,
     _apply_exact_product_page_capture,
     recorded_offer,
     suggested_offer,
@@ -50,6 +53,19 @@ def _offer(url, item, observed_at):
         'commercial_capture_verified': True,
         'postage_verified': False,
     }
+
+
+@pytest.mark.parametrize(('listing_ids', 'expected_values'), [([], {}), ([12345], {'ids_1': '12345'})])
+def test_canonical_listing_url_lookup_binds_external_ids_as_text(listing_ids, expected_values):
+    query, params = _canonical_listing_urls_query(listing_ids)
+    compiled = query.params(**params).compile(
+        dialect=PGDialect_asyncpg(), compile_kwargs={'render_postcompile': True}
+    )
+
+    assert isinstance(query._bindparams['ids'].type, String)
+    assert compiled.params == expected_values
+    if not listing_ids:
+        assert 'CAST(NULL AS VARCHAR)' in str(compiled)
 
 
 @pytest.mark.parametrize(('supplier', 'url'), [
