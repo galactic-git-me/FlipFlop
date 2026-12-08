@@ -24,9 +24,13 @@ async def test_build_cell_offer_checks_supplier_for_case_choices_without_name_er
     monkeypatch.setattr("app.services.playbook_service._distinct_storage_devices", lambda _parts: True)
     monkeypatch.setattr("app.services.playbook_service._stock_replacements", AsyncMock(side_effect=lambda _db, offer, _parent, _candidates: offer))
 
+    case = SimpleNamespace(id=2, status="active", form_factor="atx", max_gpu_length_mm=None,
+        max_cooler_height_mm=None, radiator_support={})
+
     def execute(statement):
         sql = str(statement).lower()
-        result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+        rows = [case] if "case_catalogue" in sql else []
+        result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
         result.scalar_one_or_none = lambda: None
         return result
     db = SimpleNamespace(execute=AsyncMock(side_effect=execute), add=lambda _row: None)
