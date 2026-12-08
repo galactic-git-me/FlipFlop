@@ -6,6 +6,60 @@ import pytest
 from app.services import catalogue_price_import, playbook_service
 
 
+@pytest.mark.asyncio
+async def test_build_cell_offer_checks_supplier_for_case_choices_without_name_error(monkeypatch):
+    monkeypatch.setattr(playbook_service, "required_roles", lambda _definition: ("cpu", "motherboard", "ram", "gpu"))
+    monkeypatch.setattr(playbook_service, "required_parts", lambda _definition: ("cpu", "motherboard", "ram", "gpu", "case"))
+    monkeypatch.setattr(playbook_service, "_performance_context", lambda *_args: {})
+    monkeypatch.setattr(playbook_service, "_candidate_performance", lambda *_args: None)
+    monkeypatch.setattr(playbook_service, "_evaluate_playbook_fit", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(playbook_service, "automatic_policy", lambda *_args: None)
+    monkeypatch.setattr("app.services.playbook_planning_checks.wireless_extra_required", lambda *_args: [])
+    from app.services import playbook_selection
+    monkeypatch.setattr(playbook_selection, "_has_current_supplier", lambda *_args: True)
+    monkeypatch.setattr(playbook_service, "_stock_replacements", AsyncMock(return_value=[]))
+    monkeypatch.setattr("app.services.playbook_service._candidate_key", lambda *_args: (0,))
+    monkeypatch.setattr("app.services.playbook_service._store_supplier_arrival_default", lambda _part: None)
+    monkeypatch.setattr("app.services.playbook_service._current_suggested_supplier_source", lambda _part: None)
+    monkeypatch.setattr("app.services.playbook_service._distinct_storage_devices", lambda _parts: True)
+    monkeypatch.setattr("app.services.playbook_service._stock_replacements", AsyncMock(side_effect=lambda _db, offer, _parent, _candidates: offer))
+
+    def execute(statement):
+        sql = str(statement).lower()
+        result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+        result.scalar_one_or_none = lambda: None
+        return result
+    db = SimpleNamespace(execute=AsyncMock(side_effect=execute), add=lambda _row: None)
+    definition = {"id": "CASE-SELECTION", "segment": "Gaming", "tier": "Budget",
+        "name": "Test build", "components": {"cpu": "Ryzen 5 5600", "gpu": "RTX 4060",
+            "motherboard": "Test ATX motherboard", "ram": "32GB DDR4", "case": "Test ATX PC case"}}
+    candidates = [
+        {"role": "cpu", "variant_id": 1, "title": "AMD Ryzen 5 5600 Processor",
+            "engineering": {"reviewed": True}, "manufacturer_facts": {"reviewed": True, "socket": "AM4"},
+            "catalogue_approved": True},
+        {"role": "motherboard", "variant_id": 10, "title": "Test ATX motherboard",
+            "engineering": {"reviewed": True, "form_factor": "atx"},
+            "manufacturer_facts": {"reviewed": True, "socket": "AM4"}, "catalogue_approved": True},
+        {"role": "ram", "variant_id": 11, "title": "32GB DDR4 RAM",
+            "engineering": {"reviewed": True}, "catalogue_approved": True},
+        {"role": "gpu", "variant_id": 12, "title": "NVIDIA GeForce RTX 4060",
+            "engineering": {"reviewed": True}, "catalogue_approved": True},
+        {"role": "case", "variant_id": 20, "title": "Test ATX PC case", "case_catalogue_id": 2,
+            "source_url": "https://supplier.example/case", "listing_id": 22,
+            "source_observation": {"fresh": True, "active_listing": True, "stock_status": "available",
+                "postage_verified": True, "delivery_gbp": "0.00"},
+            "listing_price_gbp": "50.00", "source_price_verified": True,
+            "catalogue_approved": True},
+    ]
+
+    offer = await playbook_service.build_cell_offer(db, definition,
+        SimpleNamespace(id=7, profit_strategy={}, pricing_model={}), SimpleNamespace(), candidates, benchmark_index={})
+
+    assert offer["blockers"]
+    assert any("No fully verified compatible catalogue combination" in blocker
+        for blocker in offer["blockers"])
+
+
 def _automatic_policy_stub():
     return SimpleNamespace(
         enabled_modes=list(playbook_service.MODES),
