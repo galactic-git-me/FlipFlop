@@ -26,11 +26,12 @@ from app.models.listing import Listing
 from app.models.playbook import Playbook
 from app.services.component_manual_library import normalize_manual_key, matching_manuals
 from app.services.component_research_search import discover_component_sources
+from app.services.runtime_state import runtime_state_path
 
 _MAX_PDF_BYTES = 25_000_000
 _RETRY_DAYS = 30
 _MANUAL_ROOT = Path(__file__).resolve().parents[2] / "data" / "getting-ready-packages" / "manual-library"
-_STATE_PATH = Path(__file__).resolve().parents[2] / "data" / "component-manual-discovery.json"
+_STATE_PATH = runtime_state_path("component-manual-discovery.json")
 _LOCK = asyncio.Lock()
 _MANUAL_WORDS = re.compile(r"manual|user[\s_-]?guide|instruction|quick[\s_-]?start", re.I)
 

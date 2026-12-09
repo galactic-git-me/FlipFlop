@@ -84,21 +84,41 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     if (-not $runtimeIsRegistered) { throw "Runtime path exists but is not a registered worktree; refusing to modify it: $runtime" }
-    $runtimeStatePaths = @(
+    $legacyRuntimeStatePaths = @(
         'flipflop-api/data/component-manual-discovery.json'
         'flipflop-api/data/ai_generated_builds.json'
     )
+    $runtimeStatePaths = @(
+        'flipflop-api/data/runtime-state/component-manual-discovery.json'
+        'flipflop-api/data/runtime-state/ai_generated_builds.json'
+    )
+    $runtimeStateDirectory = Join-Path $runtime 'flipflop-api\data\runtime-state'
     $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
     $unexpectedRuntimeChanges = @()
-    $changedRuntimeStatePaths = @()
     $matchingTargetSourcePaths = @()
+    $needsRuntimeStateMigration = $false
+    foreach ($legacyPath in $legacyRuntimeStatePaths) {
+        $legacyFile = Join-Path $runtime ($legacyPath.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $legacyFile -PathType Leaf)) { continue }
+        $runtimeFile = Join-Path $runtimeStateDirectory (Split-Path -Leaf $legacyFile)
+        & git -C $runtime cat-file -e "${ExpectedCommit}:$legacyPath" 2>$null
+        if ($LASTEXITCODE -ne 0) { $needsRuntimeStateMigration = $true }
+        if (-not (Test-Path -LiteralPath $runtimeFile -PathType Leaf)) {
+            $needsRuntimeStateMigration = $true
+        } elseif ((Get-FileHash -LiteralPath $legacyFile).Hash -cne (Get-FileHash -LiteralPath $runtimeFile).Hash) {
+            throw "Both legacy and migrated DEV state exist with different contents; preserving both and refusing deployment: $legacyFile"
+        }
+    }
     foreach ($entry in ($runtimeStatus -split "`r?`n")) {
         if ([string]::IsNullOrWhiteSpace($entry)) { continue }
         if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
         $changeCode = $entry.Substring(0, 2)
         $changePath = $entry.Substring(3).Trim('"')
-        if ($runtimeStatePaths -ccontains $changePath -and $changeCode -ceq ' M') {
-            $changedRuntimeStatePaths += $changePath
+        $normalizedChangePath = $changePath.Replace('\', '/')
+        if ($changeCode -ceq '??' -and $runtimeStatePaths -ccontains $normalizedChangePath) {
+            continue
+        }
+        if ($legacyRuntimeStatePaths -ccontains $normalizedChangePath -and $changeCode -ceq ' M') {
             continue
         }
         if ($changeCode -ceq ' M') {
@@ -127,18 +147,42 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         throw "DEV runtime worktree has local changes; preserving them and refusing deployment: $runtime"
     }
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
-    foreach ($runtimeStatePath in $changedRuntimeStatePaths) {
-        $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
-        $targetStateBlob = Invoke-Git @('rev-parse', "$($ExpectedCommit):$runtimeStatePath") $runtime
-        if ($currentStateBlob -cne $targetStateBlob) {
-            throw "DEV runtime cache '$runtimeStatePath' has local changes and the target commit changes its source blob; preserving the cache and refusing deployment."
+    & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
+    if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
+
+    if ($needsRuntimeStateMigration) {
+        $env:FLIPFLOP_WORKTREE_REPO = $runtime
+        $env:FLIPFLOP_DEV_ADMIN_PORT = [string]$adminPort
+        $env:FLIPFLOP_DEV_STOREFRONT_PORT = [string]$storefrontPort
+        $stopLauncher = Join-Path $PSScriptRoot 'start-all-servers.ps1'
+        $stopResult = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $stopLauncher -StopOnly
+        if ($LASTEXITCODE -ne 0) { throw "Could not stop DEV services before runtime-state migration: $($stopResult -join "`n")" }
+        $env:FLIPFLOP_WORKTREE_REPO = $repo
+
+        foreach ($legacyPath in $legacyRuntimeStatePaths) {
+            $legacyFile = Join-Path $runtime ($legacyPath.Replace('/', '\'))
+            if (-not (Test-Path -LiteralPath $legacyFile -PathType Leaf)) { continue }
+            $runtimeFile = Join-Path $runtimeStateDirectory (Split-Path -Leaf $legacyFile)
+            if (-not (Test-Path -LiteralPath $runtimeFile -PathType Leaf)) {
+                New-Item -ItemType Directory -Path $runtimeStateDirectory -Force | Out-Null
+                Copy-Item -LiteralPath $legacyFile -Destination $runtimeFile
+            }
+            if ((Get-FileHash -LiteralPath $legacyFile).Hash -cne (Get-FileHash -LiteralPath $runtimeFile).Hash) {
+                throw "DEV runtime-state migration failed its hash check; preserving both files: $legacyFile"
+            }
+            $tracked = & git -C $runtime ls-files --error-unmatch -- $legacyPath 2>$null
+            if ($LASTEXITCODE -eq 0 -and $tracked) {
+                $restoreOutput = & git -C $runtime restore --source=HEAD --staged --worktree -- $legacyPath 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Could not restore the legacy tracked cache after preserving it: $($restoreOutput -join "`n")"
+                }
+            }
+            Write-Host "[DEV] Preserved legacy runtime state at $runtimeFile."
         }
     }
     foreach ($matchingTargetSourcePath in $matchingTargetSourcePaths) {
         Write-Host "[DEV] Reconciled runtime edit '$matchingTargetSourcePath' to the validated target blob before checkout."
     }
-    & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
-    if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
     . (Join-Path $PSScriptRoot 'lib\Ensure-DetachedDevelopmentWorktree.ps1')
     Ensure-DetachedDevelopmentWorktree -RuntimePath $runtime -ExpectedCommit $ExpectedCommit | Write-Host
 }
