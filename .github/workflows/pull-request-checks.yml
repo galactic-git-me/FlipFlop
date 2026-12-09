@@ -85,5 +85,3 @@ jobs:
           FLIPFLOP_CI_BUILD_ADMIN: ${{ steps.check-scope.outputs.build_admin || '1' }}
           FLIPFLOP_CI_BUILD_STOREFRONT: ${{ steps.check-scope.outputs.build_storefront || '1' }}
         run: bash scripts/ci.sh
-
-\r\n

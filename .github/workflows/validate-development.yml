@@ -217,5 +217,3 @@ jobs:
             });
             if (succeeded) core.notice(`[${timestamp()}] DEV deployment check passed for ${process.env.SOURCE_SHA}.`);
             else core.error(`[${timestamp()}] DEV deployment check failed for ${process.env.SOURCE_SHA}.`);
-
-\r\n
