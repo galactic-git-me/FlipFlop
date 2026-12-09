@@ -4,10 +4,10 @@ set -Eeuo pipefail
 REPO_DIR="${FLIPFLOP_REPO_DIR:-/home/mac/CODING/FlipFlop-production}"
 COMPOSE_FILE="$REPO_DIR/deploy/andromeda-api.compose.yml"
 ADMIN_AUTH_ENV="$REPO_DIR/runtime/admin-auth.env"
-# Production is deliberately pinned to the promotion branch. A deployment
-# may never follow the development branch implicitly.
-BRANCH="${FLIPFLOP_DEPLOY_BRANCH:-main}"
+# Production is pinned to main and to an explicit version tag.
+BRANCH="main"
 TARGET_SHA="${1:-}"
+RELEASE_TAG="${2:-}"
 LOCK_FILE="${FLIPFLOP_DEPLOY_LOCK:-/tmp/flipflop-production-deploy.lock}"
 
 timestamp_output() {
@@ -36,9 +36,12 @@ log "Fetching origin/$BRANCH"
 # Remove only this branch's local tracking ref, then recreate it from origin.
 git update-ref -d "refs/remotes/origin/$BRANCH" 2>/dev/null || true
 git fetch --prune origin "$BRANCH:refs/remotes/origin/$BRANCH"
-# The preceding fetch prunes refs outside its explicit main-branch refspec,
-# including origin/dev. Refresh the attestation ref without pruning it away.
-git fetch origin dev:refs/remotes/origin/dev
+git fetch --no-prune origin 'refs/tags/*:refs/tags/*'
+
+if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  log "Refusing production deployment without a semantic version tag (received: ${RELEASE_TAG:-empty})."
+  exit 1
+fi
 
 if [[ -z "$TARGET_SHA" ]]; then
   TARGET_SHA="$(git rev-parse "origin/$BRANCH")"
@@ -49,10 +52,16 @@ if ! git merge-base --is-ancestor "$TARGET_SHA" "origin/$BRANCH"; then
   log "Refusing SHA $TARGET_SHA because it is not on origin/$BRANCH."
   exit 1
 fi
+TAG_SHA="$(git rev-parse "$RELEASE_TAG^{commit}")"
+if [[ "$TAG_SHA" != "$(git rev-parse "$TARGET_SHA^{commit}")" ]]; then
+  log "Refusing tag $RELEASE_TAG at $TAG_SHA because it does not point to requested commit $TARGET_SHA."
+  exit 1
+fi
 export FLIPFLOP_SOURCE_COMMIT="$(git rev-parse "$TARGET_SHA^{commit}")"
 export FLIPFLOP_SOURCE_BRANCH="$BRANCH"
+export FLIPFLOP_SOURCE_TAG="$RELEASE_TAG"
 export FLIPFLOP_SOURCE_DIRTY=false
-log "LIVE deployment received main source commit $FLIPFLOP_SOURCE_COMMIT; starting guarded release deployment."
+log "LIVE deployment received tag $RELEASE_TAG at main commit $FLIPFLOP_SOURCE_COMMIT; starting guarded release deployment."
 
 CURRENT_SHA="$(git rev-parse HEAD)"
 MERGE_BASE="$(git merge-base "$CURRENT_SHA" "$TARGET_SHA" || true)"
@@ -107,7 +116,7 @@ if ! git merge-base --is-ancestor "$CURRENT_SHA" "$TARGET_SHA"; then
 fi
 
 # Production writes mutable data under runtime/ while source updates arrive on
-# the promotion branch. Keep every tracked runtime file in the worktree across
+# main. Keep every tracked runtime file in the worktree across
 # release merges, including seller-pack media and stable authentication data.
 while IFS= read -r -d '' runtime_path; do
   git update-index --skip-worktree -- "$runtime_path"
@@ -154,7 +163,7 @@ git update-index --no-skip-worktree -- deploy/github-deploy-command.sh deploy/de
 log "Verifying the production schema has a successful local DEV validation record"
 python3 scripts/verify-dev-schema-attestation.py \
   --release-ref "$TARGET_SHA" \
-  --dev-ref origin/dev \
+  --dev-ref origin/main \
   --require-dev-ancestor
 
 OLD_IMAGE="$(docker inspect flipflop-production-api --format '{{.Image}}' 2>/dev/null || true)"
