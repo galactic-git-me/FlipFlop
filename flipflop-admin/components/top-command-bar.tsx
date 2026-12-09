@@ -51,6 +51,7 @@ export function TopCommandBar() {
   const [adminSource, setAdminSource] = useState({
     commit: process.env.NEXT_PUBLIC_SOURCE_COMMIT ?? "unknown",
     branch: process.env.NEXT_PUBLIC_SOURCE_BRANCH ?? "unknown",
+    tag: process.env.NEXT_PUBLIC_SOURCE_TAG ?? "",
     dirty: process.env.NEXT_PUBLIC_SOURCE_DIRTY === "true",
   });
   const [apiSource, setApiSource] = useState<{ commit: string; branch: string; dirty: boolean } | null>(null);
@@ -62,7 +63,7 @@ export function TopCommandBar() {
     adminSourceBranch !== apiSource.branch ||
     adminSourceDirty !== apiSource.dirty
   ));
-  const sourceLabel = adminSourceCommit === "unknown" ? "" : adminSourceCommit.slice(0, 7);
+  const sourceLabel = [adminSource.tag, adminSourceCommit === "unknown" ? "" : adminSourceCommit.slice(0, 7)].filter(Boolean).join(" · ");
   const liveOperator = process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live";
   const seenProposalIdsRef = useRef<Set<number>>(new Set());
   const seenAlertIdsRef = useRef<Set<number>>(new Set());
@@ -153,12 +154,13 @@ export function TopCommandBar() {
         ]);
         if (!adminResponse.ok || !apiResponse.ok) return;
         const [admin, api] = await Promise.all([
-          adminResponse.json() as Promise<{ source_commit?: string; source_branch?: string; source_dirty?: boolean }>,
+          adminResponse.json() as Promise<{ source_commit?: string; source_branch?: string; source_tag?: string; source_dirty?: boolean }>,
           apiResponse.json() as Promise<{ source_commit?: string; source_branch?: string; source_dirty?: boolean }>,
         ]);
         if (active && admin.source_commit) setAdminSource({
           commit: admin.source_commit,
           branch: admin.source_branch ?? "unknown",
+          tag: admin.source_tag ?? "",
           dirty: admin.source_dirty === true,
         });
         if (active && api.source_commit) setApiSource({

@@ -3,16 +3,6 @@ name: Deploy production to Andromeda
 on:
   push:
     tags: ['v*.*.*']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to deploy (must point to main)"
-        required: true
-        type: string
-      confirm:
-        description: "Type DEPLOY-PRODUCTION to confirm"
-        required: true
-        type: string
 
 concurrency:
   group: flipflop-production
@@ -39,6 +29,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     outputs:
       release_sha: ${{ steps.release.outputs.sha }}
+      release_tag: ${{ steps.release.outputs.tag }}
     env:
       OLLAMA_MODEL: disabled-in-ci
       STRIPE_SECRET_KEY: sk_test_flipflop_ci_only
@@ -55,32 +46,27 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: ${{ inputs.tag || github.ref }}
-      - name: Require explicit confirmation
-        if: github.event_name == 'workflow_dispatch' && inputs.confirm != 'DEPLOY-PRODUCTION'
-        run: |
-          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Production deployment requires confirmation value DEPLOY-PRODUCTION."
-          exit 1
+          ref: ${{ github.ref }}
       - name: Report LIVE deployment request
-        run: echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Starting LIVE release verification for tag '${{ inputs.tag || github.ref_name }}'. Production changes occur only after all release gates pass."
+        run: echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Starting LIVE release verification for tag '${{ github.ref_name }}'. Production changes occur only after all release gates and production approval pass."
       - name: Verify release tag is on main
         id: release
         working-directory: .
         env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Verifying LIVE tag $RELEASE_TAG against main and current DEV source."
-          git fetch --force --tags origin main:refs/remotes/origin/main dev:refs/remotes/origin/dev
+          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Verifying LIVE tag $RELEASE_TAG is on main."
+          git fetch --force --tags origin main:refs/remotes/origin/main
           test -n "$RELEASE_TAG"
           sha="$(git rev-parse "$RELEASE_TAG^{commit}")"
           git merge-base --is-ancestor "$RELEASE_TAG" origin/main || {
             echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Release tag $RELEASE_TAG is not reachable from origin/main." >&2
             exit 1
           }
-          bash scripts/verify-dev-source-parity.sh origin/dev "$RELEASE_TAG"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] LIVE release source verified: tag $RELEASE_TAG resolves to commit $sha and matches current DEV source."
-      - name: Require a production pull request with passing DEV parity
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] LIVE release source verified: tag $RELEASE_TAG resolves to commit $sha on main."
+      - name: Require a merged main PR, CI, and exact-SHA DEV deployment
         id: dev_promotion
         uses: actions/github-script@v7
         env:
@@ -100,17 +86,14 @@ jobs:
             const { data: checks } = await github.rest.checks.listForRef({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              // The DEV-parity check runs on the promotion PR head. GitHub's
-              // synthetic merge commit and final main merge commit do not
-              // inherit that check run, so query the validated PR head SHA.
-              ref: promotion.head.sha,
+              ref: process.env.RELEASE_SHA,
               per_page: 100,
             });
-            const passedGate = checks.check_runs.some((check) =>
-              check.name === 'checks' && check.conclusion === 'success' && check.app.slug === 'github-actions'
+            const passing = (name) => checks.check_runs.some((check) =>
+              check.name === name && check.status === 'completed' && check.conclusion === 'success'
             );
-            if (!passedGate) {
-              core.setFailed(`[${new Date().toISOString()}] Production deployment requires a passing DEV-source parity and repository checks run.`);
+            if (!passing('checks') || !passing('DEV deployment')) {
+              core.setFailed(`[${new Date().toISOString()}] Production deployment needs successful CI and exact-SHA DEV deployment checks.`);
             }
       - name: Require DEV-tested database schema
         env:
@@ -118,7 +101,7 @@ jobs:
         run: >-
           python ../scripts/verify-dev-schema-attestation.py
           --release-ref "$RELEASE_SHA"
-          --dev-ref origin/dev
+          --dev-ref origin/main
           --require-dev-ancestor
       - uses: actions/setup-python@v6
         with:
@@ -217,11 +200,11 @@ jobs:
           ANDROMEDA_USER: ${{ secrets.ANDROMEDA_USER }}
           ANDROMEDA_PORT: ${{ secrets.ANDROMEDA_PORT }}
         run: |
-          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Starting LIVE deployment of verified main source ${{ needs.verify-release.outputs.release_sha }} to Andromeda."
+          echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Starting LIVE deployment of verified tag ${{ needs.verify-release.outputs.release_tag }} at main source ${{ needs.verify-release.outputs.release_sha }} to Andromeda."
           ssh -i ~/.ssh/andromeda \
             -p "${ANDROMEDA_PORT:-22}" \
             "$ANDROMEDA_USER@$ANDROMEDA_HOST" \
-            "/home/mac/CODING/FlipFlop-production/deploy/deploy-andromeda.sh '${{ needs.verify-release.outputs.release_sha }}'"
+            "/home/mac/CODING/FlipFlop-production/deploy/deploy-andromeda.sh '${{ needs.verify-release.outputs.release_sha }}' '${{ needs.verify-release.outputs.release_tag }}'"
           echo "::notice::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] LIVE deployment command completed for commit ${{ needs.verify-release.outputs.release_sha }}; the remote script verifies API, storefront, and worker health."
       - name: Label the merged LIVE promotion pull request
         if: steps.live-deploy.outcome == 'success'

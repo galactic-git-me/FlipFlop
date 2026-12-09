@@ -1,15 +1,15 @@
-name: Validate development
+name: Deploy main to DEV
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: flipflop-development
+  group: flipflop-dev-deployment
   cancel-in-progress: false
 
 jobs:
@@ -35,12 +35,12 @@ jobs:
       EBAY_TOKEN_ENCRYPTION_KEY: ci-only-ebay-token-encryption-test-key
     steps:
       - uses: actions/checkout@v5
-      - name: Report DEV commit under validation
+      - name: Report main commit under DEV validation
         run: |
           timestamp="[$(date -u +'%Y-%m-%dT%H:%M:%SZ')]"
-          echo "::notice title=DEV merge received::$timestamp GitHub pushed dev commit $GITHUB_SHA (ref: $GITHUB_REF)."
-          echo "::notice::$timestamp Starting DEV validation for commit $GITHUB_SHA."
-          echo "$timestamp A successful validation is followed by exact-commit deployment to the DEV host."
+          echo "::notice title=Main commit received::$timestamp GitHub pushed main commit $GITHUB_SHA (ref: $GITHUB_REF)."
+          echo "::notice::$timestamp Starting DEV validation for main commit $GITHUB_SHA."
+          echo "$timestamp A successful validation is followed by exact-commit deployment to the DEV environment."
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -61,8 +61,9 @@ jobs:
 
   deploy-dev:
     needs: build-and-test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Windows, flipflop-coding-cleanup]
+    environment: dev
     timeout-minutes: 30
     permissions:
       contents: read
@@ -104,7 +105,7 @@ jobs:
           FLIPFLOP_DEV_STOREFRONT_PORT: ${{ vars.FLIPFLOP_DEV_STOREFRONT_PORT }}
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
-          Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Deploying validated commit $env:EXPECTED_COMMIT to the Prometheus DEV host."
+          Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Deploying validated main commit $env:EXPECTED_COMMIT to the Prometheus DEV environment."
           & ./scripts/deploy-development.ps1 -ExpectedCommit $env:EXPECTED_COMMIT -RepositoryRoot $env:FLIPFLOP_WORKTREE_REPO
           if ($LASTEXITCODE -ne 0) { throw "DEV deployment failed with exit code $LASTEXITCODE." }
       - name: Verify DEV remains live after runner cleanup
@@ -163,7 +164,7 @@ jobs:
               ...context.repo,
               commit_sha: process.env.SOURCE_SHA,
             });
-            const mergedDevPr = prs.find((pr) => pr.merged_at && pr.base.ref === 'dev');
+            const mergedDevPr = prs.find((pr) => pr.merged_at && pr.base.ref === 'main');
             if (!mergedDevPr) {
               warning(`DEV is running ${process.env.SOURCE_SHA}, but GitHub did not return its merged DEV pull request for labeling.`);
               return;
@@ -216,84 +217,3 @@ jobs:
             });
             if (succeeded) core.notice(`[${timestamp()}] DEV deployment check passed for ${process.env.SOURCE_SHA}.`);
             else core.error(`[${timestamp()}] DEV deployment check failed for ${process.env.SOURCE_SHA}.`);
-
-  promote-live:
-    needs: deploy-dev
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.FLIPFLOP_AUTO_PROMOTE_LIVE == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Open or update the DEV-to-main promotion PR and queue auto-merge
-        uses: actions/github-script@v7
-        env:
-          FLIPFLOP_DEV_MERGE_TOKEN: ${{ secrets.FLIPFLOP_DEV_MERGE_TOKEN }}
-          DEPLOYED_SHA: ${{ github.sha }}
-        with:
-          github-token: ${{ secrets.FLIPFLOP_DEV_MERGE_TOKEN }}
-          script: |
-            const timestamp = () => new Date().toISOString();
-            const notice = (message) => core.notice(`[${timestamp()}] ${message}`);
-            if (!process.env.FLIPFLOP_DEV_MERGE_TOKEN) {
-              core.setFailed(`[${timestamp()}] FLIPFLOP_DEV_MERGE_TOKEN is required to open and auto-merge the LIVE promotion PR.`);
-              return;
-            }
-            const expectedSha = process.env.DEPLOYED_SHA;
-            const { data: devRef } = await github.rest.git.getRef({ ...context.repo, ref: 'heads/dev' });
-            if (devRef.object.sha !== expectedSha) {
-              notice(`Skipping stale promotion request: DEV deployed ${expectedSha}, current dev is ${devRef.object.sha}.`);
-              return;
-            }
-            const { data: openPrs } = await github.rest.pulls.list({
-              ...context.repo,
-              state: 'open',
-              base: 'main',
-              head: `${context.repo.owner}:dev`,
-              per_page: 100,
-            });
-            let pr = openPrs[0];
-            if (!pr) {
-              const created = await github.rest.pulls.create({
-                ...context.repo,
-                head: 'dev',
-                base: 'main',
-                draft: false,
-                title: `Promote verified DEV ${expectedSha.slice(0, 12)} to LIVE`,
-                body: [
-                  'Automated promotion of the exact source commit that passed DEV validation and runtime deployment.',
-                  '',
-                  `DEV source: \`${expectedSha}\``,
-                  '',
-                  'The required checks verify DEV-source parity and the exact-SHA DEV runtime deployment before this PR can merge.',
-                ].join('\n'),
-              });
-              pr = created.data;
-              notice(`Created LIVE promotion PR #${pr.number} for DEV commit ${expectedSha}.`);
-            } else {
-              notice(`Found existing LIVE promotion PR #${pr.number}.`);
-            }
-            if (pr.head.sha !== expectedSha) {
-              notice(`Promotion PR #${pr.number} currently points to ${pr.head.sha}; its checks and auto-merge will wait for the verified DEV head.`);
-              return;
-            }
-            if (pr.draft) {
-              core.setFailed(`[${timestamp()}] Promotion PR #${pr.number} is a draft; refusing to queue it for LIVE.`);
-              return;
-            }
-            if (pr.auto_merge) {
-              notice(`LIVE auto-merge is already queued for PR #${pr.number}; required checks must pass first.`);
-              return;
-            }
-            await github.graphql(
-              `mutation($pullRequestId: ID!) {
-                enablePullRequestAutoMerge(input: {
-                  pullRequestId: $pullRequestId,
-                  mergeMethod: MERGE
-                }) {
-                  pullRequest { number }
-                }
-              }`,
-              { pullRequestId: pr.node_id },
-            );
-            notice(`Queued LIVE promotion PR #${pr.number}; parity, exact DEV deployment, and required CI checks must pass before merge.`);

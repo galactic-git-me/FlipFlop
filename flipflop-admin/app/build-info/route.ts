@@ -16,6 +16,7 @@ export async function GET() {
   const source = {
     source_commit: process.env.NEXT_PUBLIC_SOURCE_COMMIT ?? "unknown",
     source_branch: process.env.NEXT_PUBLIC_SOURCE_BRANCH ?? "unknown",
+    source_tag: process.env.NEXT_PUBLIC_SOURCE_TAG ?? "",
     source_dirty: process.env.NEXT_PUBLIC_SOURCE_DIRTY === "true",
   };
 

@@ -107,7 +107,7 @@ def tracked_migrations(ref: str) -> dict[str, bytes]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release-ref", default="HEAD")
-    parser.add_argument("--dev-ref", default="origin/dev")
+    parser.add_argument("--dev-ref", default="origin/main")
     parser.add_argument("--require-dev-ancestor", action="store_true")
     args = parser.parse_args()
 
@@ -127,7 +127,7 @@ def main() -> int:
     if not is_ancestor(source_commit, release_sha):
         raise RuntimeError("DEV schema attestation source is not an ancestor of the release")
     if args.require_dev_ancestor and not is_ancestor(source_commit, args.dev_ref):
-        raise RuntimeError("Attested DEV validation commit has not reached origin/dev")
+        raise RuntimeError("Attested DEV validation commit has not reached origin/main")
 
     migration_sources = tracked_migrations(args.release_ref)
     release_hashes = {
