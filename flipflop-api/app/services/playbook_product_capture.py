@@ -301,10 +301,16 @@ async def refresh_amazon_catalogue_attributes(listings,now=None,*,db=None):
                 result={'status':'unresolved','asin':asin,'url':None,'source':'amazon_sp_api_catalog_items_v2022_04_01',
                     'error_code':'exact_asin_not_returned','attempted_at':now.isoformat()}
             else:
-                selected={key:value for key,value in attributes.items()
-                    if re.search(r'socket|form.factor|memory|ram|watt|power|thermal|length|height|cooler|graphics|gpu|interface|connector|module|ddr|storage|m2',key,re.I)}
+                identifier_attributes={key:value for key,value in attributes.items()
+                    if re.search(r'manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number',key,re.I)}
+                technical_attributes={key:value for key,value in attributes.items()
+                    if key not in identifier_attributes and re.search(
+                        r'socket|form.factor|memory|ram|watt|power|thermal|length|height|cooler|graphics|gpu|interface|connector|module|ddr|storage|m2',
+                        key,re.I)}
+                selected={**identifier_attributes,
+                    **dict(list(technical_attributes.items())[:40])}
                 result={'status':'captured','asin':asin,'source':'amazon_sp_api_catalog_items_v2022_04_01',
-                    'observed_at':now.isoformat(),'attempted_at':now.isoformat(),'attributes':dict(list(selected.items())[:40])}
+                    'observed_at':now.isoformat(),'attempted_at':now.isoformat(),'attributes':selected}
                 counts['captured']+=1
             for listing in matches[asin]:
                 await _record_amazon_catalog_capture(db,listing,
@@ -1321,6 +1327,114 @@ def _benchmark_qualified_missing_alternative(listing, missing_targets, benchmark
                     continue
         return True
     return False
+
+
+async def refresh_bestseller_identity_details(db, limit=64):
+    """Incrementally capture exact Amazon product identifiers for current hardware bestsellers."""
+    from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
+    from app.services.amazon_bestsellers import bestseller_item_matches_category
+
+    now = datetime.now(timezone.utc)
+    categories = ("cpu", "gpu", "ram", "storage", "motherboard", "psu", "cooler", "case")
+    observations = (await db.execute(select(AmazonBestsellerObservation).where(
+        AmazonBestsellerObservation.category.in_(categories),
+        AmazonBestsellerObservation.captured_at >= datetime.utcnow() - timedelta(hours=24),
+    ).order_by(AmazonBestsellerObservation.category, AmazonBestsellerObservation.asin,
+        AmazonBestsellerObservation.captured_at.desc(), AmazonBestsellerObservation.id.desc())
+      .distinct(AmazonBestsellerObservation.category, AmazonBestsellerObservation.asin))).scalars().all()
+
+    def capture_due(row):
+        previous = row.product_capture if isinstance(row.product_capture, dict) else {}
+        if previous.get("url") != row.url:
+            return True
+        try:
+            observed = datetime.fromisoformat(str(previous.get("observed_at") or "").replace("Z", "+00:00"))
+            if observed.tzinfo is None:
+                observed = observed.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            observed = None
+        if previous.get("status") == "captured" and observed and now - observed < timedelta(days=30):
+            return False
+        try:
+            attempted = datetime.fromisoformat(str(previous.get("attempted_at") or "").replace("Z", "+00:00"))
+            if attempted.tzinfo is None:
+                attempted = attempted.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            attempted = None
+        return not attempted or now - attempted >= timedelta(hours=24)
+
+    pending = [
+        row for row in observations
+        if row.url and bestseller_item_matches_category(row.title, row.category) and capture_due(row)
+    ]
+    pending.sort(key=lambda row: (
+        int(row.rank or 100000) > 20, bool(row.cpk), int(row.rank or 100000),
+        row.category, row.asin,
+    ))
+    batch = pending[:max(0, int(limit))]
+    if not batch:
+        return {"attempted": 0, "captured": 0, "unresolved": 0,
+                "pending": len(pending), "published": False}
+
+    from app.services.browser_pool import managed_playwright
+    from app.swarms.cases import _make_pw_context
+    semaphore = asyncio.Semaphore(3)
+
+    async def capture_one(row, browser_runtime):
+        async with semaphore:
+            try:
+                result = await collect_product_capture(row.url, browser_runtime=browser_runtime)
+            except Exception as error:
+                result = {"status": "unresolved", "reason": f"Amazon detail capture failed: {type(error).__name__}"}
+            return row, result
+
+    try:
+        async with managed_playwright() as playwright:
+            browser, context = await _make_pw_context(playwright)
+            try:
+                results = await asyncio.gather(*(
+                    capture_one(row, (browser, context)) for row in batch
+                ))
+            finally:
+                await context.close()
+                await browser.close()
+    except Exception as error:
+        results = [(row, {"status": "unresolved", "reason":
+                    f"Amazon detail capture runtime failed: {type(error).__name__}"}) for row in batch]
+
+    from app.services.catalogue_cpk import _captured_identity_fields
+    captured = unresolved = 0
+    for row, result in results:
+        attempted_at = now.isoformat()
+        if result.get("status") == "captured" and result.get("url") == row.url:
+            fields = _captured_identity_fields(
+                {"playbook_product_capture": result}, row.url)
+            properties = result.get("product_properties")
+            identity_properties = {
+                key: value for key, value in (properties.items() if isinstance(properties, dict) else [])
+                if re.search(r"manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number",
+                             str(key), re.I)
+            }
+            attempt = {
+                "status": "captured", "source": "amazon_exact_product_detail_page",
+                "url": row.url, "observed_at": result.get("observed_at") or attempted_at,
+                "attempted_at": attempted_at, "product_brand": fields.get("brand"),
+                "mpn": fields.get("mpn"), "model_number": fields.get("model_number"),
+                "gtin": fields.get("gtin"), "product_properties": identity_properties,
+            }
+            captured += 1
+        else:
+            attempt = {
+                "status": "unresolved", "source": "amazon_exact_product_detail_page",
+                "url": row.url, "attempted_at": attempted_at,
+                "reason": str(result.get("reason") or "Exact Amazon product facts were not captured")[:500],
+            }
+            unresolved += 1
+        previous = row.product_capture if isinstance(row.product_capture, dict) else {}
+        row.product_capture = retain_last_good_capture(previous, attempt, row.url)
+    await db.flush()
+    return {"attempted": len(batch), "captured": captured, "unresolved": unresolved,
+            "pending": max(0, len(pending) - len(batch)), "published": False}
 
 
 async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, force=False):
