@@ -71,6 +71,8 @@ cannot substitute.
 
 The live queue—not this static candidate inventory—is authoritative for which exact variants already have a model. The upload endpoint checks GLB v2 container length, chunk boundaries, and first-chunk glTF 2.0 asset metadata before storing an upload.
 
+Meshy GLBs are optimized before publication. Meshopt compression is required; texture compression and resizing to 1024 px are attempted first, with a geometry-compressed fallback when the local image codec cannot process Meshy's packed textures. The original GLB is retained under `flipflop-api/data/3d-media-originals/meshy-generated/`. Meshy thumbnail URLs are temporary, so the review viewer saves a rendered WebP thumbnail locally when an asset has no durable preview; the catalogue grid falls back to the saved source photo until then.
+
 ## Case fan reconstruction in review
 
 The 3D asset review page shows the source photos saved on the selected asset version. For case assets, **RGB fan layout** can scan one saved source photo or the case's separately labelled current approved photo set for bright coloured ring candidates. Detection is a visual starting point: reviewers can change the case face, fan positions, sizes, and RGB program in the Three.js preview, add or remove fans, and save the layout to that asset version. Saved fan layout metadata drives the review editor's procedural fan overlay; it does not edit the source GLB file. The asset still requires the normal model, scale, provenance, and publication checks.

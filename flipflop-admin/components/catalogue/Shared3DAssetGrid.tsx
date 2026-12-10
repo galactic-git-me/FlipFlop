@@ -1,7 +1,7 @@
 "use client";
 
 import { Upload, Box, Loader2 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type Catalogue3DItem = {
   id: number;
@@ -17,9 +17,20 @@ export type Shared3DAsset = {
   version?: number;
   category?: string | null;
   preview_image_ref?: string | null;
+  source_image_refs?: string[] | null;
   glb_ref?: string | null;
   review_decision?: string | null;
 };
+
+function AssetThumbnail({ asset }: { asset?: Shared3DAsset }) {
+  const urls = [asset?.preview_image_ref, ...(asset?.source_image_refs ?? [])]
+    .filter((url): url is string => Boolean(url))
+    .filter((url, index, all) => all.indexOf(url) === index);
+  const [index, setIndex] = useState(0);
+  useEffect(() => setIndex(0), [asset?.id, urls.join("\n")]);
+  if (!urls[index]) return <div className="flex h-40 items-center justify-center bg-white/[.02]"><Box className="h-9 w-9 text-slate-700"/></div>;
+  return <img src={urls[index]} alt="3D model preview or source photo" className="h-40 w-full bg-black/20 object-contain" onError={() => setIndex(current => current + 1)} />;
+}
 
 type Props = {
   items: Catalogue3DItem[];
@@ -72,7 +83,7 @@ export default function Shared3DAssetGrid({ items, assets, onUploaded, onMessage
     const asset = latestByVariant.get(item.id);
     const ready = Boolean(asset?.glb_ref);
     return <article key={item.id} className="overflow-hidden rounded-xl border border-white/10 bg-[#101924]">
-      {asset?.preview_image_ref ? <img src={asset.preview_image_ref} alt="Asset preview" className="h-40 w-full bg-black/20 object-contain"/> : <div className="flex h-40 items-center justify-center bg-white/[.02]"><Box className="h-9 w-9 text-slate-700"/></div>}
+      <AssetThumbnail asset={asset}/>
       <div className="p-3">
         <p className="line-clamp-2 text-sm font-medium">{item.title}</p>
         <p className="mt-1 text-xs text-slate-400">{item.slot_type} · {asset ? asset.status.replaceAll("_", " ") : "missing"} · {ready ? "model uploaded" : "model needed"}</p>

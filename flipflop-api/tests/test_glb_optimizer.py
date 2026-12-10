@@ -55,6 +55,27 @@ def test_optimizer_keeps_source_when_output_is_not_smaller(monkeypatch):
     assert result.compressed is False
 
 
+def test_optimizer_falls_back_to_geometry_compression_when_texture_codec_fails(monkeypatch):
+    source = _glb(padding=1024)
+    optimized = _glb()
+    monkeypatch.setattr(glb_optimizer, "_optimizer_command", lambda: ["gltf-transform"])
+    commands = []
+
+    def run(command, **_kwargs):
+        commands.append(command)
+        if "webp" in command:
+            raise glb_optimizer.subprocess.CalledProcessError(1, command, stderr="texture codec unavailable")
+        if command[1] == "optimize":
+            Path(command[3]).write_bytes(optimized)
+
+    monkeypatch.setattr(glb_optimizer.subprocess, "run", run)
+
+    result = glb_optimizer.optimize_glb(source)
+
+    assert result.content == optimized
+    assert any(command[-2:] == ["--texture-compress", "false"] for command in commands)
+
+
 def test_optimizer_rejects_topology_changes(monkeypatch):
     _mock_optimizer(monkeypatch, _glb(index_count=6))
 

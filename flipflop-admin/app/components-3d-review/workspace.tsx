@@ -353,7 +353,7 @@ async function acquireModelLoad() {
   };
 }
 
-function Viewer3D({ glbUrl, fanLayout, caseHeightMm, compact = false, onLoaded }: { onLoaded?: () => void; glbUrl: string | null; fanLayout: FanLayout | null; caseHeightMm: number; compact?: boolean }) {
+function Viewer3D({ glbUrl, fanLayout, caseHeightMm, compact = false, onLoaded }: { onLoaded?: (preview: Blob | null) => void; glbUrl: string | null; fanLayout: FanLayout | null; caseHeightMm: number; compact?: boolean }) {
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
   // 3D Viewer Configuration:
@@ -494,7 +494,6 @@ function Viewer3D({ glbUrl, fanLayout, caseHeightMm, compact = false, onLoaded }
             loadUrl,
             (gltf) => {
               releaseLoad?.();
-              if (!disposed) onLoadedRef.current?.();
               if (disposed) {
                 gltf.scene.traverse((node: any) => {
                   node.geometry?.dispose();
@@ -687,6 +686,10 @@ function Viewer3D({ glbUrl, fanLayout, caseHeightMm, compact = false, onLoaded }
                 renderer.render(scene, camera);
               };
               animate();
+              renderer.render(scene, camera);
+              renderer.domElement.toBlob((preview) => {
+                if (!disposed) onLoadedRef.current?.(preview);
+              }, "image/webp", 0.82);
               setModelLoading(false);
 
               const container = containerRef.current!;
@@ -813,6 +816,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   const [actionBusy, setActionBusy] = useState(false);
   const [approvalJobs, setApprovalJobs] = useState<Record<number, { asset: Component3DAsset; batchId: string; notes: string; status: "queued" | "saving" | "saved" | "failed"; error?: string }>>({});
   const approvalLocks = useRef(new Set<number>());
+  const previewUploads = useRef(new Set<number>());
   const approvalChain = useRef<Promise<void>>(Promise.resolve());
   const approvalsPending = Object.values(approvalJobs).some(job => job.status === "queued" || job.status === "saving");
   useEffect(() => {
@@ -1523,7 +1527,21 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
                 <StarfieldBackground containerRef={containerRef} />
                 <Viewer3D
                   glbUrl={selectedAsset.glb_ref}
-                  onLoaded={() => setLoadedAssetId(selectedAsset.id)}
+                  onLoaded={(preview) => {
+                    setLoadedAssetId(selectedAsset.id);
+                    if (!preview || selectedAsset.preview_image_ref || previewUploads.current.has(selectedAsset.id)) return;
+                    previewUploads.current.add(selectedAsset.id);
+                    const form = new FormData();
+                    form.append("file", preview, "model-preview.webp");
+                    void fetch(`/api/assets-3d/${selectedAsset.id}/preview`, { method: "POST", body: form })
+                      .then(async response => {
+                        const payload = await readJsonResponse<Component3DAsset>(response);
+                        setAssets(current => current.map(asset => asset.id === payload.id ? { ...asset, ...payload } : asset));
+                        setSelectedAsset(current => current?.id === payload.id ? { ...current, ...payload } : current);
+                      })
+                      .catch(error => console.warn("Could not save the rendered model thumbnail:", error))
+                      .finally(() => previewUploads.current.delete(selectedAsset.id));
+                  }}
                   fanLayout={selectedAsset.subject_type === "case" ? fanLayout : null}
                   caseHeightMm={selectedAsset.dimensions_mm?.height || 500}
                 />

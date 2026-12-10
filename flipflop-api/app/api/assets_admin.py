@@ -39,6 +39,7 @@ from app.schemas.case_mount import validate_case_mount_manifest
 from app.schemas.fan_layout import FanLayout
 from app.services.component_family_classifier import KNOWN_FAMILY_BUCKETS
 from app.services.media_sync import sync_to_public_media
+from app.services.glb_optimizer import GlbOptimizationError, persist_optimized_glb
 from app.services.meshy_generation import build_prompt, generate_multi_image_asset, poll_multi_image_asset
 from app.services.curated_media_pipeline import MediaPipelineError, select_component_photo
 from app.services.catalogue_photo_inventory import catalogue_generation_queue, catalogue_photo_inventory
@@ -169,10 +170,17 @@ async def _store_generated_glb(family_key: str, version: int, source_url: str) -
         require_embedded_colour_texture(response.content)
     except ValueError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
-    public_path.write_bytes(response.content)
+    try:
+        optimized = await persist_optimized_glb(
+            response.content,
+            public_path,
+            _APP_ROOT / "data" / "3d-media-originals" / "meshy-generated",
+        )
+    except GlbOptimizationError as error:
+        raise HTTPException(status_code=502, detail=f"Generated GLB could not be prepared for browser viewing: {error}") from error
     if not await _sync_asset_media(public_path):
         raise HTTPException(status_code=502, detail="Generated GLB could not be published")
-    return f"{_PUBLIC_MEDIA_URL}/{filename}", max(1, len(response.content) // 1024)
+    return f"{_PUBLIC_MEDIA_URL}/{filename}", max(1, optimized.output_bytes // 1024)
 
 
 async def _store_generated_preview(family_key: str, version: int, source_url: str | None) -> str | None:
@@ -232,6 +240,18 @@ def _serialize(a: Component3DAsset, source_video_refs: list[dict] | None = None)
         elif parsed_glb_ref.scheme in {"http", "https"}:
             model_file_available = True
 
+    preview_image_ref = a.preview_image_ref
+    if preview_image_ref:
+        parsed_preview_ref = urlparse(preview_image_ref)
+        if parsed_preview_ref.netloc == "assets.meshy.ai":
+            # Meshy preview URLs are signed and expire. The admin viewer will
+            # render and save a durable local thumbnail when this asset opens.
+            preview_image_ref = None
+        elif parsed_preview_ref.scheme in {"http", "https"} and parsed_preview_ref.path.startswith("/api/3d-media/"):
+            preview_name = Path(parsed_preview_ref.path).name
+            if not preview_name or not (_DEV_MEDIA_ROOT / preview_name).is_file():
+                preview_image_ref = None
+
     return {
         "id": a.id,
         "subject_type": a.subject_type.value,
@@ -243,7 +263,7 @@ def _serialize(a: Component3DAsset, source_video_refs: list[dict] | None = None)
         "is_active": a.is_active,
         "glb_ref": a.glb_ref,
         "model_file_available": model_file_available,
-        "preview_image_ref": a.preview_image_ref,
+        "preview_image_ref": preview_image_ref,
         "source_image_refs": a.source_image_refs,
         "source_video_refs": source_video_refs or [],
         "poly_count": a.poly_count,
@@ -2316,6 +2336,49 @@ async def patch_asset(asset_id: int, body: AssetPatch, admin=Depends(get_current
             asset.provenance_reviewed_at = datetime.utcnow()
             asset.provenance_reviewed_by = getattr(admin, "email", None)
 
+    asset.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(asset)
+    return _serialize(asset)
+
+
+@router.post("/{asset_id}/preview")
+async def save_rendered_asset_preview(
+    asset_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist the admin viewer's rendered GLB thumbnail as durable media."""
+    asset = (await db.execute(
+        select(Component3DAsset).where(Component3DAsset.id == asset_id)
+    )).scalar_one_or_none()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+
+    content = await file.read(4 * 1024 * 1024 + 1)
+    await file.close()
+    if not content or len(content) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Preview images must be 4 MB or smaller")
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        extension = ".png"
+    elif content.startswith(b"\xff\xd8\xff"):
+        extension = ".jpg"
+    elif content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        extension = ".webp"
+    else:
+        raise HTTPException(status_code=415, detail="Preview must be a PNG, JPEG, or WebP image")
+
+    key = asset.family_key or f"variant-{asset.subject_id or asset.id}"
+    safe_key = re.sub(r"[^a-zA-Z0-9_-]+", "-", key).strip("-") or "component"
+    filename = f"catalogue-3d-{safe_key}-v{asset.version}-render-{uuid4().hex[:8]}{extension}"
+    _PUBLIC_MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
+    public_path = _PUBLIC_MEDIA_ROOT / filename
+    public_path.write_bytes(content)
+    if not await _sync_asset_media(public_path):
+        public_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=502, detail="Rendered preview could not be published")
+
+    asset.preview_image_ref = f"{_PUBLIC_MEDIA_URL}/{filename}"
     asset.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(asset)

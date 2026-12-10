@@ -88,13 +88,28 @@ def _optimizer_command() -> list[str]:
     if executable and Path(executable).suffix.lower() not in {".cmd", ".ps1", ".bat"}:
         return [executable]
 
-    # Support the globally installed npm CLI on Windows developer machines.
+    # Discover npm's actual global root instead of assuming the default
+    # AppData\Roaming\npm path (managed Node installations use other roots).
     node = shutil.which("node")
-    npm_root = os.getenv("APPDATA")
-    if node and npm_root:
-        cli = Path(npm_root) / "npm" / "node_modules" / "@gltf-transform" / "cli" / "bin" / "cli.js"
-        if cli.is_file():
-            return [node, str(cli)]
+    npm = shutil.which("npm")
+    if node and npm:
+        try:
+            result = subprocess.run(
+                [npm, "root", "-g"], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=15,
+            )
+            if result.returncode == 0:
+                cli = Path(result.stdout.strip()) / "@gltf-transform" / "cli" / "bin" / "cli.js"
+                if cli.is_file():
+                    return [node, str(cli)]
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+        # The API image pins this CLI; npx makes the same pinned tool
+        # available in local development where it is not globally installed.
+        npx = shutil.which("npx")
+        if npx:
+            return [npx, "--yes", "--package", "@gltf-transform/cli@4.2.1", "gltf-transform"]
 
     raise GlbOptimizationError(
         "GLB optimizer is unavailable; install @gltf-transform/cli 4.2.1 in the API image"
@@ -109,17 +124,13 @@ def optimize_glb(content: bytes) -> OptimizedGlb:
         source = Path(temporary_dir) / "source.glb"
         output = Path(temporary_dir) / "optimized.glb"
         source.write_bytes(content)
-        command = [
+        base_command = [
             *_optimizer_command(),
             "optimize",
             str(source),
             str(output),
             "--compress",
             "meshopt",
-            "--texture-compress",
-            "webp",
-            "--texture-size",
-            "2048",
             "--simplify",
             "false",
             "--flatten",
@@ -132,15 +143,34 @@ def optimize_glb(content: bytes) -> OptimizedGlb:
             "false",
         ]
         try:
-            subprocess.run(
-                command,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_OPTIMIZER_TIMEOUT_SECONDS,
-            )
+            try:
+                subprocess.run(
+                    [*base_command, "--texture-compress", "webp", "--texture-size", "1024"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=_OPTIMIZER_TIMEOUT_SECONDS,
+                )
+            except subprocess.CalledProcessError as texture_error:
+                # Some local libvips builds cannot convert Meshy's normal and
+                # packed ORM maps. Preserve those textures, but still apply
+                # meshopt geometry compression so the viewer can open the GLB.
+                output.unlink(missing_ok=True)
+                log.warning(
+                    "glb.texture_compression_unavailable",
+                    error=(texture_error.stderr or str(texture_error)).strip()[:500],
+                )
+                subprocess.run(
+                    [*base_command, "--texture-compress", "false"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=_OPTIMIZER_TIMEOUT_SECONDS,
+                )
             subprocess.run(
                 [*_optimizer_command(), "inspect", str(output)],
                 check=True,
