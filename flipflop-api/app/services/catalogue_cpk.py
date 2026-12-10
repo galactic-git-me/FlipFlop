@@ -394,7 +394,7 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
             gtin=captured.get("gtin") or raw.get("gtin"),
             mpn=captured.get("mpn") or raw.get("mpn"),
             model_number=captured.get("model_number") or raw.get("model_number"),
-            source_url=row["url"])
+            source_url=row["url"], persist=False)
         if resolved:
             if resolved.get("status") == "deferred":
                 # Identifier alias locks are deliberately non-blocking. A
@@ -423,7 +423,7 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                     gtin=captured.get("gtin") or raw.get("gtin"),
                     mpn=captured.get("mpn") or raw.get("mpn"),
                     model_number=captured.get("model_number") or raw.get("model_number"),
-                    source_url=row["url"], persist=False,
+                    source_url=row["url"], persist=True,
                 )
                 if resolved and resolved.get("status") == "conflict":
                     counts["unresolved"] += 1
@@ -441,6 +441,15 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                 # newly minted cross-retailer identity. The manufacturer/model
                 # fallback below must independently establish a specific SKU.
                 resolved = None
+            elif resolved.get("status") == "matched":
+                resolved = await resolve_identifiers(
+                    db, title=title, category=category,
+                    brand=captured.get("brand") or raw.get("brand"),
+                    gtin=captured.get("gtin") or raw.get("gtin"),
+                    mpn=captured.get("mpn") or raw.get("mpn"),
+                    model_number=captured.get("model_number") or raw.get("model_number"),
+                    source_url=row["url"], persist=True,
+                )
             if resolved:
                 data = {**resolved["data"], "identity_claims": resolved["claims"],
                         "catalogue_identity_match": "identifier_registry"}
