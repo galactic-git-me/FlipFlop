@@ -12,7 +12,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gem_radar.cpk_pipeline import _deterministic_identity
@@ -21,6 +21,7 @@ from app.gem_radar.opportunity_scoring import identity_gates
 from app.gem_radar.product_identifiers import categories_compatible, extract_asin
 from app.gem_radar.cpk_extractor import extract_cpk
 from app.config import get_settings
+from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 
 
 _ROLE_CATEGORIES = {
@@ -48,7 +49,8 @@ def _normalise(value: str) -> str:
 
 def identity_is_usable(title: str, data: dict, roles: set[str]) -> bool:
     from app.gem_radar.product_identifiers import identity_conflicts, identity_has_variant_evidence
-    if not identity_has_variant_evidence(title, data) or identity_conflicts(title, data):
+    if (data.get("identity_status") == "conflict" or data.get("identity_conflict")
+            or not identity_has_variant_evidence(title, data) or identity_conflicts(title, data)):
         return False
     category = str(data.get("category") or "").casefold()
     brand = _normalise(data.get("brand"))
@@ -111,6 +113,58 @@ def _asin_for_listing(external_id: str, url: str | None) -> str | None:
     return match.group(1).upper() if match else None
 
 
+def _captured_identity_fields(raw_specs: dict | None, url: str | None) -> dict[str, str]:
+    """Read identifiers only from successful captures of this exact listing URL."""
+    raw_specs = raw_specs if isinstance(raw_specs, dict) else {}
+    captures = [
+        raw_specs.get(key) for key in (
+            "playbook_product_capture", "playbook_amazon_catalog_capture")
+        if isinstance(raw_specs.get(key), dict)
+        and raw_specs[key].get("status") == "captured"
+        and raw_specs[key].get("url") == url
+    ]
+    if not captures:
+        return {}
+
+    def plain(value):
+        if isinstance(value, list):
+            return next((result for item in value if (result := plain(item))), "")
+        if isinstance(value, dict):
+            for key in ("value", "displayValue", "valueDisplay"):
+                if key in value and (result := plain(value[key])):
+                    return result
+            return ""
+        return str(value or "").strip()
+
+    values = {}
+    for capture in captures:
+        properties = capture.get("product_properties") or capture.get("attributes") or {}
+        if not isinstance(properties, dict):
+            continue
+        for key, value in properties.items():
+            normalized = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+            values.setdefault(normalized, plain(value))
+
+    def first(*keys):
+        return next((values[key] for key in keys if values.get(key)), "")
+
+    def direct(*keys):
+        return next((str(capture[key]).strip() for capture in captures
+                     for key in keys if capture.get(key)), "")
+
+    result = {
+        "brand": direct("product_brand", "brand") or first("brand", "manufacturer"),
+        "mpn": direct("mpn") or first(
+            "manufacturerpartnumber", "manufacturerspartnumber", "mpn",
+            "partnumber", "mfrpartnumber", "manufacturercode"),
+        "model_number": direct("model_number") or first(
+            "modelnumber", "manufacturermodelnumber", "modelno", "modelcode"),
+        "gtin": direct("gtin") or first(
+            "gtin", "gtin12", "gtin13", "ean", "ean13", "upc", "upc12", "barcode"),
+    }
+    return {key: value for key, value in result.items() if value}
+
+
 async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extraction: bool = True) -> dict[str, int]:
     """ASIN-first identity enrichment for every selected Curated product.
 
@@ -121,7 +175,7 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
     resolution and a free-only extractor for specific unresolved products.
     Paid model tiers are never used.
     """
-    products = (await db.execute(text("""
+    products = [dict(row) for row in (await db.execute(text("""
         SELECT DISTINCT ON (l.id)
                l.id AS listing_pk, l.external_id, l.url, l.title, l.price,
                MAX(l.raw_specs::text)::json AS raw_specs,
@@ -138,7 +192,39 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
         GROUP BY l.id, l.external_id, l.url, l.title, l.price,
                  current.cpk, current.cpk_data, current.cpk_confidence
         ORDER BY l.id
-    """))).mappings().all()
+    """))).mappings().all()]
+    # Include current physical bestseller observations even when no curated
+    # Playbook variant has selected that product yet.
+    from app.services.amazon_bestsellers import bestseller_item_matches_category
+    observations = (await db.execute(select(AmazonBestsellerObservation).where(
+        AmazonBestsellerObservation.category.in_(
+            ("cpu", "gpu", "ram", "storage", "motherboard", "psu", "cooler", "case")),
+        AmazonBestsellerObservation.captured_at >= datetime.utcnow() - timedelta(hours=24),
+    ).order_by(AmazonBestsellerObservation.category, AmazonBestsellerObservation.asin,
+        AmazonBestsellerObservation.captured_at.desc(), AmazonBestsellerObservation.id.desc())
+      .distinct(AmazonBestsellerObservation.category, AmazonBestsellerObservation.asin))).scalars().all()
+    category_roles = {"cpu": "cpu", "gpu": "gpu", "ram": "ram", "storage": "storage",
+                      "motherboard": "motherboard", "psu": "psu", "cooler": "cooling", "case": "case"}
+    existing_asin_categories = {
+        (_asin_for_listing(row["external_id"], row["url"]), role)
+        for row in products for role in (row["roles"] or [])
+    }
+    bestseller_count = 0
+    for observation in observations:
+        role = category_roles[observation.category]
+        if (not observation.url or not bestseller_item_matches_category(observation.title, observation.category)
+                or (observation.asin, role) in existing_asin_categories):
+            continue
+        products.append({
+            "listing_pk": -int(observation.id), "external_id": f"amazon-bestseller:{observation.asin}",
+            "url": observation.url, "title": observation.title, "price": observation.price,
+            "raw_specs": {"playbook_product_capture": observation.product_capture} if observation.product_capture else {},
+            "roles": [role], "current_cpk": observation.cpk,
+            "current_data": None, "current_confidence": None,
+        })
+        existing_asin_categories.add((observation.asin, role))
+        bestseller_count += 1
+    observation_cpks = {row["current_cpk"] for row in products if row.get("current_cpk")}
     asins = {
         asin for row in products
         if (asin := _asin_for_listing(row["external_id"], row["url"]))
@@ -153,6 +239,27 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
         """), {"asins": list(asins)})).mappings().all()
         for row in rows:
             asin_rows.setdefault(row["listing_id"], []).append(dict(row))
+        # Also search retailer/listing CPK rows that explicitly carry this
+        # Amazon ASIN in their saved identity claims.
+        listing_identity_rows = (await db.execute(text("""
+            SELECT listing_id, cpk, cpk_data, cpk_confidence
+            FROM gem_radar_listing_cpk
+            WHERE EXISTS (
+                SELECT 1 FROM jsonb_array_elements(
+                    COALESCE(cpk_data->'identity_claims', '[]'::jsonb)
+                ) claim
+                WHERE claim->>'kind' = 'asin'
+                  AND claim->>'namespace' = 'amazon.co.uk'
+                  AND claim->>'value' = ANY(:asins)
+            )
+        """), {"asins": list(asins)})).mappings().all()
+        for row in listing_identity_rows:
+            claims = (row["cpk_data"] or {}).get("identity_claims") or []
+            for claim in claims:
+                if (isinstance(claim, dict) and claim.get("kind") == "asin"
+                        and claim.get("namespace") == "amazon.co.uk"
+                        and claim.get("value") in asins):
+                    asin_rows.setdefault(claim["value"], []).append(dict(row))
         bestseller_rows = (await db.execute(text("""
             SELECT DISTINCT ON (asin) asin, cpk
             FROM amazon_bestseller_observations
@@ -161,8 +268,26 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
         """), {"asins": list(asins)})).mappings().all()
         for row in bestseller_rows:
             bestseller_cpks.setdefault(row["asin"], []).append(row["cpk"])
+        # A CPK learned from any retailer may already be registered against
+        # the exact Amazon ASIN. Consult that global alias before title/model
+        # fallbacks so the bestseller and retailer listing converge on it.
+        from app.gem_radar.product_identity_registry import registry_available
+        if await registry_available(db):
+            identifier_rows = (await db.execute(text("""
+                SELECT i.value AS asin, p.identity AS cpk_data, p.cpk
+                FROM canonical_component_identifiers i
+                JOIN canonical_component_products p ON p.cpk = i.cpk
+                WHERE i.kind = 'asin' AND i.namespace = 'amazon.co.uk'
+                  AND i.value = ANY(:asins)
+            """), {"asins": list(asins)})).mappings().all()
+            for row in identifier_rows:
+                asin_rows.setdefault(row["asin"], []).append({
+                    "listing_id": row["asin"], "cpk": row["cpk"],
+                    "cpk_data": row["cpk_data"], "cpk_confidence": 1.0,
+                })
     cpk_metadata: dict[str, list[dict]] = {}
-    candidate_keys = {cpk for values in bestseller_cpks.values() for cpk in values}
+    candidate_keys = ({cpk for values in bestseller_cpks.values() for cpk in values}
+                      | observation_cpks)
     if candidate_keys:
         rows = (await db.execute(text("""
             SELECT DISTINCT cpk, cpk_data, cpk_confidence
@@ -171,6 +296,20 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
         """), {"cpks": list(candidate_keys)})).mappings().all()
         for row in rows:
             cpk_metadata.setdefault(row["cpk"], []).append(dict(row))
+    observation_identities: dict[str, list[dict]] = {}
+    if observation_cpks:
+        synthetic_asins = [
+            row["external_id"].split(":", 1)[1] for row in products
+            if row["external_id"].startswith("amazon-bestseller:")
+        ]
+        observations_by_identity = (await db.execute(text("""
+            SELECT DISTINCT ON (asin) asin, cpk, cpk_data, cpk_confidence
+            FROM amazon_bestseller_observations
+            WHERE asin = ANY(:asins) AND cpk = ANY(:cpks)
+            ORDER BY asin, captured_at DESC, id DESC
+        """), {"asins": synthetic_asins, "cpks": list(observation_cpks)})).mappings().all()
+        for row in observations_by_identity:
+            observation_identities.setdefault(row["asin"], []).append(dict(row))
 
     # Reuse an existing vendor CPK only when a unique, specific model alias
     # occurs in the catalogue title. This helps listings whose ASIN source
@@ -190,7 +329,7 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
             if len(alias) >= 8:
                 aliases.append((alias, known["cpk"], dict(data)))
 
-    counts = {"active_products": len(products), "asin_matched": 0,
+    counts = {"active_products": len(products), "bestseller_observations": bestseller_count, "asin_matched": 0,
               "deterministic_matched": 0, "already_valid": 0,
               "free_llm_matched": 0, "free_llm_attempted": 0,
               "free_llm_skipped_recent": 0, "unresolved": 0, "updated": 0}
@@ -208,15 +347,54 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
         title = row["title"] or ""
         asin = _asin_for_listing(external_id, row["url"])
 
-        # Use the same identifier registry as ingestion before any legacy
-        # title/ASIN fallback. A conflict must never fall through to an alias.
+        # Exact, validated ASIN identity wins before global-ID or title
+        # aliases. Ambiguous ASIN mappings stay unresolved for review.
+        valid_asin = []
+        for candidate in asin_rows.get(asin or "", []):
+            data = candidate.get("cpk_data") or {}
+            if candidate.get("cpk") and identity_is_usable(title, data, roles):
+                valid_asin.append(candidate)
+        for cpk in bestseller_cpks.get(asin or "", []):
+            for candidate in cpk_metadata.get(cpk, []):
+                data = candidate.get("cpk_data") or {}
+                if identity_is_usable(title, data, roles):
+                    valid_asin.append({**candidate, "cpk": cpk})
+        for candidate in observation_identities.get(asin or "", []):
+            data = candidate.get("cpk_data") or {}
+            if identity_is_usable(title, data, roles):
+                valid_asin.append(candidate)
+        asin_cpks = {candidate["cpk"] for candidate in valid_asin}
+        if len(asin_cpks) > 1:
+            counts["unresolved"] += 1
+            continue
+        if len(asin_cpks) == 1:
+            chosen = next(candidate for candidate in valid_asin if candidate["cpk"] in asin_cpks)
+            data = dict(chosen["cpk_data"] or {})
+            if (row["current_cpk"] == chosen["cpk"]
+                    and identity_is_usable(title, row["current_data"] or {}, roles)):
+                counts["asin_matched"] += 1
+                counts["already_valid"] += 1
+                continue
+            data["cpk"] = chosen["cpk"]
+            data["catalogue_identity_match"] = "exact_asin"
+            writes[external_id] = (chosen["cpk"], data,
+                                   float(chosen.get("cpk_confidence") or data.get("confidence") or 0.9))
+            counts["asin_matched"] += 1
+            continue
+        # With no valid exact-ASIN mapping, resolve captured global identifiers
+        # first, then the existing conservative manufacturer/model fallbacks.
         from app.gem_radar.product_identity_registry import resolve_identifiers
         raw = row["raw_specs"] or {}
         categories = {category for role in roles for category in _ROLE_CATEGORIES.get(role, set())}
         category = "ssd" if categories and categories <= {"ssd", "storage"} else (
             next(iter(categories)) if len(categories) == 1 else None)
+        captured = _captured_identity_fields(raw, row["url"])
         resolved = await resolve_identifiers(db, title=title, category=category,
-            gtin=raw.get("gtin"), mpn=raw.get("mpn"), source_url=row["url"])
+            brand=captured.get("brand") or raw.get("brand"),
+            gtin=captured.get("gtin") or raw.get("gtin"),
+            mpn=captured.get("mpn") or raw.get("mpn"),
+            model_number=captured.get("model_number") or raw.get("model_number"),
+            source_url=row["url"])
         if resolved:
             if resolved.get("status") == "deferred":
                 # Identifier alias locks are deliberately non-blocking. A
@@ -234,40 +412,45 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                     writes[external_id] = (row["current_cpk"], data, 0.0)
                 counts["unresolved"] += 1
                 continue
-            data = {**resolved["data"], "identity_claims": resolved["claims"],
-                    "catalogue_identity_match": "identifier_registry"}
-            writes[external_id] = (resolved["cpk"], data, 1.0)
-            counts["identifier_matched"] = counts.get("identifier_matched", 0) + 1
-            continue
-
-        # An exact ASIN CPK wins over a derived local identity, provided the
-        # source CPK has one unambiguous, category-compatible identity.
-        valid_asin = []
-        for candidate in asin_rows.get(asin or "", []):
-            data = candidate.get("cpk_data") or {}
-            if candidate.get("cpk") and identity_is_usable(title, data, roles):
-                valid_asin.append(candidate)
-        for cpk in bestseller_cpks.get(asin or "", []):
-            for candidate in cpk_metadata.get(cpk, []):
-                data = candidate.get("cpk_data") or {}
-                if identity_is_usable(title, data, roles):
-                    valid_asin.append({**candidate, "cpk": cpk})
-        asin_cpks = {candidate["cpk"] for candidate in valid_asin}
-        chosen = None
-        if len(asin_cpks) == 1:
-            chosen = next(candidate for candidate in valid_asin if candidate["cpk"] in asin_cpks)
-            data = dict(chosen["cpk_data"] or {})
-            if (row["current_cpk"] == chosen["cpk"]
-                    and identity_is_usable(title, row["current_data"] or {}, roles)):
-                counts["asin_matched"] += 1
-                counts["already_valid"] += 1
+            strong_identifier_claims = {
+                claim.get("kind") for claim in resolved.get("claims", [])
+                if claim.get("kind") in {"gtin", "mpn", "model_number"}
+            }
+            if resolved.get("status") == "new" and strong_identifier_claims:
+                resolved = await resolve_identifiers(
+                    db, title=title, category=category,
+                    brand=captured.get("brand") or raw.get("brand"),
+                    gtin=captured.get("gtin") or raw.get("gtin"),
+                    mpn=captured.get("mpn") or raw.get("mpn"),
+                    model_number=captured.get("model_number") or raw.get("model_number"),
+                    source_url=row["url"], persist=False,
+                )
+                if resolved and resolved.get("status") == "conflict":
+                    counts["unresolved"] += 1
+                    continue
+                if resolved and resolved.get("status") == "matched":
+                    data = {**resolved["data"], "identity_claims": resolved["claims"],
+                            "catalogue_identity_match": "identifier_registry"}
+                    if identity_is_usable(title, data, roles):
+                        writes[external_id] = (resolved["cpk"], data, 1.0)
+                        counts["identifier_matched"] = counts.get("identifier_matched", 0) + 1
+                        continue
+                resolved = None
+            elif resolved.get("status") == "new":
+                # Do not turn an ASIN-only or title-only observation into a
+                # newly minted cross-retailer identity. The manufacturer/model
+                # fallback below must independently establish a specific SKU.
+                resolved = None
+            if resolved:
+                data = {**resolved["data"], "identity_claims": resolved["claims"],
+                        "catalogue_identity_match": "identifier_registry"}
+                if not identity_is_usable(title, data, roles):
+                    counts["unresolved"] += 1
+                    continue
+                writes[external_id] = (resolved["cpk"], data, 1.0)
+                counts["identifier_matched"] = counts.get("identifier_matched", 0) + 1
                 continue
-            data["cpk"] = chosen["cpk"]
-            data["catalogue_identity_match"] = "exact_asin"
-            writes[external_id] = (chosen["cpk"], data,
-                                   float(chosen.get("cpk_confidence") or data.get("confidence") or 0.9))
-            counts["asin_matched"] += 1
-            continue
+
 
         current_data = row["current_data"] or {}
         if row["current_cpk"] and identity_is_usable(title, current_data, roles):
@@ -400,8 +583,89 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                 updated_at = CURRENT_TIMESTAMP
         """), {"listing_id": external_id, "cpk": cpk,
                 "cpk_data": json.dumps(data), "confidence": confidence})
+    # Carry every validated Amazon listing identity back to its exact ASIN
+    # observation. Later catalogue syncs can then link retailer listings by
+    # the recovered CPK instead of leaving the bestseller ASIN-only.
+    by_asin: dict[str, dict[str, dict]] = {}
+    for row in products:
+        asin = _asin_for_listing(row["external_id"], row["url"])
+        if not asin:
+            continue
+        roles = set(row["roles"] or [])
+        result = writes.get(row["external_id"])
+        if result:
+            cpk, data, confidence = result
+        elif row["current_cpk"] and identity_is_usable(
+                row["title"] or "", row["current_data"] or {}, roles):
+            cpk, data, confidence = (
+                row["current_cpk"], row["current_data"] or {}, row["current_confidence"] or 1.0)
+        else:
+            continue
+        if (not identity_is_usable(row["title"] or "", data, roles)
+                or float(confidence or 0) <= 0):
+            continue
+        candidate = {"cpk": cpk, "data": data, "confidence": confidence,
+                     "capture": _captured_identity_fields(row["raw_specs"], row["url"]),
+                     "url": row["url"], "categories": sorted({
+                         category for product in products
+                         if _asin_for_listing(product["external_id"], product["url"]) == asin
+                         for role in (product["roles"] or [])
+                         for category in _ROLE_CATEGORIES.get(role, {role})
+                     })}
+        by_asin.setdefault(asin, {})[str(cpk)] = candidate
+
+    backfilled = 0
+    for asin, candidates in by_asin.items():
+        # Multiple incompatible CPKs for one exact ASIN need review; never
+        # choose one by row order or overwrite a conflicting saved identity.
+        if len(candidates) != 1:
+            continue
+        candidate = next(iter(candidates.values()))
+        cpk, data = candidate["cpk"], dict(candidate["data"])
+        identity_data = {**data, "cpk": cpk}
+        await db.execute(text("""
+            INSERT INTO gem_radar_listing_cpk
+                (listing_id, cpk, cpk_data, cpk_confidence, updated_at)
+            VALUES (:asin, :cpk, CAST(:cpk_data AS jsonb), :confidence, CURRENT_TIMESTAMP)
+            ON CONFLICT (listing_id) DO UPDATE SET
+                cpk_data = EXCLUDED.cpk_data,
+                cpk_confidence = EXCLUDED.cpk_confidence,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE gem_radar_listing_cpk.cpk = EXCLUDED.cpk
+        """), {"asin": asin, "cpk": cpk, "cpk_data": json.dumps(identity_data),
+                "confidence": candidate["confidence"]})
+        capture = candidate["capture"]
+        identity_snapshot = None
+        if capture:
+            identity_snapshot = json.dumps({
+                "status": "captured", "source": "exact_product_page",
+                "url": candidate["url"], "identifiers": capture,
+                "cpk": cpk, "identity_claims": data.get("identity_claims") or [],
+            })
+        categories = candidate["categories"]
+        if identity_snapshot:
+            result = await db.execute(text("""
+                UPDATE amazon_bestseller_observations
+                SET cpk = :cpk, product_capture = CAST(:capture AS json)
+                WHERE asin = :asin AND category = ANY(:categories)
+                  AND (cpk IS NULL OR (
+                      cpk = :cpk AND (
+                          product_capture IS NULL
+                          OR product_capture->>'cpk' IS DISTINCT FROM :cpk
+                      )
+                  ))
+            """), {"asin": asin, "cpk": cpk, "categories": categories,
+                    "capture": identity_snapshot})
+        else:
+            result = await db.execute(text("""
+                UPDATE amazon_bestseller_observations SET cpk = :cpk
+                WHERE asin = :asin AND category = ANY(:categories) AND cpk IS NULL
+            """), {"asin": asin, "cpk": cpk, "categories": categories})
+        backfilled += int(result.rowcount or 0)
     product_by_id = {product["listing_pk"]: product for product in products}
     for listing_pk, marker in resolution_markers.items():
+        if listing_pk < 0:
+            continue
         row = product_by_id[listing_pk]
         raw_specs = dict(row["raw_specs"] or {})
         raw_specs["catalogue_cpk_resolution"] = marker
@@ -410,4 +674,5 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
             WHERE id = :listing_pk
         """), {"listing_pk": listing_pk, "raw_specs": json.dumps(raw_specs)})
     counts["updated"] = len(writes)
+    counts["asin_observations_backfilled"] = backfilled
     return counts
