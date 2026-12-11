@@ -396,7 +396,7 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
     from app.services.component_media_identity import inherit_family_media_reviews
     await inherit_family_media_reviews(db)
     return {'source_products':len(prepared), 'removed_memberships':removed,
-            'range_policy':'top20-all-physical-buckets-with-playbook-exceptions', 'created_listings':created_listings,
+            'range_policy':'all-eligible-ranked-products-per-physical-bucket', 'created_listings':created_listings,
             'historical_source_identities':len(historical),
             'created_variants':created_variants,'new_products_published':0,
             'free_software_sync':free_software_sync}
