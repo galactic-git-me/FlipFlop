@@ -194,16 +194,26 @@ async def bestseller_catalogue(db: AsyncSession = Depends(get_db)):
     approved component or procurement quote.
     """
     rows = (await db.execute(text("""
-        WITH latest AS (
-            SELECT DISTINCT ON (category, asin)
-                category, asin, title, url, image_url, rank, cpk, price,
-                rating, review_count, captured_at
+        WITH latest_capture AS (
+            SELECT category, max(captured_at) - interval '1 second' AS captured_after
             FROM amazon_bestseller_observations
-            ORDER BY category, asin, captured_at DESC
+            GROUP BY category
+        ), latest AS (
+            SELECT DISTINCT ON (category, asin)
+                observation.category, observation.asin, observation.title,
+                observation.url, observation.image_url, observation.rank,
+                observation.cpk, observation.price, observation.rating,
+                observation.review_count, observation.captured_at
+            FROM amazon_bestseller_observations observation
+            JOIN latest_capture capture ON capture.category = observation.category
+            WHERE observation.captured_at >= capture.captured_after
+            ORDER BY observation.category, observation.asin,
+                observation.captured_at DESC, observation.id DESC
         )
         SELECT a.category, a.asin, a.title, a.url, a.image_url, a.rank,
             COALESCE(a.cpk, 'asin:' || a.asin) AS cpk, a.price,
             a.rating, a.review_count, a.captured_at,
+            m.listing_id AS active_marketplace_listing_id,
             COALESCE(r.status, 'pending') AS review_status,
             r.selected_media->'identity_reviews'->a.asin AS identity_review,
             COALESCE(m.listing_id, 'amazon-bestseller:' || a.asin) AS marketplace_listing_id,
@@ -233,6 +243,34 @@ async def bestseller_catalogue(db: AsyncSession = Depends(get_db)):
                 ORDER BY observed_at DESC, id DESC LIMIT 1
             ) o ON true
             WHERE s.delivered_price > 0
+              AND EXISTS (
+                SELECT 1
+                FROM gem_radar_listing_observations observation
+                LEFT JOIN gem_radar_listing_lifecycle lifecycle
+                  ON lifecycle.listing_id = observation.listing_id
+                WHERE observation.listing_id = s.listing_id
+                  AND observation.id = (
+                    SELECT latest_observation.id
+                    FROM gem_radar_listing_observations latest_observation
+                    WHERE latest_observation.listing_id = s.listing_id
+                    ORDER BY latest_observation.observed_at DESC, latest_observation.id DESC
+                    LIMIT 1
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM listing_archive archive
+                    WHERE archive.external_id = observation.listing_id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM listings listing
+                    WHERE listing.external_id = observation.listing_id
+                      AND listing.status <> 'active'
+                  )
+                  AND (
+                    lifecycle.listing_id IS NULL
+                    OR lifecycle.status = 'active'
+                    OR observation.observed_at > lifecycle.archived_at
+                  )
+              )
               AND (s.listing_id = a.asin OR (
                 a.cpk IS NOT NULL AND s.cpk = a.cpk AND s.category IN (
                   CASE a.category WHEN 'storage' THEN 'ssd'
@@ -240,20 +278,20 @@ async def bestseller_catalogue(db: AsyncSession = Depends(get_db)):
                   a.category
                 )
               ))
-            ORDER BY (s.listing_id = a.asin) DESC,
-                (COALESCE(
+            ORDER BY (COALESCE(
                 CASE WHEN s.image_url ~* '^https?://' AND s.image_url NOT LIKE '%._RC' THEN s.image_url END,
                 o.image_url
             ) IS NOT NULL) DESC,
+                s.listing_id,
                 s.scored_at DESC
             LIMIT 1
         ) m ON true
         LEFT JOIN curated_bestseller_reviews r
             ON r.category = a.category AND r.cpk = COALESCE(a.cpk, 'asin:' || a.asin)
-        WHERE a.category <> 'cooler' OR (
+        WHERE (a.category <> 'cooler' OR (
             a.title ~* '\\m(cpu[[:space:]]+(air[[:space:]]+|liquid[[:space:]]+)?cooler|air[[:space:]]+cooler|liquid[[:space:]]+cooler|aio|all[-[:space:]]in[-[:space:]]one[[:space:]]+(cpu[[:space:]]+)?cooler|cpu[[:space:]]+heatsink)\\M'
             AND a.title !~* '\\m(thermal[[:space:]]+paste|paste|thermal[[:space:]]+compound|thermal[[:space:]]+grease|thermal[[:space:]]+pad|cooling[[:space:]]+pad|case[[:space:]]+fan|fan[[:space:]]+hub)\\M'
-        )
+        ))
         ORDER BY a.category, a.rank
     """))).mappings().all()
     from app.services.bestseller_identity_review import identity_fingerprint
