@@ -357,7 +357,7 @@ def test_multi_device_storage_requires_a_distinct_catalogue_variant_per_drive():
 
     assert 'storage_secondary' in required_parts(definition)
     parts,blockers=assemble_components(definition,[])
-    assert any('storage_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('storage_secondary' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
     assert parts=={}
 
 
@@ -408,7 +408,7 @@ def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     parts,blockers=assemble_components(definition,candidates)
 
     assert 'psu' not in parts
-    assert any('psu' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('psu' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
 
     valid={'role':'psu','title':'850W ATX PC power supply','variant_id':20,'listing_id':120,
         'listing_price_gbp':'80.00'}
@@ -462,7 +462,7 @@ def test_dual_boot_requires_both_catalogue_software_items():
 
     assert required_parts(definition)[-2:]==('os','os_secondary')
     _,blockers=assemble_components(definition,[])
-    assert any('os_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('os_secondary' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
     assert unmodelled_required_components(definition)==[]
 
 
