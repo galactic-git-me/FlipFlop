@@ -124,7 +124,12 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
         async def __aexit__(self,*_args):return False
         async def commit(self):events.append('commit')
         async def execute(self,*_args,**_kwargs):
-            return SimpleNamespace(scalar_one_or_none=lambda:None,scalars=lambda:SimpleNamespace(all=lambda:[]))
+            empty_rows = lambda: SimpleNamespace(all=lambda: [])
+            return SimpleNamespace(
+                scalar_one_or_none=lambda:None,
+                scalars=empty_rows,
+                mappings=empty_rows,
+            )
     monkeypatch.setattr(database,'AsyncSessionLocal',Session)
     async def ranks(**_kwargs):return {}
     async def sync(_db,*,check_free_software=True):
@@ -132,10 +137,18 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
     async def capture(_db):
         assert events==['commit','catalogue','commit','discovery','commit']
         events.append('capture');return {}
+    async def identity_capture(_db,*,limit):
+        assert limit==64
+        events.append('identity_capture');return {}
+    async def cpk_reconciliation(_db):
+        events.append('cpk_reconciliation');return {}
     async def discovery(_db):events.append('discovery');return {}
     monkeypatch.setattr('app.services.playbook_requirement_sources.discover_missing_requirement_sources',discovery)
+    monkeypatch.setattr(playbook_product_capture,'refresh_bestseller_identity_details',identity_capture)
+    monkeypatch.setattr('app.services.catalogue_cpk.reconcile_active_catalogue_cpks',cpk_reconciliation)
     async def failed_build(_db,_actor):
-        assert events[-4:]==['capture','commit','catalogue_after_capture','commit']
+        assert events[-8:]==['capture','commit','identity_capture','commit','cpk_reconciliation',
+            'commit','catalogue_after_capture','commit']
         raise RuntimeError('build failed after source capture')
     monkeypatch.setattr(amazon_bestsellers,'scrape_amazon_component_bestsellers',ranks)
     monkeypatch.setattr(bestseller_catalogue_sync,'sync_bestseller_catalogues',sync)
@@ -144,7 +157,7 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
     with pytest.raises(RuntimeError,match='build failed'):
         await playbook_service.run_playbook_refresh(0)
     assert events==['commit','catalogue','commit','discovery','commit','capture','commit',
-        'catalogue_after_capture','commit']
+        'identity_capture','commit','cpk_reconciliation','commit','catalogue_after_capture','commit']
 
 
 @pytest.mark.asyncio

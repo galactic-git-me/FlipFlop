@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from urllib.parse import parse_qs
 import httpx
 from bs4 import BeautifulSoup
+from sqlalchemy import select
 from urllib.parse import urljoin
 
 RETAILERS=('amazon.co.uk','overclockers.co.uk')
