@@ -431,16 +431,24 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                     model_number=captured.get("model_number") or raw.get("model_number"),
                     source_url=row["url"], persist=True,
                 )
+                if resolved and resolved.get("status") == "deferred":
+                    counts["deferred"] = counts.get("deferred", 0) + 1
+                    continue
                 if resolved and resolved.get("status") == "conflict":
                     counts["unresolved"] += 1
                     continue
-                if resolved and resolved.get("status") == "matched":
+                if resolved and resolved.get("status") in {"matched", "new"}:
                     data = {**resolved["data"], "identity_claims": resolved["claims"],
                             "catalogue_identity_match": "identifier_registry"}
                     if identity_is_usable(title, data, roles):
                         writes[external_id] = (resolved["cpk"], data, 1.0)
                         counts["identifier_matched"] = counts.get("identifier_matched", 0) + 1
                         continue
+                    counts["unresolved"] += 1
+                    continue
+                if resolved and resolved.get("status") == "conflict":
+                    counts["unresolved"] += 1
+                    continue
                 resolved = None
             elif resolved.get("status") in {"new", "proposed_new"}:
                 # Do not turn an ASIN-only or title-only observation into a
@@ -456,6 +464,14 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                     model_number=captured.get("model_number") or raw.get("model_number"),
                     source_url=row["url"], persist=True,
                 )
+                if resolved and resolved.get("status") == "deferred":
+                    counts["deferred"] = counts.get("deferred", 0) + 1
+                    continue
+                if resolved and resolved.get("status") == "conflict":
+                    counts["unresolved"] += 1
+                    continue
+                if resolved and resolved.get("status") not in {"matched", "new"}:
+                    resolved = None
             if resolved:
                 data = {**resolved["data"], "identity_claims": resolved["claims"],
                         "catalogue_identity_match": "identifier_registry"}
@@ -652,10 +668,20 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
         capture = candidate["capture"]
         identity_snapshot = None
         if capture:
+            observation_capture = await db.execute(text("""
+                SELECT product_capture FROM amazon_bestseller_observations
+                WHERE asin = :asin AND category = ANY(:categories)
+                  AND product_capture IS NOT NULL
+                ORDER BY captured_at DESC, id DESC LIMIT 1
+            """), {"asin": asin, "categories": candidate["categories"]})
+            existing_row = observation_capture.mappings().first()
+            existing_capture = (dict(existing_row["product_capture"])
+                if existing_row and isinstance(existing_row.get("product_capture"), dict) else {})
             identity_snapshot = json.dumps({
-                "status": "captured", "source": "exact_product_page",
-                "url": candidate["url"], "identifiers": capture,
-                "cpk": cpk, "identity_claims": data.get("identity_claims") or [],
+                **existing_capture, "status": "captured",
+                "source": "exact_product_page", "url": candidate["url"],
+                **capture, "cpk": cpk,
+                "identity_claims": data.get("identity_claims") or [],
             })
         categories = candidate["categories"]
         if identity_snapshot:
