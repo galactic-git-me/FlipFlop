@@ -3196,6 +3196,10 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
     from app.services.catalogue_cpk import reconcile_active_catalogue_cpks
     cpk_reconciliation=await reconcile_active_catalogue_cpks(db,allow_model_extraction=resolve_missing)
     sync={**sync,'catalogue_cpk':cpk_reconciliation}
+    if cpk_reconciliation.get('asin_observations_backfilled',0):
+        from app.services.bestseller_catalogue_sync import sync_bestseller_catalogues
+        relinked=await sync_bestseller_catalogues(db,check_free_software=False)
+        sync={**sync,'post_identity_catalogue_sync':relinked}
     parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
     settings=await db.get(AppSettings,1)
     from app.services.hardware_performance import load_benchmark_context
@@ -4171,7 +4175,9 @@ async def run_playbook_refresh(actor_id=0,progress=None):
     async with AsyncSessionLocal() as db:
         from app.services.amazon_bestsellers import scrape_amazon_component_bestsellers
         from app.services.bestseller_catalogue_sync import sync_bestseller_catalogues
-        from app.services.playbook_product_capture import refresh_selected_product_facts
+        from app.services.playbook_product_capture import (
+            refresh_bestseller_identity_details, refresh_selected_product_facts,
+        )
         stage_seconds={}
         async def timed_stage(name,operation):
             started=perf_counter()
@@ -4211,6 +4217,17 @@ async def run_playbook_refresh(actor_id=0,progress=None):
         if progress: progress('Refreshing exact supplier prices, stock and delivery facts')
         capture=await timed_stage('exact_product_capture_seconds',lambda:refresh_selected_product_facts(db))
         await db.commit()
+        if progress: progress('Capturing exact identifiers from current Amazon bestseller product pages')
+        bestseller_identity_capture=await timed_stage(
+            'bestseller_identity_capture_seconds',
+            lambda: refresh_bestseller_identity_details(db, limit=64))
+        await db.commit()
+        if progress: progress('Reconciling Amazon ASINs, global identifiers and manufacturer/model identities')
+        from app.services.catalogue_cpk import reconcile_active_catalogue_cpks
+        bestseller_cpk_reconciliation=await timed_stage(
+            'bestseller_cpk_reconciliation_seconds',
+            lambda: reconcile_active_catalogue_cpks(db))
+        await db.commit()
         if progress: progress('Linking newly captured offers into Playbook catalogues')
         catalogue_sync_after_capture=await timed_stage('catalogue_sync_after_capture_seconds',
             lambda:sync_bestseller_catalogues(db,check_free_software=False))
@@ -4238,5 +4255,7 @@ async def run_playbook_refresh(actor_id=0,progress=None):
         return {**{key:value for key,value in result.items() if key not in {'offers','catalogue_sync'}},
             'catalogue_sync':catalogue_sync,'catalogue_sync_after_capture':catalogue_sync_after_capture,
             'bestseller_refresh':bestseller_refresh,
+            'bestseller_identity_capture':bestseller_identity_capture,
+            'bestseller_cpk_reconciliation':bestseller_cpk_reconciliation,
             'gamers_outlet_refresh':gamers_outlet_refresh,'product_capture':capture,'requirement_discovery':requirement_discovery,
             'engineering_research':engineering_research,'stage_seconds':stage_seconds}
