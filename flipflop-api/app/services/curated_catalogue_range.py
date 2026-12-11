@@ -23,6 +23,10 @@ def authored_requirements(build):
 
 def range_bucket(category, title):
     role = {"cooler": "cooling", "ssd": "storage", "storage_secondary": "storage"}.get(category, category)
+    if role == "ram":
+        from app.services.amazon_bestsellers import bestseller_item_matches_category
+        if not bestseller_item_matches_category(title, "ram"):
+            return None
     if role == "storage":
         if re.search(r"\bsata\b", title, re.I):
             return "sata"
@@ -35,6 +39,10 @@ def range_bucket(category, title):
 def _matches_requirement(role, title, specification):
     if not specification:
         return False
+    if role == "ram":
+        from app.services.amazon_bestsellers import bestseller_item_matches_category
+        if not bestseller_item_matches_category(title, "ram"):
+            return False
     if role in {"cpu", "gpu"}:
         from app.services.benchmark_normaliser import normalise_cpu, normalise_gpu
         normalize = normalise_cpu if role == "cpu" else normalise_gpu
@@ -71,7 +79,7 @@ def _matches_requirement(role, title, specification):
 
 
 def select_curated_range(observations, builds):
-    """Top twenty per hardware bucket, plus authored exceptions.
+    """All eligible ranked products per hardware bucket, plus authored exceptions.
 
     Input must already contain only eligible observations from each category's
     latest captured list. One best-ranked exact fallback is retained for each
@@ -89,12 +97,9 @@ def select_curated_range(observations, builds):
         if row.asin in {item.asin for item in items}:
             continue
         items.append(row)
-        # Each physical role, including PC cases, has its own top-twenty quota.
-
-        if len(items) <= 20:
-            key = (row.category, row.asin)
-            selected[key] = row
-            reasons[key] = {"kind": "bestseller", "bucket": bucket, "rank": row.rank}
+        key = (row.category, row.asin)
+        selected[key] = row
+        reasons[key] = {"kind": "bestseller", "bucket": bucket, "rank": row.rank}
     for build in builds:
         used_storage_asins = set()
         for role, specification in authored_requirements(build):

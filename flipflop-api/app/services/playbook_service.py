@@ -45,7 +45,6 @@ def _evaluate_playbook_fit(parts, case, *, gpu_required=True):
 
 MODES=('fast_track','standard','flexible')
 SOURCE='catalogue_playbook_service_v1'
-MAX_CHOICES_PER_ROLE=100
 
 PLAYBOOK_REFRESH_HEARTBEAT_SECONDS=15
 PLAYBOOK_REFRESH_STALE_AFTER=timedelta(minutes=5)
@@ -843,9 +842,8 @@ def _plausible_role_candidate(role,title):
                 and re.search(r'\b(?:am[45]|lga\s*\d{4,5}|atx|micro[- ]?atx|mini[- ]?itx)\b',text,re.I)))
         return board and not re.search(r'\b(?:socket\s+protector|tray\s+only|replacement\s+socket|cover\s+only|repair\s+kit)\b',text,re.I)
     if role=='ram':
-        # Keep laptop SO-DIMM listings from consuming the desktop RAM
-        # bestseller quota before the eligible top-ten range is selected.
-        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook)\b',text,re.I):
+        from app.services.amazon_bestsellers import bestseller_item_matches_category
+        if not bestseller_item_matches_category(text,'ram'):
             return False
         if re.search(r'\b(?:processor|motherboard|mainboard)\b',text,re.I):
             return False
@@ -1407,7 +1405,7 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
         values=choices(role,chosen)
         if values:chosen[role]=deepcopy(values[0])
         elif not pools[role]:
-            blockers.append(f'No exact-ASIN current top-20 {role} product with a linked supplier listing is eligible for this cell')
+            blockers.append(f'No exact-ASIN current Amazon bestseller {role} product with a linked supplier listing is eligible for this cell')
         elif tier in {'Budget','Mid-range'} and any(_has_current_supplier(row) for row in pools[role]):
             blockers.append(f'No current segment-fit {role} product has a verified landed item price and postage basis for the {tier} tier')
         elif tier in {'Budget','Mid-range'}:
@@ -1901,44 +1899,9 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
             items=eligible
         items.sort(key=lambda row:(row[0].status!='active',row[3].get('rank') or 10000,
             row[1].price is None, row[1].price if row[1].price is not None else 0, row[0].id))
-        # Bound source lookups and search effort; never fetch the public catalogue
-        # here because unpublished cells also need automatically built proposals.
-        bounded_items=items[:MAX_CHOICES_PER_ROLE]
-        existing_ids={row[0].id for row in bounded_items}
-        for row in items[MAX_CHOICES_PER_ROLE:]:
-            raw=row[1].raw_specs if isinstance(row[1].raw_specs,dict) else {}
-            reason=raw.get('curated_range') if isinstance(raw.get('curated_range'),dict) else {}
-            if reason.get('kind')=='playbook_requirement' and row[0].id not in existing_ids:
-                bounded_items.append(row);existing_ids.add(row[0].id)
-        if role=='storage_secondary' and items:
-            # The secondary-drive catalogue can contain hundreds of low-capacity
-            # options. Preserve candidates that can satisfy an authored 8TB-class
-            # data-drive requirement even when bestseller/price ordering places
-            # them beyond the generic per-role limit.
-            from app.services.curated_build_policy import _capacity_gb
-            capacities=[]
-            playbook=(await db.execute(select(Playbook).where(Playbook.id==parent_id))).scalar_one_or_none()
-            for definition in definitions()['builds']:
-                if playbook is None or definition.get('segment')!=playbook.name:
-                    continue
-                storage=[item.strip() for item in str(
-                    definition.get('components',{}).get('storage') or '').split('+') if item.strip()]
-                if len(storage)>1:
-                    capacity=_capacity_gb(storage[1])
-                    if capacity:
-                        capacities.append(capacity)
-            minimum=max(capacities,default=None)
-            if minimum:
-                existing_ids={row[0].id for row in bounded_items}
-                for row in items[MAX_CHOICES_PER_ROLE:]:
-                    title=row[1].title or ''
-                    if (_capacity_gb(title) or 0)>=minimum and not re.search(
-                            r'\b(?:external|portable|USB)\b',title,re.I) and re.search(
-                            r'\b(?:NVMe|SATA|M\.2|PCIe)\b',title,re.I):
-                        if row[0].id not in existing_ids:
-                            bounded_items.append(row)
-                            existing_ids.add(row[0].id)
-        for variant,listing,slot,bestseller in bounded_items:
+        # Rank is a tie-break, not a source-pool cap: evaluate every eligible
+        # current product so items beyond rank 20/100 remain selectable.
+        for variant,listing,slot,bestseller in items:
             if not _plausible_role_candidate(slot.slot_type,listing.title):
                 continue
             if slot.slot_type=='os' and not _verified_windows_licence_listing(listing):
@@ -2564,7 +2527,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     selection_rationale={
         'version':1,'segment':definition['segment'],'tier':definition['tier'],
         'authored_workload':definition.get('use'),
-        'candidate_pool_rule':'Only current top-20 Amazon UK bestseller products with exact ASIN/URL identity, or an explicitly recorded authored requirement exception, enter physical-role selection; each selected role still needs an underlying supplier listing.',
+        'candidate_pool_rule':'All current eligible Amazon UK bestseller products with exact ASIN/URL identity, or an explicitly recorded authored requirement exception, enter physical-role selection; each selected role still needs an underlying supplier listing.',
         'segment_fit_rule':'Apply each role\'s authored cell specification and workload-related benchmark floor before tier ordering; then run the existing full-build compatibility and local review gates.',
         'tier_rule':{'Budget':'nearest-rank 10th percentile of verified landed cost','Mid-range':'nearest-rank 50th percentile of verified landed cost','High-end':'nearest-rank 90th percentile of verified landed cost after the authored performance floor'}[definition['tier']],
         'percentile_method':'nearest-rank over distinct current segment-fit products with verified landed price; performance remains an eligibility floor, demand evidence only breaks ties',
