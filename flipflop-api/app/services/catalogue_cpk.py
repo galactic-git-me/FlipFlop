@@ -303,10 +303,16 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
             if row["external_id"].startswith("amazon-bestseller:")
         ]
         observations_by_identity = (await db.execute(text("""
-            SELECT DISTINCT ON (asin) asin, cpk, cpk_data, cpk_confidence
-            FROM amazon_bestseller_observations
-            WHERE asin = ANY(:asins) AND cpk = ANY(:cpks)
-            ORDER BY asin, captured_at DESC, id DESC
+            SELECT DISTINCT ON (observation.asin, observation.cpk)
+                   observation.asin, observation.cpk,
+                   identity.cpk_data, identity.cpk_confidence
+            FROM amazon_bestseller_observations observation
+            JOIN gem_radar_listing_cpk identity ON identity.cpk = observation.cpk
+            WHERE observation.asin = ANY(:asins)
+              AND observation.cpk = ANY(:cpks)
+            ORDER BY observation.asin, observation.cpk,
+                     observation.captured_at DESC, observation.id DESC,
+                     identity.updated_at DESC, identity.listing_id
         """), {"asins": synthetic_asins, "cpks": list(observation_cpks)})).mappings().all()
         for row in observations_by_identity:
             observation_identities.setdefault(row["asin"], []).append(dict(row))
@@ -416,7 +422,7 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                 claim.get("kind") for claim in resolved.get("claims", [])
                 if claim.get("kind") in {"gtin", "mpn", "model_number"}
             }
-            if resolved.get("status") == "new" and strong_identifier_claims:
+            if resolved.get("status") in {"new", "proposed_new"} and strong_identifier_claims:
                 resolved = await resolve_identifiers(
                     db, title=title, category=category,
                     brand=captured.get("brand") or raw.get("brand"),
@@ -436,7 +442,7 @@ async def reconcile_active_catalogue_cpks(db: AsyncSession, *, allow_model_extra
                         counts["identifier_matched"] = counts.get("identifier_matched", 0) + 1
                         continue
                 resolved = None
-            elif resolved.get("status") == "new":
+            elif resolved.get("status") in {"new", "proposed_new"}:
                 # Do not turn an ASIN-only or title-only observation into a
                 # newly minted cross-retailer identity. The manufacturer/model
                 # fallback below must independently establish a specific SKU.
