@@ -52,6 +52,7 @@ from app.gem_radar import pipeline_status
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
+from app.models.gem_radar_marketplace_sourcing_result import GemRadarMarketplaceSourcingResult
 from app.models.submission_queue import SubmissionQueue
 from app.gem_radar.purchases import create_provisional_purchase
 from app.gem_radar.seller_intelligence import get_seller_profile
@@ -84,6 +85,65 @@ from app.services.playbook_extension import bestseller_tags_for_cpks
 router = APIRouter(prefix="/gem-radar", tags=["gem-radar"])
 
 _GEM_SPOTLIGHT_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+class MarketplaceSourcingResultsRequest(BaseModel):
+    jobId: str
+    listings: list[dict]
+
+
+class MarketplaceSourcingResultsResponse(BaseModel):
+    job_id: str
+    received_count: int
+    stored_count: int
+
+
+@router.post("/sourcing/results", response_model=MarketplaceSourcingResultsResponse)
+async def submit_marketplace_sourcing_results(
+    payload: MarketplaceSourcingResultsRequest,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> MarketplaceSourcingResultsResponse:
+    """Persist product-page variant evidence independently from scan queue timing.
+
+    Extension scan submissions are asynchronous, so evidence may arrive before
+    its listing observation exists. This ledger retains it durably and makes
+    repeated page submissions idempotent by job, marketplace, and listing.
+    """
+    from fastapi import HTTPException
+    from sqlalchemy.dialects.postgresql import insert
+
+    job_id = payload.jobId.strip()
+    if not job_id or len(job_id) > 255 or len(payload.listings) > 100:
+        raise HTTPException(status_code=422, detail="Invalid sourcing job or listing count")
+
+    rows = []
+    for listing in payload.listings:
+        marketplace = str(listing.get("marketplace") or "").strip().lower()
+        listing_id = str(listing.get("marketplaceListingId") or "").strip()
+        if not marketplace or len(marketplace) > 40 or not listing_id or len(listing_id) > 255:
+            raise HTTPException(status_code=422, detail="Each sourcing result requires marketplace and marketplaceListingId")
+        rows.append({
+            "job_id": job_id,
+            "marketplace": marketplace,
+            "marketplace_listing_id": listing_id,
+            "result_json": listing,
+        })
+
+    if rows:
+        statement = insert(GemRadarMarketplaceSourcingResult).values(rows)
+        statement = statement.on_conflict_do_update(
+            constraint="uq_gem_radar_sourcing_job_market_listing",
+            set_={"result_json": statement.excluded.result_json, "received_at": func.now()},
+        )
+        await db.execute(statement)
+        await db.commit()
+
+    return MarketplaceSourcingResultsResponse(
+        job_id=job_id,
+        received_count=len(payload.listings),
+        stored_count=len(rows),
+    )
 
 
 @router.get('/playbook-market-searches')
