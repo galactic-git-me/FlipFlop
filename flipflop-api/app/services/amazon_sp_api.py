@@ -269,7 +269,7 @@ class AmazonSPAPI:
                 except AmazonSPAPIError as error:
                     if error.rate_limit_per_second:
                         _competitive_summary_interval_seconds = 1 / error.rate_limit_per_second
-                    if error.status_code != 429 or attempt == 2:
+                    if error.status_code != 429:
                         raise
                     cooldown = max(
                         _competitive_summary_interval_seconds,
@@ -279,6 +279,8 @@ class AmazonSPAPI:
                         _competitive_summary_next_request_at,
                         time.monotonic() + cooldown,
                     )
+                    if attempt == 2:
+                        raise
                     continue
 
                 try:
