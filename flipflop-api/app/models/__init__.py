@@ -41,6 +41,7 @@ from app.models.inventory_allocation import InventoryAllocation
 from app.models.pricing_bias import PricingBias
 from app.models.draft_build import DraftBuild
 from app.models.gem_radar_observation import GemRadarListingObservation
+from app.models.gem_radar_marketplace_sourcing_result import GemRadarMarketplaceSourcingResult
 from app.models.gem_radar_listing_lifecycle import GemRadarListingLifecycle
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
 from app.models.gem_radar_seller_profile import GemRadarSellerProfile
@@ -120,6 +121,7 @@ __all__ = [
     "PricingBias",
     "DraftBuild",
     "GemRadarListingObservation",
+    "GemRadarMarketplaceSourcingResult",
     "GemRadarScoredListing",
     "GemRadarSellerProfile",
     "GemRadarSoldObservation",
