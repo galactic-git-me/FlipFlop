@@ -9,10 +9,10 @@ when a category or approval requirement still needs seller action.
 from __future__ import annotations
 
 import asyncio
-from email.utils import parsedate_to_datetime
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 from typing import Any
 
