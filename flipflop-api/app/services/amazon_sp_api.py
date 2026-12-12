@@ -8,8 +8,11 @@ when a category or approval requirement still needs seller action.
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 from typing import Any
 
@@ -18,11 +21,27 @@ import httpx
 from app.config import get_settings
 
 
+_COMPETITIVE_SUMMARY_DEFAULT_RATE = 0.033
+_competitive_summary_interval_seconds = 1 / _COMPETITIVE_SUMMARY_DEFAULT_RATE
+_competitive_summary_next_request_at = 0.0
+_competitive_summary_lock = asyncio.Lock()
+
+
 class AmazonSPAPIError(RuntimeError):
-    def __init__(self, message: str, *, status_code: int | None = None, details: Any = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        details: Any = None,
+        retry_after_seconds: float | None = None,
+        rate_limit_per_second: float | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.details = details
+        self.retry_after_seconds = retry_after_seconds
+        self.rate_limit_per_second = rate_limit_per_second
 
     def safe_diagnostics(self) -> dict[str, Any]:
         """Return only bounded Amazon error codes/messages, never raw bodies."""
@@ -92,10 +111,24 @@ class AmazonSPAPI:
                 headers["content-type"] = "application/json"
             response = await client.request(method, f"{self.endpoint}{path}", headers=headers, **kwargs)
         if response.status_code >= 400:
+            try:
+                retry_after = float(response.headers.get("Retry-After", ""))
+            except (TypeError, ValueError):
+                try:
+                    retry_date = parsedate_to_datetime(response.headers.get("Retry-After", ""))
+                    retry_after = max(0.0, (retry_date - datetime.now(timezone.utc)).total_seconds())
+                except (TypeError, ValueError, OverflowError):
+                    retry_after = None
+            try:
+                rate_limit = float(response.headers.get("x-amzn-RateLimit-Limit", ""))
+            except (TypeError, ValueError):
+                rate_limit = None
             raise AmazonSPAPIError(
                 f"Amazon SP-API {method} {path} returned HTTP {response.status_code}.",
                 status_code=response.status_code,
                 details=_json(response),
+                retry_after_seconds=retry_after if retry_after is not None and retry_after >= 0 else None,
+                rate_limit_per_second=rate_limit if rate_limit is not None and rate_limit > 0 else None,
             )
         return response
 
@@ -209,10 +242,8 @@ class AmazonSPAPI:
         normalized = list(dict.fromkeys(str(value).strip().upper() for value in asins))
         if not normalized or len(normalized) > 20 or any(not re.fullmatch(r"[A-Z0-9]{10}", value) for value in normalized):
             raise AmazonSPAPIError("Amazon competitive pricing requires one to twenty valid ASINs.", status_code=422)
-        response = await self._request(
-            "POST",
-            "/batches/products/pricing/2022-05-01/items/competitiveSummary",
-            json={"requests": [
+        global _competitive_summary_interval_seconds, _competitive_summary_next_request_at
+        request_body = {"requests": [
                 {
                     "asin": asin,
                     "marketplaceId": self.marketplace_id,
@@ -222,9 +253,48 @@ class AmazonSPAPI:
                     "method": "GET",
                 }
                 for asin in normalized
-            ]},
-        )
-        payload = _json(response) or {}
+            ]}
+        async with _competitive_summary_lock:
+            for attempt in range(3):
+                delay = _competitive_summary_next_request_at - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                _competitive_summary_next_request_at = time.monotonic() + _competitive_summary_interval_seconds
+                try:
+                    response = await self._request(
+                        "POST",
+                        "/batches/products/pricing/2022-05-01/items/competitiveSummary",
+                        json=request_body,
+                    )
+                except AmazonSPAPIError as error:
+                    if error.rate_limit_per_second:
+                        _competitive_summary_interval_seconds = 1 / error.rate_limit_per_second
+                    if error.status_code != 429:
+                        raise
+                    cooldown = max(
+                        _competitive_summary_interval_seconds,
+                        error.retry_after_seconds or 0,
+                    )
+                    _competitive_summary_next_request_at = max(
+                        _competitive_summary_next_request_at,
+                        time.monotonic() + cooldown,
+                    )
+                    if attempt == 2:
+                        raise
+                    continue
+
+                try:
+                    rate_limit = float(response.headers.get("x-amzn-RateLimit-Limit", ""))
+                except (AttributeError, TypeError, ValueError):
+                    rate_limit = 0
+                if rate_limit > 0:
+                    _competitive_summary_interval_seconds = 1 / rate_limit
+                    _competitive_summary_next_request_at = max(
+                        _competitive_summary_next_request_at,
+                        time.monotonic() + _competitive_summary_interval_seconds,
+                    )
+                payload = _json(response) or {}
+                break
         return payload if isinstance(payload, dict) else {}
 
     async def get_catalog_item_by_asin(self, asin: str) -> dict[str, Any]:
