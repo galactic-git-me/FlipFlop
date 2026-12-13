@@ -266,15 +266,28 @@ class AmazonSPAPI:
                         "/batches/products/pricing/2022-05-01/items/competitiveSummary",
                         json=request_body,
                     )
+                except httpx.TransportError:
+                    cooldown = max(
+                        _competitive_summary_interval_seconds,
+                        min(2 ** attempt, 8.0),
+                    )
+                    _competitive_summary_next_request_at = max(
+                        _competitive_summary_next_request_at,
+                        time.monotonic() + cooldown,
+                    )
+                    if attempt == 2:
+                        raise AmazonSPAPIError(
+                            "Amazon Competitive Summary request failed after transient connection retries.",
+                            status_code=503,
+                        ) from None
+                    continue
                 except AmazonSPAPIError as error:
                     if error.rate_limit_per_second:
                         _competitive_summary_interval_seconds = 1 / error.rate_limit_per_second
-                    if error.status_code != 429 or attempt == 2:
+                    if error.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
                         raise
-                    cooldown = max(
-                        _competitive_summary_interval_seconds,
-                        error.retry_after_seconds or 0,
-                    )
+                    retry_delay = error.retry_after_seconds or min(2 ** attempt, 8.0)
+                    cooldown = max(_competitive_summary_interval_seconds, retry_delay)
                     _competitive_summary_next_request_at = max(
                         _competitive_summary_next_request_at,
                         time.monotonic() + cooldown,
