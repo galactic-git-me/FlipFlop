@@ -1,9 +1,12 @@
 """Regression tests for Gem Radar pipeline status calculations."""
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from app.gem_radar.pipeline_status import is_scan_complete
 from app.gem_radar import pipeline_status
+from app.api import gem_radar
 
 
 def _complete(**overrides: int) -> bool:
@@ -54,3 +57,36 @@ def test_pipeline_snapshot_can_skip_stale_searches_without_database_work(monkeyp
 
     assert snapshot["activeScans"] == []
     assert snapshot["totalsAcrossActive"]["ingestedCount"] == 0
+
+
+def test_pipeline_endpoint_keeps_drained_searches_until_phase2_reset(monkeypatch) -> None:
+    """Queue drain is not the end of the current run; Phase 2 still enriches it."""
+
+    class Result:
+        @staticmethod
+        def scalar_one_or_none():
+            return None
+
+    async def run() -> None:
+        db = SimpleNamespace(execute=AsyncMock(return_value=Result()))
+        live_items = [SimpleNamespace(search_id="still-in-current-sweep")]
+        snapshot = {
+            "activeScans": [{"searchId": "still-in-current-sweep", "classifiedCount": 4}],
+            "totalsAcrossActive": {"ingestedCount": 4},
+        }
+        get_live_items = AsyncMock(return_value=live_items)
+        build_snapshot = AsyncMock(return_value=snapshot)
+        monkeypatch.setattr(gem_radar.SubmissionQueueService, "get_live_items", get_live_items)
+        monkeypatch.setattr(gem_radar.pipeline_status, "snapshot", build_snapshot)
+        monkeypatch.setattr(gem_radar, "_runtime_environment", lambda: "DEV")
+        monkeypatch.setattr(
+            "app.config.get_settings",
+            lambda: SimpleNamespace(external_gem_radar_worker_enabled=False),
+        )
+
+        result = await gem_radar.pipeline_status_endpoint(db=db, _=None)
+
+        assert build_snapshot.await_args.kwargs["search_ids"] is None
+        assert result["activeScans"] == snapshot["activeScans"]
+
+    asyncio.run(run())

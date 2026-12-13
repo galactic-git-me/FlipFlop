@@ -476,15 +476,16 @@ async def pipeline_status_endpoint(
     from app.config import get_settings
 
     live_items = await SubmissionQueueService.get_live_items(db, limit=500)
-    active_search_ids = {row.search_id for row in live_items}
     external_worker_mode = get_settings().external_gem_radar_worker_enabled
     # In external-worker mode this API process cannot receive queue-completion
     # updates. Its in-memory scan states therefore become stale and grow across
     # sweeps; calculating whole-run prices/scores from them on every dashboard
     # poll made /pipeline-status take several seconds under load. Use only the
-    # durable active-queue projection in that mode, and scope the in-process
-    # projection to search terms that still have live submissions otherwise.
-    snapshot_search_ids = set() if external_worker_mode else active_search_ids
+    # durable active-queue projection in that mode. In in-process mode, keep
+    # every search in this run visible until _phase2_trigger_loop() completes
+    # Phase 2 and calls reset_run(); the submission queue drains before Phase 2
+    # starts, so filtering by live queue membership drops results too early.
+    snapshot_search_ids = set() if external_worker_mode else None
     snapshot = await pipeline_status.snapshot(
         db,
         environment=environment,
