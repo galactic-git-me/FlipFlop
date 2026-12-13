@@ -22,7 +22,8 @@ module.exports = {
       cwd: 'C:\\Users\\mclar\\CODING\\FlipFlop',
       watch: false,
       env: {
-        NODE_ENV: 'development'
+        NODE_ENV: 'development',
+        EXTERNAL_GEM_RADAR_WORKER_ENABLED: 'true'
       }
     },
     {
