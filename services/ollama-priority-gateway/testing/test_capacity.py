@@ -185,6 +185,23 @@ class GatewayCapacity(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(resumed.status_code,200)
     self.assertFalse(resumed.json()['admission_paused'])
 
+ async def test_non_json_upstream_endpoint_preserves_body_and_content_type(self):
+  app=server.create_app(1,'dev')
+  forwarder=server.forwarder
+  previous_client=forwarder._client
+  forwarder._client=httpx.AsyncClient(transport=httpx.MockTransport(
+   lambda request:httpx.Response(200,content=b'ollama_up 1\\n',headers={'content-type':'text/plain; version=0.0.4'})
+  ))
+  try:
+   async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
+    response=await client.get('/metrics')
+   self.assertEqual(response.status_code,200)
+   self.assertEqual(response.text,'ollama_up 1\\n')
+   self.assertEqual(response.headers['content-type'],'text/plain; version=0.0.4')
+  finally:
+   await forwarder._client.aclose()
+   forwarder._client=previous_client
+
  async def test_watchdog_deadline_requires_maintenance_token_and_is_not_forwarded(self):
   release=unittest.mock.Mock()
   class Bytes(httpx.AsyncByteStream):

@@ -137,8 +137,9 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     foreach ($matchingTargetSourcePath in $matchingTargetSourcePaths) {
         Write-Host "[DEV] Reconciled runtime edit '$matchingTargetSourcePath' to the validated target blob before checkout."
     }
-    & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
-    if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
+    if ($runtimeHead -cne $ExpectedCommit) {
+        Write-Host "[DEV] Clean runtime is at $runtimeHead; checking out the validated DEV commit $ExpectedCommit."
+    }
     . (Join-Path $PSScriptRoot 'lib\Ensure-DetachedDevelopmentWorktree.ps1')
     Ensure-DetachedDevelopmentWorktree -RuntimePath $runtime -ExpectedCommit $ExpectedCommit | Write-Host
 }
