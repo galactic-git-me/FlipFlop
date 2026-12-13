@@ -651,7 +651,10 @@ async def lifespan(app: FastAPI):
     # asyncio.create_task(_queue_unevaluated_gems())  # DISABLED: also hitting eBay API hard at startup
         reaper = asyncio.create_task(_reap_zombie_children())
         gem_radar_retention = asyncio.create_task(_gem_radar_retention_loop())
-        queue_processor = asyncio.create_task(_submission_queue_processor())
+        if settings.external_gem_radar_worker_enabled:
+            log.info("gem_radar.queue_processor.external_worker_enabled")
+        else:
+            queue_processor = asyncio.create_task(_submission_queue_processor())
         from app.gem_radar.margin_verifier import start_verification_worker
         verification_worker = asyncio.create_task(start_verification_worker())
         from app.workers.database_cleaner import run_database_cleaner
@@ -659,7 +662,18 @@ async def lifespan(app: FastAPI):
         # Initialize Redis cache for sold comps (7-day TTL)
         from app.services.sold_comps_cache import get_sold_comps_cache
         cache = await get_sold_comps_cache()
-        log.info("app.ready", note="full pipeline enabled - ingest/eval/build workers + scheduler + queue processor + margin verifier + sold comps cache running")
+        queue_worker_note = (
+            "external Gem Radar queue worker"
+            if settings.external_gem_radar_worker_enabled
+            else "queue processor"
+        )
+        log.info(
+            "app.ready",
+            note=(
+                "full pipeline enabled - ingest/eval/build workers + scheduler + "
+                f"{queue_worker_note} + margin verifier + sold comps cache running"
+            ),
+        )
     else:
         log.info("app.ready", note="web-only API enabled; background and AI workers disabled")
     yield

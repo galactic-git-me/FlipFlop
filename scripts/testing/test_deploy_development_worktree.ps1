@@ -30,8 +30,14 @@ try {
     Invoke-FixtureGit $repo @('commit', '-m', 'Create detached worktree fixture') | Out-Null
     $expectedCommit = Invoke-FixtureGit $repo @('rev-parse', 'HEAD')
 
-    Invoke-FixtureGit $repo @('worktree', 'add', '-b', 'dev', $runtime, $expectedCommit) | Out-Null
-    Set-Content -LiteralPath (Join-Path $runtime 'runtime-state.json') -Value '{"committed":false,"runtime-cache":true}' -NoNewline
+    Invoke-FixtureGit $repo @('checkout', '--orphan', 'legacy-runtime') | Out-Null
+    Set-Content -LiteralPath $stateFile -Value '{"legacy":true}' -NoNewline
+    Invoke-FixtureGit $repo @('add', '--all') | Out-Null
+    Invoke-FixtureGit $repo @('commit', '-m', 'Create unrelated legacy runtime history') | Out-Null
+    $legacyCommit = Invoke-FixtureGit $repo @('rev-parse', 'HEAD')
+    Invoke-FixtureGit $repo @('worktree', 'add', '-b', 'dev', $runtime, $legacyCommit) | Out-Null
+    $cacheFile = Join-Path $runtime 'runtime-cache.json'
+    Set-Content -LiteralPath $cacheFile -Value '{"runtime-cache":true}' -NoNewline
 
     $attachedBranch = Invoke-FixtureGit $runtime @('branch', '--show-current')
     if ($attachedBranch -cne 'dev') { throw "Fixture did not reproduce an attached dev branch: $attachedBranch" }
@@ -40,12 +46,12 @@ try {
 
     $actualBranch = Invoke-FixtureGit $runtime @('branch', '--show-current')
     $actualHead = Invoke-FixtureGit $runtime @('rev-parse', 'HEAD')
-    $state = Get-Content -LiteralPath (Join-Path $runtime 'runtime-state.json') -Raw
     if (-not [string]::IsNullOrWhiteSpace($actualBranch)) { throw "Expected detached HEAD, got branch '$actualBranch'." }
-    if ($actualHead -cne $expectedCommit) { throw "Expected $expectedCommit, got $actualHead." }
-    if ($state -cne '{"committed":false,"runtime-cache":true}') { throw 'Detaching the worktree did not preserve its runtime cache file.' }
+    if ($legacyCommit -eq $expectedCommit) { throw 'Fixture commits unexpectedly share an identity.' }
+    if ($actualHead -cne $expectedCommit) { throw "Expected cross-history checkout at $expectedCommit, got $actualHead." }
+    if ((Get-Content -LiteralPath $cacheFile -Raw) -cne '{"runtime-cache":true}') { throw 'Detaching the worktree did not preserve its runtime cache file.' }
 
-    Write-Output 'PASS: attached DEV worktree detached at the validated commit and preserved runtime cache state.'
+    Write-Output 'PASS: clean attached DEV worktree switched from unrelated history to the validated commit and preserved runtime cache state.'
 } finally {
     if (Test-Path -LiteralPath $testRoot) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force
