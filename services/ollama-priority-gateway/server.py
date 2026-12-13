@@ -487,10 +487,10 @@ def create_app(priority: int, name: str) -> FastAPI:
                 content=body,
                 headers=headers,
             )
-            return JSONResponse(
-                content=response.json() if response.content else None,
+            return Response(
+                content=response.content,
                 status_code=response.status_code,
-                headers={"content-type": response.headers.get("content-type", "application/json")},
+                headers={"content-type": response.headers.get("content-type", "application/octet-stream")},
             )
 
         submission = asyncio.create_task(forwarder.submit(
