@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from app.services.amazon_catalog_search import search_amazon_catalog_with_offers
@@ -73,3 +74,45 @@ async def test_competitive_summary_retries_quota_throttle_and_learns_rate_header
     assert request.await_args_list[0].args == (
         "POST", "/batches/products/pricing/2022-05-01/items/competitiveSummary"
     )
+
+
+@pytest.mark.asyncio
+async def test_competitive_summary_retries_transient_oauth_transport_failure():
+    client = AmazonSPAPI()
+    response = SimpleNamespace(
+        headers={"x-amzn-RateLimit-Limit": "0.5"},
+        json=lambda: {"responses": []},
+    )
+    with (
+        patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
+        patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
+        patch.object(
+            client,
+            "_request",
+            AsyncMock(side_effect=[httpx.RemoteProtocolError("disconnected"), response]),
+        ) as request,
+        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        result = await client.get_competitive_summaries(["B000000000"])
+
+    assert result == {"responses": []}
+    assert request.await_count == 2
+    assert sleep.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_competitive_summary_retries_transient_server_errors():
+    client = AmazonSPAPI()
+    response = SimpleNamespace(headers={}, json=lambda: {"responses": []})
+    with (
+        patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
+        patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
+        patch.object(client, "_request", AsyncMock(side_effect=[
+            AmazonSPAPIError("temporary upstream error", status_code=500), response,
+        ])) as request,
+        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()),
+    ):
+        result = await client.get_competitive_summaries(["B000000000"])
+
+    assert result == {"responses": []}
+    assert request.await_count == 2
