@@ -233,7 +233,25 @@ class AmazonSPAPI:
         }
         if page_token:
             params["pageToken"] = page_token
-        response = await self._request("GET", "/catalog/2022-04-01/items", params=params)
+        for attempt in range(3):
+            try:
+                response = await self._request("GET", "/catalog/2022-04-01/items", params=params)
+                break
+            except httpx.TransportError:
+                if attempt == 2:
+                    raise AmazonSPAPIError(
+                        "Amazon Catalog Items request failed after transient connection retries.",
+                        status_code=503,
+                    ) from None
+                await asyncio.sleep(1.0 * (attempt + 1))
+            except AmazonSPAPIError as error:
+                if error.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
+                    raise
+                if error.status_code == 429 and error.retry_after_seconds is not None:
+                    delay = error.retry_after_seconds
+                else:
+                    delay = min(error.retry_after_seconds or (1.0 * (attempt + 1)), 8.0)
+                await asyncio.sleep(max(0.0, delay))
         payload = _json(response) or {}
         return payload if isinstance(payload, dict) else {}
 
