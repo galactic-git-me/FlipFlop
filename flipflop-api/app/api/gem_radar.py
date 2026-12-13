@@ -473,7 +473,23 @@ async def pipeline_status_endpoint(
     Sourcing Dashboard's pipeline diagram. Ephemeral, in-memory (see
     app/gem_radar/pipeline_status.py); resets on API restart."""
     environment = _runtime_environment()
-    snapshot = await pipeline_status.snapshot(db, environment=environment)
+    from app.config import get_settings
+
+    live_items = await SubmissionQueueService.get_live_items(db, limit=500)
+    active_search_ids = {row.search_id for row in live_items}
+    external_worker_mode = get_settings().external_gem_radar_worker_enabled
+    # In external-worker mode this API process cannot receive queue-completion
+    # updates. Its in-memory scan states therefore become stale and grow across
+    # sweeps; calculating whole-run prices/scores from them on every dashboard
+    # poll made /pipeline-status take several seconds under load. Use only the
+    # durable active-queue projection in that mode, and scope the in-process
+    # projection to search terms that still have live submissions otherwise.
+    snapshot_search_ids = set() if external_worker_mode else active_search_ids
+    snapshot = await pipeline_status.snapshot(
+        db,
+        environment=environment,
+        search_ids=snapshot_search_ids,
+    )
     # The queue worker runs in a separate process, so it cannot update the
     # API process's ephemeral pipeline_status object.  Keep the original
     # response shape/card rendering, but hydrate activeScans from the shared
@@ -484,7 +500,7 @@ async def pipeline_status_endpoint(
     # the authoritative progress source in that case as well.
     active_scans = snapshot.get("activeScans") or []
     active_totals = snapshot.get("totalsAcrossActive") or {}
-    needs_durable_hydration = (
+    needs_durable_hydration = external_worker_mode or (
         not active_scans
         or int(active_totals.get("ingestedCount") or 0) == 0
     )
@@ -493,9 +509,6 @@ async def pipeline_status_endpoint(
         from app.gem_radar.cpk_market import MIN_LISTINGS_FOR_SETTLED_PRICE
         from datetime import datetime
 
-        live_items = await SubmissionQueueService.get_live_items(
-            db, limit=500
-        )
         # search_id is the configured search-term identity. One extension
         # sweep can submit pages with query text that differs only in generated
         # exclusions, so grouping by (search_id, query) created duplicate
