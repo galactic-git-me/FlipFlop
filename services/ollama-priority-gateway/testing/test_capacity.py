@@ -80,6 +80,28 @@ class GatewayCapacity(unittest.IsolatedAsyncioTestCase):
    self.assertEqual(forwarder._generation_slots._value,server.GENERATION_CONCURRENCY)
   finally:await forwarder.stop()
 
+ async def test_client_timeout_cancels_non_deadline_upstream_and_releases_capacity(self):
+  forwarder=server.PriorityForwarder();await forwarder.start()
+  await forwarder._client.aclose()
+  started=asyncio.Event();cancelled=[]
+  async def stalled(request):
+   started.set()
+   try:await asyncio.Future()
+   except asyncio.CancelledError:
+    cancelled.append(True)
+    raise
+  forwarder._client=httpx.AsyncClient(transport=httpx.MockTransport(stalled))
+  forwarder.gpu_request_body=AsyncMock(side_effect=lambda body:body)
+  try:
+   request=asyncio.create_task(forwarder.submit(priority=1,method='POST',path='/api/chat',query='',body=b'{}',headers={}))
+   await asyncio.wait_for(started.wait(),0.5)
+   request.cancel()
+   with self.assertRaises(asyncio.CancelledError):await request
+   await asyncio.wait_for(forwarder._queue.join(),0.5)
+   self.assertEqual(cancelled,[True])
+   self.assertEqual(forwarder._generation_slots._value,server.GENERATION_CONCURRENCY)
+  finally:await forwarder.stop()
+
  async def test_stalled_close_cannot_hold_generation_slot(self):
   release=unittest.mock.Mock()
   response=httpx.Response(200,content=b'body')
@@ -181,6 +203,21 @@ class GatewayCapacity(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(submit.await_args.kwargs['deadline_seconds'],1.0)
     self.assertNotIn('x-ollama-maintenance-token',submit.await_args.kwargs['headers'])
     self.assertNotIn('x-ollama-watchdog-timeout-seconds',submit.await_args.kwargs['headers'])
+
+ async def test_client_disconnect_cancels_waiting_generation_submission(self):
+  app=server.create_app(1,'dev');started=asyncio.Event();cancelled=[]
+  async def wait_for_generation(**kwargs):
+   started.set()
+   try:await asyncio.Future()
+   except asyncio.CancelledError:
+    cancelled.append(True)
+    raise
+  async def disconnected(request):return started.is_set()
+  async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
+   with patch.object(server.forwarder,'submit',side_effect=wait_for_generation),patch.object(server.Request,'is_disconnected',new=disconnected):
+    response=await client.post('/api/chat',json={'model':'qwen3:4b'})
+  self.assertEqual(response.status_code,499)
+  self.assertEqual(cancelled,[True])
 
  async def test_supervisor_restarts_gateway_after_nonzero_exit(self):
   failed=unittest.mock.Mock(wait=unittest.mock.Mock(return_value=75))
