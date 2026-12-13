@@ -238,6 +238,7 @@ services:
         NEXT_PUBLIC_API_URL: /api
         NEXT_PUBLIC_SOURCE_COMMIT: ${FLIPFLOP_SOURCE_COMMIT:?Set FLIPFLOP_SOURCE_COMMIT to the release SHA}
         NEXT_PUBLIC_SOURCE_BRANCH: main
+        NEXT_PUBLIC_SOURCE_TAG: ${FLIPFLOP_SOURCE_TAG:-unknown}
         NEXT_PUBLIC_SOURCE_DIRTY: "false"
     container_name: flipflop-production-admin
     restart: unless-stopped

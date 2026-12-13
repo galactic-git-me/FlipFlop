@@ -3,7 +3,7 @@ name: Report merged branch commits
 on:
   pull_request:
     types: [closed]
-    branches: [dev, main]
+    branches: [main]
 
 permissions:
   contents: read
@@ -29,8 +29,6 @@ jobs:
           log "Source branch: ${HEAD_BRANCH}"
           log "Source commit: ${HEAD_SHA}"
           log "GitHub merge commit pushed to ${BASE_BRANCH}: ${MERGE_SHA}"
-          if [[ "$BASE_BRANCH" == "dev" ]]; then
-            log "DEV validation will run against pushed commit ${MERGE_SHA}."
-          elif [[ "$BASE_BRANCH" == "main" ]]; then
-            log "Main promotion merged; validated release tagging and LIVE deployment will follow the required checks."
+          if [[ "$BASE_BRANCH" == "main" ]]; then
+            log "Feature PR merged to main; exact commit will be validated and deployed to DEV. LIVE remains tag-gated."
           fi

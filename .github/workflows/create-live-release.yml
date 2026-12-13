@@ -1,0 +1,82 @@
+name: Create LIVE release tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type RELEASE-LIVE to tag the current DEV-verified main commit"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: flipflop-create-live-release
+  cancel-in-progress: false
+
+jobs:
+  tag-release:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'RELEASE-LIVE'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the next semantic version tag for the verified main commit
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.FLIPFLOP_DEV_MERGE_TOKEN }}
+          script: |
+            const timestamp = () => new Date().toISOString();
+            const fail = (message) => core.setFailed(`[${timestamp()}] ${message}`);
+            const sha = context.sha;
+            const { data: main } = await github.rest.git.getRef({ ...context.repo, ref: 'heads/main' });
+            if (main.object.sha !== sha) {
+              fail(`Release request ran at ${sha}, but main now points to ${main.object.sha}. Start a new release request from current main.`);
+              return;
+            }
+
+            const { data: checks } = await github.rest.checks.listForRef({
+              ...context.repo,
+              ref: sha,
+              per_page: 100,
+            });
+            const passing = (name) => checks.check_runs.some((check) =>
+              check.name === name && check.status === 'completed' && check.conclusion === 'success'
+            );
+            if (!passing('checks')) {
+              fail(`The repository CI check has not passed for ${sha}.`);
+              return;
+            }
+            if (!passing('DEV deployment')) {
+              fail(`The exact main commit ${sha} has not passed DEV deployment and runtime verification.`);
+              return;
+            }
+
+            const tags = await github.paginate(github.rest.repos.listTags, {
+              ...context.repo,
+              per_page: 100,
+            });
+            const versions = tags
+              .map((tag) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag.name))
+              .filter(Boolean)
+              .map((match) => ({
+                major: Number(match[1]),
+                minor: Number(match[2]),
+                patch: Number(match[3]),
+              }))
+              .sort((a, b) => b.major - a.major || b.minor - a.minor || b.patch - a.patch);
+            const latest = versions[0] || { major: 1, minor: 0, patch: -1 };
+            const nextTag = `v${latest.major}.${latest.minor}.${latest.patch + 1}`;
+            const { data: tagObject } = await github.rest.git.createTag({
+              ...context.repo,
+              tag: nextTag,
+              message: `LIVE release ${nextTag} from DEV-verified main ${sha}`,
+              object: sha,
+              type: 'commit',
+            });
+            await github.rest.git.createRef({
+              ...context.repo,
+              ref: `refs/tags/${nextTag}`,
+              sha: tagObject.sha,
+            });
+            core.notice(`[${timestamp()}] Created ${nextTag} at DEV-verified main commit ${sha}. Tag-based release checks will run; production deployment still requires the production environment approval.`);

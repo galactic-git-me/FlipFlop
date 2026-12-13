@@ -73,3 +73,22 @@ async def test_competitive_summary_retries_quota_throttle_and_learns_rate_header
     assert request.await_args_list[0].args == (
         "POST", "/batches/products/pricing/2022-05-01/items/competitiveSummary"
     )
+
+
+@pytest.mark.asyncio
+async def test_final_competitive_summary_throttle_preserves_retry_after_for_next_search():
+    client = AmazonSPAPI()
+    throttled = AmazonSPAPIError("throttled", status_code=429, retry_after_seconds=120)
+    with (
+        patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
+        patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
+        patch("app.services.amazon_sp_api.time.monotonic", return_value=100),
+        patch.object(client, "_request", AsyncMock(side_effect=[throttled, throttled, throttled])),
+        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        with pytest.raises(AmazonSPAPIError, match="throttled"):
+            await client.get_competitive_summaries(["B000000000"])
+        from app.services import amazon_sp_api
+
+        assert amazon_sp_api._competitive_summary_next_request_at == 220
+        assert sleep.await_count == 2

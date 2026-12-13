@@ -10,6 +10,12 @@ if [[ "$original" =~ ^/home/mac/CODING/FlipFlop-production/deploy/deploy-androme
   exec bash "$DEPLOY_SCRIPT" "${BASH_REMATCH[1]}"
 fi
 
+# Tagged GitHub releases pass both the verified source SHA and immutable
+# semantic version tag. Keep the SSH key restricted to this exact command shape.
+if [[ "$original" =~ ^/home/mac/CODING/FlipFlop-production/deploy/deploy-andromeda\.sh[[:space:]]+\'?([0-9a-fA-F]{40})\'?[[:space:]]+\'?((v[0-9]+\.[0-9]+\.[0-9]+))\'?$ ]]; then
+  exec bash "$DEPLOY_SCRIPT" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+fi
+
 provision_google_key() {
   local destination="/home/mac/.local/share/flipflop/google-merchant-service-account.json"
   local temporary="${destination}.tmp.$$"
