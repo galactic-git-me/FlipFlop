@@ -1,6 +1,13 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\lib\Ensure-DetachedDevelopmentWorktree.ps1')
 
+$deploymentScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\deploy-development.ps1') -Raw
+$portsResolvedAt = $deploymentScript.IndexOf('$developmentPorts = Resolve-DevServerPorts', [StringComparison]::Ordinal)
+$stateMigrationAt = $deploymentScript.IndexOf('if ($needsRuntimeStateMigration)', [StringComparison]::Ordinal)
+if ($portsResolvedAt -lt 0 -or $stateMigrationAt -lt 0 -or $portsResolvedAt -gt $stateMigrationAt) {
+    throw 'DEV admin and storefront ports must be resolved before runtime-state migration can stop services.'
+}
+
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) "flipflop-detached-worktree-$([guid]::NewGuid().ToString('N'))"
 $repo = Join-Path $testRoot 'repo'
 $runtime = Join-Path $testRoot 'runtime'
