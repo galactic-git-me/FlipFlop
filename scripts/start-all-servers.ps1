@@ -9,7 +9,8 @@ param(
     [switch]$NoOllamaGateway,
     [switch]$BuildExtension,
     [switch]$AllowDetachedDev,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$StopOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -315,17 +316,14 @@ function Start-DevelopmentServer {
     return @{ Name = $Name; Process = $process; Port = $Port; Color = $Color; LogFile = $logFile }
 }
 
-Assert-DevelopmentPrerequisites
+if (-not $StopOnly) { Assert-DevelopmentPrerequisites }
 $sourceBranch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
 $sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'dev' } else { $sourceBranch }
 $sourceCommit = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) {
     throw 'Could not determine the validated source commit for this DEV checkout.'
 }
-$sourceChanges = @(& git -C $projectRoot status --porcelain -- `
-    . `
-    ':(exclude)flipflop-api/data/ai_generated_builds.json' `
-    ':(exclude)flipflop-api/data/component-manual-discovery.json' 2>$null)
+$sourceChanges = @(& git -C $projectRoot status --porcelain -- . 2>$null)
 if ($LASTEXITCODE -ne 0) { throw 'Could not determine whether the DEV source checkout has local changes.' }
 $sourceDirty = if ($sourceChanges.Count -gt 0) { 'true' } else { 'false' }
 $env:FLIPFLOP_SOURCE_COMMIT = $sourceCommit
@@ -337,6 +335,14 @@ $env:NEXT_PUBLIC_SOURCE_DIRTY = $sourceDirty
 
 if ($CheckOnly) {
     Write-Host '[OK] Development launcher syntax and prerequisites are valid.' -ForegroundColor Green
+    exit 0
+}
+
+if ($StopOnly) {
+    $portsToStop = @($adminPort, $storefrontPort, 4311)
+    Write-Host '[*] Stopping only FlipFlop-owned DEV processes before runtime-state migration...' -ForegroundColor Cyan
+    Stop-DevelopmentProcesses -Ports $portsToStop
+    Write-Host '[OK] FlipFlop DEV processes are stopped.' -ForegroundColor Green
     exit 0
 }
 

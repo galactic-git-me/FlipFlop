@@ -1,6 +1,13 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\lib\Ensure-DetachedDevelopmentWorktree.ps1')
 . (Join-Path $PSScriptRoot '..\lib\Test-PreservedDevelopmentRuntimeState.ps1')
+$portResolutionTest = Join-Path $PSScriptRoot 'test_development_deploy_port_resolution.ps1'
+& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $portResolutionTest
+if ($LASTEXITCODE -ne 0) { throw "DEV deployment port-resolution test failed with exit code $LASTEXITCODE." }
+
+$runtimeStateTest = Join-Path $PSScriptRoot 'test_runtime_state_deploy.ps1'
+& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $runtimeStateTest
+if ($LASTEXITCODE -ne 0) { throw "Runtime-state deployment test failed with exit code $LASTEXITCODE." }
 
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) "flipflop-detached-worktree-$([guid]::NewGuid().ToString('N'))"
 $repo = Join-Path $testRoot 'repo'

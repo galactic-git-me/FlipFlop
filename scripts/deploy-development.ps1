@@ -9,6 +9,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
+. (Join-Path $PSScriptRoot 'lib\Preserve-DevRuntimeStateFile.ps1')
+
+$developmentPorts = Resolve-DevServerPorts
+$adminPort = $developmentPorts.Admin
+$storefrontPort = $developmentPorts.Storefront
 
 function Write-Host {
     [CmdletBinding()]
@@ -84,11 +89,31 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     if (-not $runtimeIsRegistered) { throw "Runtime path exists but is not a registered worktree; refusing to modify it: $runtime" }
+    $legacyRuntimeStatePaths = @(
+        'flipflop-api/data/component-manual-discovery.json'
+        'flipflop-api/data/ai_generated_builds.json'
+    )
+    $runtimeStateDirectory = Join-Path $runtime 'flipflop-api\data\runtime-state'
     . (Join-Path $PSScriptRoot 'lib\Test-PreservedDevelopmentRuntimeState.ps1')
     $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
     $unexpectedRuntimeChanges = @()
     $changedRuntimeStatePaths = @()
     $matchingTargetSourcePaths = @()
+    $needsRuntimeStateMigration = $false
+    foreach ($legacyPath in $legacyRuntimeStatePaths) {
+        $legacyFile = Join-Path $runtime ($legacyPath.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $legacyFile -PathType Leaf)) { continue }
+        $runtimeFile = Join-Path $runtimeStateDirectory (Split-Path -Leaf $legacyFile)
+        & git -C $runtime cat-file -e "${ExpectedCommit}:$legacyPath" 2>$null
+        if ($LASTEXITCODE -ne 0) { $needsRuntimeStateMigration = $true }
+        if (-not (Test-Path -LiteralPath $runtimeFile -PathType Leaf)) {
+            $needsRuntimeStateMigration = $true
+        } elseif ((Get-FileHash -LiteralPath $legacyFile).Hash -cne (Get-FileHash -LiteralPath $runtimeFile).Hash) {
+            # runtime_state_path uses the runtime-state copy whenever present.
+            # Archive the legacy version before Git removes its tracked path.
+            $needsRuntimeStateMigration = $true
+        }
+    }
     foreach ($entry in ($runtimeStatus -split "`r?`n")) {
         if ([string]::IsNullOrWhiteSpace($entry)) { continue }
         if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
@@ -127,9 +152,39 @@ if (-not (Test-Path -LiteralPath $runtime)) {
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
     foreach ($runtimeStatePath in $changedRuntimeStatePaths) {
         $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
-        $targetStateBlob = Invoke-Git @('rev-parse', "$($ExpectedCommit):$runtimeStatePath") $runtime
+        $targetStateOutput = & git -C $runtime rev-parse --verify "$($ExpectedCommit):$runtimeStatePath" 2>$null
+        if ($LASTEXITCODE -ne 0) { continue }
+        $targetStateBlob = ($targetStateOutput -join "`n").Trim()
         if ($currentStateBlob -cne $targetStateBlob) {
             throw "DEV runtime cache '$runtimeStatePath' has local changes and the target commit changes its source blob; preserving the cache and refusing deployment."
+        }
+    }
+    & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
+    if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
+
+    if ($needsRuntimeStateMigration) {
+        $env:FLIPFLOP_WORKTREE_REPO = $runtime
+        $env:FLIPFLOP_DEV_ADMIN_PORT = [string]$adminPort
+        $env:FLIPFLOP_DEV_STOREFRONT_PORT = [string]$storefrontPort
+        $stopLauncher = Join-Path $PSScriptRoot 'start-all-servers.ps1'
+        $stopResult = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $stopLauncher -StopOnly
+        if ($LASTEXITCODE -ne 0) { throw "Could not stop DEV services before runtime-state migration: $($stopResult -join "`n")" }
+        $env:FLIPFLOP_WORKTREE_REPO = $repo
+
+        foreach ($legacyPath in $legacyRuntimeStatePaths) {
+            $legacyFile = Join-Path $runtime ($legacyPath.Replace('/', '\'))
+            if (-not (Test-Path -LiteralPath $legacyFile -PathType Leaf)) { continue }
+            $runtimeFile = Join-Path $runtimeStateDirectory (Split-Path -Leaf $legacyFile)
+            $backupPath = Join-Path $runtimeStateDirectory ("migration-backups\{0}\legacy-{1}" -f $ExpectedCommit, (Split-Path -Leaf $legacyFile))
+            $preservedPath = Preserve-DevRuntimeStateFile -LegacyPath $legacyFile -RuntimePath $runtimeFile -BackupPath $backupPath
+            $tracked = & git -C $runtime ls-files --error-unmatch -- $legacyPath 2>$null
+            if ($LASTEXITCODE -eq 0 -and $tracked) {
+                $restoreOutput = & git -C $runtime restore --source=HEAD --staged --worktree -- $legacyPath 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Could not restore the legacy tracked cache after preserving it: $($restoreOutput -join "`n")"
+                }
+            }
+            Write-Host "[DEV] Preserved legacy runtime state at $preservedPath; active cache is $runtimeFile."
         }
     }
     foreach ($matchingTargetSourcePath in $matchingTargetSourcePaths) {
@@ -169,9 +224,6 @@ if (Test-Path -LiteralPath $sourceEnvBase -PathType Leaf) {
 }
 
 $storefront = Resolve-DevStorefrontPath -RepositoryRoot $repo
-$developmentPorts = Resolve-DevServerPorts
-$adminPort = $developmentPorts.Admin
-$storefrontPort = $developmentPorts.Storefront
 if (-not (Test-Path -LiteralPath $storefront -PathType Container) -or -not (Test-Path -LiteralPath (Join-Path $storefront '.git'))) { throw "DEV storefront checkout is missing or not a Git checkout: $storefront" }
 $storefrontOrigin = Invoke-Git @('remote', 'get-url', 'origin') $storefront
 if ($storefrontOrigin -notmatch '^(https://github\.com/galactic-git-me/FlipFlop\.shop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop\.shop(?:\.git)?)$') {
