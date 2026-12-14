@@ -4923,13 +4923,33 @@ async def ebay_search(
     so it proxies through this endpoint instead. Supports pagination to retrieve
     all results, not just the first page.
     """
-    from app.services.ebay_browse import search_active_listings
+    from app.services.ebay_browse import EbayRateLimitedError, search_active_listings
     from datetime import datetime, timezone
 
     try:
         offset = (page - 1) * limit
         log.info("ebay_search.searching", query=query, page=page, offset=offset, limit=limit)
-        listings = await search_active_listings(query, min_price=0, limit=limit, offset=offset)
+        try:
+            listings = await search_active_listings(query, min_price=0, limit=limit, offset=offset)
+        except EbayRateLimitedError as exc:
+            log.warning(
+                "ebay_search.rate_limited",
+                query=query,
+                page=page,
+                status=exc.status_code,
+                retry_after_seconds=round(exc.retry_after_seconds),
+            )
+            return {
+                "success": False,
+                "rateLimited": True,
+                "retryAfterSeconds": round(exc.retry_after_seconds),
+                "error": str(exc),
+                "listings": [],
+                "count": 0,
+                "page": page,
+                "limit": limit,
+                "hasNextPage": False,
+            }
         log.info("ebay_search.success", query=query, count=len(listings), page=page)
         # EbayListing has: title, price, condition, url, image_url, epid
         # Extract URL's listing ID from eBay URL format: https://www.ebay.co.uk/itm/LISTINGID
