@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\lib\Ensure-DetachedDevelopmentWorktree.ps1')
+. (Join-Path $PSScriptRoot '..\lib\Test-PreservedDevelopmentRuntimeState.ps1')
 
 $runtimeStateTest = Join-Path $PSScriptRoot 'test_runtime_state_deploy.ps1'
 & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $runtimeStateTest
@@ -55,7 +56,36 @@ try {
     if ($actualHead -cne $expectedCommit) { throw "Expected cross-history checkout at $expectedCommit, got $actualHead." }
     if ((Get-Content -LiteralPath $cacheFile -Raw) -cne '{"runtime-cache":true}') { throw 'Detaching the worktree did not preserve its runtime cache file.' }
 
-    Write-Output 'PASS: clean attached DEV worktree switched from unrelated history to the validated commit and preserved runtime cache state.'
+    $runtimeStateDirectory = Join-Path $runtime 'flipflop-api\data\runtime-state'
+    New-Item -ItemType Directory -Path $runtimeStateDirectory -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $runtimeStateDirectory 'component-manual-discovery.json') -Value '{"runtime":"cache"}' -NoNewline
+    $runtimeStatePath = 'flipflop-api/data/runtime-state/component-manual-discovery.json'
+    if (-not (Test-PreservedDevelopmentRuntimeState -RuntimePath $runtime -TargetCommit $expectedCommit `
+            -ChangeCode '??' -ChangePath $runtimeStatePath)) {
+        throw 'Expected the untracked migrated runtime cache to be preserved when the target does not own its path.'
+    }
+    if (Test-PreservedDevelopmentRuntimeState -RuntimePath $runtime -TargetCommit $expectedCommit `
+            -ChangeCode '??' -ChangePath 'flipflop-api/data/runtime-state/unrelated.json') {
+        throw 'An unrelated untracked runtime file must remain a deployment blocker.'
+    }
+    if (-not (Test-PreservedDevelopmentRuntimeState -RuntimePath $runtime -TargetCommit $expectedCommit `
+            -ChangeCode ' M' -ChangePath 'flipflop-api/data/component-manual-discovery.json')) {
+        throw 'Expected the legacy tracked runtime cache path to remain preservable.'
+    }
+
+    Invoke-FixtureGit $repo @('checkout', '-b', 'target-with-runtime-state') | Out-Null
+    $targetState = Join-Path $repo $runtimeStatePath.Replace('/', '\')
+    New-Item -ItemType Directory -Path (Split-Path -Parent $targetState) -Force | Out-Null
+    Set-Content -LiteralPath $targetState -Value '{"source":"owns-path"}' -NoNewline
+    Invoke-FixtureGit $repo @('add', '--', $runtimeStatePath) | Out-Null
+    Invoke-FixtureGit $repo @('commit', '-m', 'Track runtime state path') | Out-Null
+    $targetWithRuntimeState = Invoke-FixtureGit $repo @('rev-parse', 'HEAD')
+    if (Test-PreservedDevelopmentRuntimeState -RuntimePath $runtime -TargetCommit $targetWithRuntimeState `
+            -ChangeCode '??' -ChangePath $runtimeStatePath) {
+        throw 'A runtime cache path that becomes source-owned must block deployment.'
+    }
+
+    Write-Output 'PASS: DEV runtime detachment preserves cache state and only allowlists runtime-owned cache paths.'
 } finally {
     if (Test-Path -LiteralPath $testRoot) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force

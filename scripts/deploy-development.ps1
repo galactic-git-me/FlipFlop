@@ -89,13 +89,11 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         'flipflop-api/data/component-manual-discovery.json'
         'flipflop-api/data/ai_generated_builds.json'
     )
-    $runtimeStatePaths = @(
-        'flipflop-api/data/runtime-state/component-manual-discovery.json'
-        'flipflop-api/data/runtime-state/ai_generated_builds.json'
-    )
     $runtimeStateDirectory = Join-Path $runtime 'flipflop-api\data\runtime-state'
+    . (Join-Path $PSScriptRoot 'lib\Test-PreservedDevelopmentRuntimeState.ps1')
     $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
     $unexpectedRuntimeChanges = @()
+    $changedRuntimeStatePaths = @()
     $matchingTargetSourcePaths = @()
     $needsRuntimeStateMigration = $false
     foreach ($legacyPath in $legacyRuntimeStatePaths) {
@@ -117,11 +115,9 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
         $changeCode = $entry.Substring(0, 2)
         $changePath = $entry.Substring(3).Trim('"')
-        $normalizedChangePath = $changePath.Replace('\', '/')
-        if ($changeCode -ceq '??' -and $runtimeStatePaths -ccontains $normalizedChangePath) {
-            continue
-        }
-        if ($legacyRuntimeStatePaths -ccontains $normalizedChangePath -and $changeCode -ceq ' M') {
+        if (Test-PreservedDevelopmentRuntimeState -RuntimePath $runtime -TargetCommit $ExpectedCommit `
+                -ChangeCode $changeCode -ChangePath $changePath) {
+            if ($changeCode -ceq ' M') { $changedRuntimeStatePaths += $changePath }
             continue
         }
         if ($changeCode -ceq ' M') {
@@ -150,6 +146,15 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         throw "DEV runtime worktree has local changes; preserving them and refusing deployment: $runtime"
     }
     $runtimeHead = Invoke-Git @('rev-parse', 'HEAD') $runtime
+    foreach ($runtimeStatePath in $changedRuntimeStatePaths) {
+        $currentStateBlob = Invoke-Git @('rev-parse', "HEAD:$runtimeStatePath") $runtime
+        $targetStateOutput = & git -C $runtime rev-parse --verify "$($ExpectedCommit):$runtimeStatePath" 2>$null
+        if ($LASTEXITCODE -ne 0) { continue }
+        $targetStateBlob = ($targetStateOutput -join "`n").Trim()
+        if ($currentStateBlob -cne $targetStateBlob) {
+            throw "DEV runtime cache '$runtimeStatePath' has local changes and the target commit changes its source blob; preserving the cache and refusing deployment."
+        }
+    }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
     if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
 
