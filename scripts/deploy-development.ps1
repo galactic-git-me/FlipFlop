@@ -11,6 +11,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
 . (Join-Path $PSScriptRoot 'lib\Preserve-DevRuntimeStateFile.ps1')
 
+$developmentPorts = Resolve-DevServerPorts
+$adminPort = $developmentPorts.Admin
+$storefrontPort = $developmentPorts.Storefront
+
 function Write-Host {
     [CmdletBinding()]
     param(
@@ -220,9 +224,6 @@ if (Test-Path -LiteralPath $sourceEnvBase -PathType Leaf) {
 }
 
 $storefront = Resolve-DevStorefrontPath -RepositoryRoot $repo
-$developmentPorts = Resolve-DevServerPorts
-$adminPort = $developmentPorts.Admin
-$storefrontPort = $developmentPorts.Storefront
 if (-not (Test-Path -LiteralPath $storefront -PathType Container) -or -not (Test-Path -LiteralPath (Join-Path $storefront '.git'))) { throw "DEV storefront checkout is missing or not a Git checkout: $storefront" }
 $storefrontOrigin = Invoke-Git @('remote', 'get-url', 'origin') $storefront
 if ($storefrontOrigin -notmatch '^(https://github\.com/galactic-git-me/FlipFlop\.shop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop\.shop(?:\.git)?)$') {
