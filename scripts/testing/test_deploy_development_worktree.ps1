@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\lib\Ensure-DetachedDevelopmentWorktree.ps1')
 . (Join-Path $PSScriptRoot '..\lib\Test-PreservedDevelopmentRuntimeState.ps1')
+. (Join-Path $PSScriptRoot '..\lib\Resolve-ManagedDevelopmentRepositoryRoots.ps1')
 $portResolutionTest = Join-Path $PSScriptRoot 'test_development_deploy_port_resolution.ps1'
 & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $portResolutionTest
 if ($LASTEXITCODE -ne 0) { throw "DEV deployment port-resolution test failed with exit code $LASTEXITCODE." }
@@ -31,6 +32,7 @@ try {
     Invoke-FixtureGit $repo @('init', '--initial-branch=main') | Out-Null
     Invoke-FixtureGit $repo @('config', 'user.name', 'FlipFlop test') | Out-Null
     Invoke-FixtureGit $repo @('config', 'user.email', 'flipflop-test@example.invalid') | Out-Null
+    Invoke-FixtureGit $repo @('remote', 'add', 'origin', 'https://github.com/galactic-git-me/FlipFlop.git') | Out-Null
 
     $stateFile = Join-Path $repo 'runtime-state.json'
     Set-Content -LiteralPath $stateFile -Value '{"committed":true}' -NoNewline
@@ -44,6 +46,26 @@ try {
     Invoke-FixtureGit $repo @('commit', '-m', 'Create unrelated legacy runtime history') | Out-Null
     $legacyCommit = Invoke-FixtureGit $repo @('rev-parse', 'HEAD')
     Invoke-FixtureGit $repo @('worktree', 'add', '-b', 'dev', $runtime, $legacyCommit) | Out-Null
+
+    $unrelatedRoot = Join-Path $testRoot 'unrelated'
+    New-Item -ItemType Directory -Path $unrelatedRoot -Force | Out-Null
+    Invoke-FixtureGit $unrelatedRoot @('init', '--initial-branch=main') | Out-Null
+    Invoke-FixtureGit $unrelatedRoot @('remote', 'add', 'origin', 'https://github.com/example/OtherRepo.git') | Out-Null
+    $managedRoots = Resolve-ManagedDevelopmentRepositoryRoots -ProjectRoot $testRoot `
+        -ConfiguredRoots @($repo, $runtime, $unrelatedRoot, (Join-Path $testRoot 'missing'))
+    $normalizedRepo = [System.IO.Path]::GetFullPath($repo).TrimEnd('\')
+    $normalizedRuntime = [System.IO.Path]::GetFullPath($runtime).TrimEnd('\')
+    if ($managedRoots -notcontains $normalizedRepo -or $managedRoots -notcontains $normalizedRuntime) {
+        throw "Expected the canonical checkout and isolated runtime to be recognized: $($managedRoots -join ', ')"
+    }
+    if ($managedRoots -contains [System.IO.Path]::GetFullPath($unrelatedRoot).TrimEnd('\')) {
+        throw 'A repository with an unrelated origin must not be trusted as a managed DEV checkout.'
+    }
+    $deployScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\deploy-development.ps1') -Raw
+    if ($deployScript -notmatch '\$env:FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS\s*=\s*\$repo') {
+        throw 'DEV runtime migration must pass the canonical checkout to the owned-process guard.'
+    }
+    Write-Output 'PASS: DEV process ownership recognizes only configured FlipFlop repositories.'
     $cacheFile = Join-Path $runtime 'runtime-cache.json'
     Set-Content -LiteralPath $cacheFile -Value '{"runtime-cache":true}' -NoNewline
 
