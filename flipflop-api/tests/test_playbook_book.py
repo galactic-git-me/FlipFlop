@@ -132,11 +132,14 @@ class PlaybookRebuildTests(IsolatedAsyncioTestCase):
     async def test_stored_fact_rebuild_reuses_sync_and_never_runs_the_remote_default_sync(self):
         from app.services.playbook_service import run_playbook_rebuild
         session=AsyncMock()
-        session.execute=AsyncMock(return_value=NS(scalars=lambda:NS(all=lambda:[])))
+        session.execute=AsyncMock(return_value=NS(
+            mappings=lambda:NS(one=lambda:{'pending':0,'processing':0}),
+            scalars=lambda:NS(all=lambda:[])))
         context=AsyncMock()
         context.__aenter__.return_value=session
         sync_result={'created':0}
         with patch('app.database.AsyncSessionLocal',return_value=context), \
+             patch('app.services.playbook_service.PLAYBOOK_SCRAPE_QUIET_SECONDS',0), \
              patch('app.services.playbook_service.sync_bestseller_catalogues',AsyncMock(return_value=sync_result)) as sync, \
              patch('app.services.playbook_service.refresh_playbooks',AsyncMock(return_value={'cells':24,'complete_hardware':1,'ready_for_approval':0,'offers':[]})) as refresh:
             result=await run_playbook_rebuild(1)

@@ -50,6 +50,9 @@ MAX_CHOICES_PER_ROLE=100
 PLAYBOOK_REFRESH_HEARTBEAT_SECONDS=15
 PLAYBOOK_REFRESH_STALE_AFTER=timedelta(minutes=5)
 PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS=600
+PLAYBOOK_SCRAPE_QUIET_SECONDS=45
+PLAYBOOK_SCRAPE_WAIT_SECONDS=10
+PLAYBOOK_SCRAPE_MAX_WAIT_SECONDS=7200
 
 
 def _utcnow():
@@ -206,7 +209,7 @@ async def enqueue_scheduled_playbook_rebuild(reason):
 
 
 async def run_pending_scheduled_playbook_rebuild():
-    """Run a queued rebuild only after other durable Playbook work has cleared."""
+    """Run a queued rebuild, recovering a scheduled run that lost its heartbeat."""
     from app.database import AsyncSessionLocal
     async with AsyncSessionLocal() as db:
         queued=(await db.execute(select(PlaybookRefreshRun).where(
@@ -214,7 +217,23 @@ async def run_pending_scheduled_playbook_rebuild():
             PlaybookRefreshRun.status=='queued'
         ).order_by(PlaybookRefreshRun.started_at.asc()).limit(1))).scalar_one_or_none()
         if queued is None:
-            return {'ok':True,'skipped':True,'reason':'no_pending_rebuild'}
+            stale_run=(await db.execute(select(PlaybookRefreshRun).where(
+                PlaybookRefreshRun.actor_id==0,PlaybookRefreshRun.mode=='rebuild',
+                PlaybookRefreshRun.status=='running'
+            ).order_by(PlaybookRefreshRun.started_at.desc()).limit(1).with_for_update())).scalar_one_or_none()
+            now=_utcnow()
+            last_progress=(stale_run.heartbeat_at or stale_run.started_at) if stale_run else None
+            if stale_run is None or now-last_progress<=PLAYBOOK_REFRESH_STALE_AFTER:
+                return {'ok':True,'skipped':True,'reason':'no_pending_rebuild'}
+            stale_run.status='interrupted'
+            stale_run.phase='Interrupted after the scheduled rebuild stopped progressing'
+            stale_run.completed_at=now
+            stale_run.error='The scheduled Playbook rebuild remained running without a heartbeat.'
+            queued=PlaybookRefreshRun(job_id=str(uuid4()),actor_id=0,mode='rebuild',status='queued',
+                phase=f'Requeued after stale scheduled rebuild {stale_run.job_id}',
+                started_at=now,heartbeat_at=now)
+            db.add(queued)
+            await db.commit()
         active=(await db.execute(select(PlaybookRefreshRun).where(
             PlaybookRefreshRun.status.in_(('queued','running')),
             PlaybookRefreshRun.job_id!=queued.job_id
@@ -251,6 +270,37 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
     """Recalculate proposals from persisted catalogue facts without remote collection."""
     import asyncio
     from app.database import AsyncSessionLocal
+    # Let already-captured listings commit before syncing the catalogue and
+    # rebuilding proposals. Poll in short-lived sessions so workers can drain.
+    quiet_since=None
+    wait_started=asyncio.get_running_loop().time()
+    while True:
+        async with AsyncSessionLocal() as queue_db:
+            queued_counts=(await queue_db.execute(text("""
+                SELECT count(*) FILTER (WHERE status='pending') AS pending,
+                       count(*) FILTER (WHERE status='processing') AS processing
+                FROM submission_queue
+                WHERE status IN ('pending','processing')
+            """))).mappings().one()
+        pending=int(queued_counts['pending'] or 0)
+        processing=int(queued_counts['processing'] or 0)
+        now=asyncio.get_running_loop().time()
+        if not pending and not processing:
+            quiet_since=quiet_since or now
+            quiet_for=now-quiet_since
+            if quiet_for>=PLAYBOOK_SCRAPE_QUIET_SECONDS:
+                break
+            phase=f"Waiting for scraped listings quiet window: {PLAYBOOK_SCRAPE_QUIET_SECONDS-int(quiet_for)}s"
+        else:
+            quiet_since=None
+            phase=f"Waiting for scraped listings: {pending} queued, {processing} processing"
+        if progress:
+            progress(phase)
+        if now-wait_started>=PLAYBOOK_SCRAPE_MAX_WAIT_SECONDS:
+            if progress:
+                progress(f"Scrape queue wait reached 2 hours ({pending} queued, {processing} processing); continuing with captured evidence")
+            break
+        await asyncio.sleep(PLAYBOOK_SCRAPE_WAIT_SECONDS)
     pending_review_ids=[]
     # Exact-page captures may have supplied a current price after the previous
     # catalogue sync. Link those persisted offers before rebuilding so an
