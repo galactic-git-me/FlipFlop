@@ -84,10 +84,7 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     if (-not $runtimeIsRegistered) { throw "Runtime path exists but is not a registered worktree; refusing to modify it: $runtime" }
-    $runtimeStatePaths = @(
-        'flipflop-api/data/component-manual-discovery.json'
-        'flipflop-api/data/ai_generated_builds.json'
-    )
+    . (Join-Path $PSScriptRoot 'lib\Test-PreservedDevelopmentRuntimeState.ps1')
     $runtimeStatus = Invoke-Git @('status', '--porcelain', '--untracked-files=all') $runtime
     $unexpectedRuntimeChanges = @()
     $changedRuntimeStatePaths = @()
@@ -97,8 +94,9 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         if ($entry.Length -lt 4) { $unexpectedRuntimeChanges += $entry; continue }
         $changeCode = $entry.Substring(0, 2)
         $changePath = $entry.Substring(3).Trim('"')
-        if ($runtimeStatePaths -ccontains $changePath -and $changeCode -ceq ' M') {
-            $changedRuntimeStatePaths += $changePath
+        if (Test-PreservedDevelopmentRuntimeState -RuntimePath $runtime -TargetCommit $ExpectedCommit `
+                -ChangeCode $changeCode -ChangePath $changePath) {
+            if ($changeCode -ceq ' M') { $changedRuntimeStatePaths += $changePath }
             continue
         }
         if ($changeCode -ceq ' M') {
