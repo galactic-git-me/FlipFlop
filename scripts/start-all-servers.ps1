@@ -16,6 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
+. (Join-Path $PSScriptRoot 'lib\Resolve-ManagedDevelopmentRepositoryRoots.ps1')
 
 function Write-Host {
     [CmdletBinding()]
@@ -56,15 +57,13 @@ $storefrontPort = $developmentPorts.Storefront
 $logsDir = Join-Path $projectRoot 'logs'
 $apiRoot = Join-Path $projectRoot 'flipflop-api'
 $launcherRunId = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
-$managedRepositoryRoots = @($projectRoot)
-$configuredRepositoryRoot = [Environment]::GetEnvironmentVariable('FLIPFLOP_WORKTREE_REPO')
-if (-not [string]::IsNullOrWhiteSpace($configuredRepositoryRoot) -and (Test-Path -LiteralPath $configuredRepositoryRoot -PathType Container)) {
-    $configuredRepositoryRoot = (Resolve-Path -LiteralPath $configuredRepositoryRoot).Path.TrimEnd('\')
-    $configuredOrigin = (& git -C $configuredRepositoryRoot remote get-url origin 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $configuredOrigin -match '^(https://github\.com/galactic-git-me/FlipFlop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop(?:\.git)?)$') {
-        if ($managedRepositoryRoots -notcontains $configuredRepositoryRoot) { $managedRepositoryRoots += $configuredRepositoryRoot }
-    }
+$configuredRepositoryRoots = @([Environment]::GetEnvironmentVariable('FLIPFLOP_WORKTREE_REPO'))
+$additionalRepositoryRoots = [Environment]::GetEnvironmentVariable('FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS')
+if (-not [string]::IsNullOrWhiteSpace($additionalRepositoryRoots)) {
+    $configuredRepositoryRoots += $additionalRepositoryRoots -split ';'
 }
+$managedRepositoryRoots = Resolve-ManagedDevelopmentRepositoryRoots `
+    -ProjectRoot $projectRoot -ConfiguredRoots $configuredRepositoryRoots
 
 function Get-ApiEnvironmentValue([string]$Name) {
     if ($Name -eq 'OLLAMA_BASE_URL') {
