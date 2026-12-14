@@ -4323,6 +4323,8 @@ class QueueStatusResponse(BaseModel):
     processing: int
     completed: int
     failed: int
+    oldest_pending_seconds: float | None = None
+    oldest_processing_seconds: float | None = None
 
 class QueueItemResponse(BaseModel):
     id: int
