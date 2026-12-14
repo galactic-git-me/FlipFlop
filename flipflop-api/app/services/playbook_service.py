@@ -3247,7 +3247,6 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
     cpk_reconciliation=await reconcile_active_catalogue_cpks(db,allow_model_extraction=resolve_missing)
     sync={**sync,'catalogue_cpk':cpk_reconciliation}
     if cpk_reconciliation.get('asin_observations_backfilled',0):
-        from app.services.bestseller_catalogue_sync import sync_bestseller_catalogues
         relinked=await sync_bestseller_catalogues(db,check_free_software=False)
         sync={**sync,'post_identity_catalogue_sync':relinked}
     parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
