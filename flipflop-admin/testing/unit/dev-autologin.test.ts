@@ -27,7 +27,7 @@ const local = (path = "/", headers: Record<string, string> = {}) =>
 
 describe("localhost admin auto-login", () => {
   beforeEach(() => { vi.unstubAllEnvs(); delete process.env.PLAYWRIGHT_TEST; });
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it("applies to a direct localhost request when explicitly enabled", () => {
     enable();
