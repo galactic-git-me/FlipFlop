@@ -56,11 +56,36 @@ describe("localhost admin auto-login", () => {
     expect(isDevAutologinRequest(at(url))).toBe(false);
   });
 
-  it.each(["x-forwarded-for", "x-forwarded-host", "cf-connecting-ip", "forwarded", "x-real-ip"])(
-    "never applies when a proxy or tunnel adds %s", (header) => {
-      enable();
-      expect(isDevAutologinRequest(local("/", { [header]: "203.0.113.9" }))).toBe(false);
-    });
+  // What `next dev` itself adds to a browser connecting straight to localhost.
+  const NEXT_DEV_HEADERS = {
+    "x-forwarded-for": "::1",
+    "x-forwarded-host": "localhost:4312",
+    "x-forwarded-port": "4312",
+    "x-forwarded-proto": "http",
+  };
+
+  it("still applies when only the headers next dev adds itself are present", () => {
+    enable();
+    expect(isDevAutologinRequest(local("/", NEXT_DEV_HEADERS))).toBe(true);
+    expect(isDevAutologinRequest(local("/", { ...NEXT_DEV_HEADERS, "x-forwarded-for": "127.0.0.1" }))).toBe(true);
+    expect(isDevAutologinRequest(local("/", { ...NEXT_DEV_HEADERS, "x-forwarded-for": "::ffff:127.0.0.1" }))).toBe(true);
+  });
+
+  it.each([
+    ["public client address", { "x-forwarded-for": "203.0.113.9" }],
+    ["loopback value followed by the real client", { "x-forwarded-for": "127.0.0.1, 203.0.113.9" }],
+    ["forwarded host that differs from Host", { "x-forwarded-host": "admin.example.test" }],
+    ["https forwarded proto", { "x-forwarded-proto": "https" }],
+    ["forwarded", { forwarded: "for=203.0.113.9" }],
+    ["x-real-ip", { "x-real-ip": "127.0.0.1" }],
+    ["cf-connecting-ip", { "cf-connecting-ip": "127.0.0.1" }],
+    ["cf-ray", { "cf-ray": "abc" }],
+    ["true-client-ip", { "true-client-ip": "127.0.0.1" }],
+    ["via", { via: "1.1 proxy" }],
+  ])("never applies for proxy or tunnel traffic: %s", (_name, extra) => {
+    enable();
+    expect(isDevAutologinRequest(local("/", { ...NEXT_DEV_HEADERS, ...extra }))).toBe(false);
+  });
 
   it("never applies when the Host header names something other than localhost", () => {
     enable();
@@ -92,7 +117,7 @@ describe("localhost admin auto-login", () => {
 
   it("still requires login for the same request through a tunnel", async () => {
     enable();
-    const response = await proxy(local("/playbooks", { "x-forwarded-for": "203.0.113.9" }));
+    const response = await proxy(local("/playbooks", { ...NEXT_DEV_HEADERS, "x-forwarded-for": "203.0.113.9" }));
     expect(response.headers.get("location")).toContain("/login?reason=session_missing");
   });
 

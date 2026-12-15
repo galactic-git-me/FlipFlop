@@ -6,19 +6,36 @@ const ADMIN_TOKEN_AUDIENCE = "flipflop-admin";
 const SESSION_SECONDS = 60 * 60 * 12;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-// A reverse proxy or tunnel forwards public traffic to this process from the
-// local machine, so "the socket is loopback" proves nothing. These headers are
-// added by proxies and tunnels; a genuine browser on this machine never sends them.
-const FORWARDING_HEADERS = [
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-real-ip",
+// `next dev` itself adds x-forwarded-for/-host/-port/-proto to every request,
+// even a browser connecting straight to localhost (x-forwarded-for is the
+// socket address, e.g. "::1"). Those four are therefore allowed, but only with
+// loopback/matching values. Headers that Next never adds and that proxies and
+// tunnels do add are refused outright.
+const PROXY_ONLY_HEADERS = [
   "forwarded",
+  "x-real-ip",
   "cf-connecting-ip",
   "cf-ray",
   "true-client-ip",
+  "via",
 ];
+
+function isLoopbackAddress(value: string): boolean {
+  const address = value.trim().toLowerCase().replace(/^\[|\](?::\d+)?$/g, "").replace(/^::ffff:/, "");
+  return address === "::1" || address === "localhost" || /^127(?:\.\d{1,3}){3}(?::\d+)?$/.test(address);
+}
+
+function forwardingLooksLocal(headers: Headers, host: string): boolean {
+  if (PROXY_ONLY_HEADERS.some(name => headers.has(name))) return false;
+  const forwardedFor = headers.get("x-forwarded-for");
+  // Every hop must be loopback; a tunnel appends the real client address.
+  if (forwardedFor && !forwardedFor.split(",").every(isLoopbackAddress)) return false;
+  const forwardedHost = headers.get("x-forwarded-host");
+  if (forwardedHost && forwardedHost.trim().toLowerCase() !== (headers.get("host") ?? host).trim().toLowerCase()) return false;
+  const forwardedProto = headers.get("x-forwarded-proto");
+  if (forwardedProto && forwardedProto.trim().toLowerCase() !== "http") return false;
+  return true;
+}
 
 export function devAutologinAdminId(): number | null {
   if (process.env.ADMIN_DEV_AUTOLOGIN !== "1") return null;
@@ -29,13 +46,14 @@ export function devAutologinAdminId(): number | null {
 
 /** True only for a development server reached directly as localhost, with the
  * explicit opt-in flag and an explicit admin id. Never true in production,
- * behind a proxy/tunnel, or when opened via a LAN IP or public hostname. */
+ * behind a proxy/tunnel, or when opened via a LAN IP or public hostname.
+ * Headers added by `next dev` itself (loopback x-forwarded-*) do not count. */
 export function isDevAutologinRequest(request: NextRequest): boolean {
   if (devAutologinAdminId() === null) return false;
   if (!LOCAL_HOSTNAMES.has(request.nextUrl.hostname)) return false;
   const host = (request.headers.get("host") ?? "").replace(/:\d+$/, "").toLowerCase();
   if (!LOCAL_HOSTNAMES.has(host)) return false;
-  return !FORWARDING_HEADERS.some(name => request.headers.has(name));
+  return forwardingLooksLocal(request.headers, host);
 }
 
 export const DEV_AUTOLOGIN_COOKIE_OPTIONS = {
