@@ -196,7 +196,7 @@ def _gpu_board_model_key(role, title):
 
 
 def offers_for_part(part, index):
-    choices=index.get(part.get('cpk'),[])
+    choices=index.get(part['cpk'],[]) if part.get('cpk') else []
     identity_key=cpk_identity_key(part.get('cpk_data'))
     if identity_key:
         choices=[*choices,*index.get(identity_key,[])]
@@ -382,7 +382,10 @@ async def stored_offers(db, cpks):
         listings_by_url={listing.url:listing for listing in page_listings}
         previews_by_url={listing.url:page_previews.get(listing.id) for listing in page_listings}
         index = {}
-        for row in rows:
+        import asyncio
+        for position, (row) in enumerate(rows):
+            if position % 32 == 0:
+                await asyncio.sleep(0)
             key=(row['source'],row['listing_id'])
             row={**row,'recorded_product_url':urls.get(key)}
             page_url=(row.get('commercial_source_evidence') or {}).get('url') or row_urls.get(key)
@@ -396,7 +399,8 @@ async def stored_offers(db, cpks):
                     offer['listing_db_id']=row['listing_db_id']
                 if row.get('playbook_product_capture'):
                     offer['playbook_product_capture']=row['playbook_product_capture']
-                index.setdefault(row['cpk'], []).append(offer)
+                if row['cpk']:
+                    index.setdefault(row['cpk'], []).append(offer)
                 identity_key=cpk_identity_key(offer.get('cpk_data'))
                 if identity_key:
                     index.setdefault(identity_key, []).append(offer)
@@ -686,7 +690,17 @@ def _variant_facts(role, title):
     return facts
 
 
+def match_supplier_offers(part, index):
+    candidates = offers_for_part(part, index)
+    valid = [row for row in candidates if same_product(part, row)]
+    return candidates, valid, _suggest_from_matches(part, valid)
+
+
 def suggested_offer(part, offers):
+    return _suggest_from_matches(part, [row for row in offers if same_product(part, row)])
+
+
+def _suggest_from_matches(part, matches):
     """Unknown delivery remains visible; it is never presented as delivered cost."""
     from app.services.commercial_readiness import same_listing_product
     source=part.get('source_observation') or {}
@@ -706,7 +720,6 @@ def suggested_offer(part, offers):
                 'postage_assumption':('captured' if source.get('postage_verified') is True
                     else 'owner-approved-zero-fallback'),
                 'source':source.get('source')}
-    matches=[row for row in offers if same_product(part,row)]
     def observed(offer):
         try:return datetime.fromisoformat(str(offer.get('observed_at')).replace('Z','+00:00')).replace(tzinfo=None)
         except (ValueError,TypeError):return datetime.min
