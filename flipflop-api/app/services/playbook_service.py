@@ -1495,6 +1495,22 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
         return tier_order(values,role,tier or definition.get('tier'),preferred,
             definition.get('use') or definition.get('segment') or '',
             (performance_baselines or {}).get(role))
+    unpinned_choices=choices
+    def choices(role,chosen):
+        # An authored build may pin the exact catalogue listing for a role
+        # (``pins``: role -> listing id). A pin is the owner's explicit pick,
+        # so it replaces the ranking and authored-spec filters, but only
+        # while that listing is still an eligible candidate in the pool;
+        # otherwise the normal ranking applies and the cell reports the gap.
+        pin=(definition.get('pins') or {}).get(role)
+        if pin is not None:
+            pinned=[row for row in pools[role] if str(row.get('listing_id'))==str(pin)]
+            if pinned:
+                row=deepcopy(sorted(pinned,key=lambda row:_candidate_key(row,''))[0])
+                row['_selection_trace']={'status':'authored_pin','role':role,'tier':tier or definition.get('tier'),
+                    'rule':'authored build pins this catalogue listing; it is used while the listing is an eligible candidate'}
+                return [row]
+        return unpinned_choices(role,chosen)
     chosen={};blockers=[]
     from app.services.playbook_selection import _has_current_supplier
     roles=required_parts(definition)
