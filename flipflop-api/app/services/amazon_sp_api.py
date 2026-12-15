@@ -304,7 +304,11 @@ class AmazonSPAPI:
                         _competitive_summary_interval_seconds = 1 / error.rate_limit_per_second
                     if error.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
                         raise
-                    retry_delay = error.retry_after_seconds or min(2 ** attempt, 8.0)
+                    retry_delay = (
+                        error.retry_after_seconds
+                        if error.retry_after_seconds is not None
+                        else min(2 ** attempt, 8.0)
+                    )
                     cooldown = max(_competitive_summary_interval_seconds, retry_delay)
                     _competitive_summary_next_request_at = max(
                         _competitive_summary_next_request_at,

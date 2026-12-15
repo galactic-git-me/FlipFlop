@@ -83,7 +83,7 @@ async def test_final_competitive_summary_throttle_preserves_retry_after_for_next
     with (
         patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
         patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
-        patch("app.services.amazon_sp_api.time.monotonic", return_value=100),
+        patch("app.services.amazon_sp_api.time.monotonic", side_effect=[100, 100, 100, 100, 100, 100, 100]),
         patch.object(client, "_request", AsyncMock(side_effect=[throttled, throttled, throttled])),
         patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
     ):
@@ -129,7 +129,7 @@ async def test_competitive_summary_retries_transient_server_errors():
         patch.object(client, "_request", AsyncMock(side_effect=[
             AmazonSPAPIError("temporary upstream error", status_code=500), response,
         ])) as request,
-        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()),
+        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
     ):
         result = await client.get_competitive_summaries(["B000000000"])
 
