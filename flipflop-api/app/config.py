@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     # Special value: resolve the cheapest currently available paid model
     # from OpenRouter's public model catalogue.
     llm_tertiary_model: str = "auto:cheapest"
+    # Keep local DEV inference on Ollama. Production can retain its configured
+    # provider chain; callers may explicitly override this setting per runtime.
+    llm_local_only: bool | None = None
     # Environment-specific Ollama gateway. Set to the DEV or PROD priority
     # endpoint in each runtime; never infer a direct engine/default port here.
     ollama_base_url: str = ""
@@ -324,6 +327,14 @@ class Settings(BaseSettings):
             host = parsed.hostname
             self.ollama_base_url = urlunsplit((parsed.scheme, f"{host}:11435", parsed.path,
                 parsed.query, parsed.fragment))
+        return self
+
+    @model_validator(mode="after")
+    def default_local_only_llm_for_dev(self):
+        if self.llm_local_only is None:
+            self.llm_local_only = str(self.app_env or "").strip().casefold() in {
+                "dev", "development", "test", "testing",
+            }
         return self
 
     @model_validator(mode="after")

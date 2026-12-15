@@ -65,7 +65,10 @@ def matches_requirement(role, title, specification):
             return False
         if required['speed'] is not None and actual['speed']!=required['speed']:
             return False
-        if required['cas_latency'] is not None and actual['cas_latency']!=required['cas_latency']:
+        # A lower CAS value is a valid equal-or-better rated profile; a higher
+        # value or missing evidence cannot satisfy the authored requirement.
+        if required['cas_latency'] is not None and (actual['cas_latency'] is None
+                or actual['cas_latency']>required['cas_latency']):
             return False
         return capacity*quantity==minimum if rdimm else capacity>=minimum
     if _matches_requirement(role,title,specification):

@@ -79,6 +79,7 @@ class ModelSelectionService:
         local_only: bool = False,
         streaming: bool = False,
     ) -> ModelResult:
+        local_only = local_only or self.settings.llm_local_only is True
         errors: list[str] = []
         for tier in self.tiers():
             if not tier.provider or not tier.model:
@@ -95,39 +96,51 @@ class ModelSelectionService:
             if tier.provider in {"openrouter", "openrouter-free"} and not self.settings.openrouter_api_key:
                 errors.append(f"{tier.name}: OpenRouter API key is not configured")
                 continue
-            try:
-                model = tier.model
-                provider = "openrouter" if tier.provider == "openrouter-free" else tier.provider
-                if provider == "openrouter" and model.lower() in {"auto:cheapest", "cheapest"}:
-                    model = await _cheapest_openrouter_model(self.settings, require_vision, require_tools)
-                if tier.provider == "openrouter-free" and not model.endswith(":free"):
-                    model = f"{model}:free"
-                result = await self._request(
-                    provider=provider,
-                    model=model,
-                    task=task,
-                    messages=messages,
-                    system_prompt=system_prompt,
-                    max_tokens=max_tokens,
-                    timeout=timeout,
-                    tools=tools,
-                    json_mode=json_mode,
-                    images=images or [],
-                    tool_choice=tool_choice,
-                    streaming=streaming,
-                )
-                if result.text.strip() or result.tool_calls:
-                    log.info(
-                        "llm.request.succeeded", task=task, tier=tier.name,
-                        provider=result.provider, model=result.model,
-                        prompt_tokens=result.usage.get("prompt_tokens"),
-                        completion_tokens=result.usage.get("completion_tokens"),
+            max_retries = 5 if local_only and tier.provider in {"ollama", "local"} else 0
+            provider = "openrouter" if tier.provider == "openrouter-free" else tier.provider
+
+            for attempt in range(max_retries + 1):
+                try:
+                    model = tier.model
+                    if provider == "openrouter" and model.lower() in {"auto:cheapest", "cheapest"}:
+                        model = await _cheapest_openrouter_model(self.settings, require_vision, require_tools)
+                    if tier.provider == "openrouter-free" and not model.endswith(":free"):
+                        model = f"{model}:free"
+                    result = await self._request(
+                        provider=provider,
+                        model=model,
+                        task=task,
+                        messages=messages,
+                        system_prompt=system_prompt,
+                        max_tokens=max_tokens,
+                        timeout=timeout,
+                        tools=tools,
+                        json_mode=json_mode,
+                        images=images or [],
+                        tool_choice=tool_choice,
+                        streaming=streaming,
                     )
-                    return result
-                errors.append(f"{tier.name}: empty response from {provider}/{model}")
-            except Exception as exc:
-                errors.append(f"{tier.name}: {type(exc).__name__}: {exc}")
-                log.warning("llm.request.failed", task=task, tier=tier.name, provider=tier.provider, error=str(exc))
+                    if result.text.strip() or result.tool_calls:
+                        log.info(
+                            "llm.request.succeeded", task=task, tier=tier.name,
+                            provider=result.provider, model=result.model,
+                            attempt=attempt + 1, max_retries=max_retries,
+                            prompt_tokens=result.usage.get("prompt_tokens"),
+                            completion_tokens=result.usage.get("completion_tokens"),
+                        )
+                        return result
+                    error = f"empty response from {provider}/{model}"
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+
+                errors.append(f"{tier.name} attempt {attempt + 1}/{max_retries + 1}: {error}")
+                log.warning(
+                    "llm.request.failed", task=task, tier=tier.name,
+                    provider=tier.provider, attempt=attempt + 1,
+                    max_retries=max_retries, error=error,
+                )
+                if attempt < max_retries:
+                    await asyncio.sleep(min(0.5 * (2 ** attempt), 8))
         raise ModelSelectionError(f"All configured model tiers failed for {task}: {'; '.join(errors)}")
 
     async def _request(self, *, provider: str, model: str, task: str,

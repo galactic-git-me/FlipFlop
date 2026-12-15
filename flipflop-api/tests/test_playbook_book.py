@@ -140,9 +140,10 @@ class PlaybookRebuildTests(IsolatedAsyncioTestCase):
         sync_result={'created':0}
         with patch('app.database.AsyncSessionLocal',return_value=context), \
              patch('app.services.playbook_service.PLAYBOOK_SCRAPE_QUIET_SECONDS',0), \
+             patch('app.services.catalogue_cpk.reconcile_active_catalogue_cpks',AsyncMock(return_value={})), \
              patch('app.services.playbook_service.sync_bestseller_catalogues',AsyncMock(return_value=sync_result)) as sync, \
              patch('app.services.playbook_service.refresh_playbooks',AsyncMock(return_value={'cells':24,'complete_hardware':1,'ready_for_approval':0,'offers':[]})) as refresh:
             result=await run_playbook_rebuild(1)
         sync.assert_awaited_once_with(session,check_free_software=False)
-        self.assertEqual(refresh.await_args.kwargs['catalogue_sync'],sync_result)
+        self.assertEqual(refresh.await_args.kwargs['catalogue_sync'],{**sync_result,'catalogue_cpk':{}})
         self.assertFalse(result['published'])
