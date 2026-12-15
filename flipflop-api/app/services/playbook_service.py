@@ -895,7 +895,7 @@ def _plausible_role_candidate(role,title):
         # Amazon's category gate suits captured bestseller rows, but supplier
         # listings often omit "desktop" or "DIMM". Reject only laptop/server
         # form factors here; later checks still require a capacity-labelled kit.
-        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook|CAMM|RDIMM|LR[- ]?DIMM|registered|Optane|DDR[- ]?T|persistent memory)\b',text,re.I):
+        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook|CAMM|Optane|DDR[- ]?T|persistent memory)\b',text,re.I):
             return False
         if re.search(r'\b(?:processor|motherboard|mainboard)\b',text,re.I):
             return False

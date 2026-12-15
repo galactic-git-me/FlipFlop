@@ -646,3 +646,11 @@ def test_case_default_is_stably_randomized_from_compatible_cases_and_preserves_s
     saved,_=assemble_components(definition,rows,fit_check=lambda *_:True,case_fit_check=fit_case,
         preferred_case_variant_id=9)
     assert saved['case']['variant_id']==9
+
+
+def test_ram_plausibility_keeps_rdimm_workstation_kits_and_rejects_laptop_modules():
+    from app.services.playbook_service import _plausible_role_candidate
+    assert _plausible_role_candidate("ram", "256GB (8x32GB) DDR5 ECC RDIMM")
+    assert _plausible_role_candidate("ram", "32GB DDR4 memory kit")
+    assert not _plausible_role_candidate("ram", "16GB DDR5 SO-DIMM laptop memory")
+    assert not _plausible_role_candidate("ram", "Intel Optane persistent memory 128GB")
