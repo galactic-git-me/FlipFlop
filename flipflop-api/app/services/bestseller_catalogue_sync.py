@@ -237,8 +237,12 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
         (latest[row.category] - row.captured_at).total_seconds() < 60]
     refreshed_categories = set(latest)
     from app.services.playbook_service import _plausible_role_candidate
-    observations=[row for row in observations if _importable_bestseller_observation(row)
-        and _plausible_role_candidate(infer_slot_type(row.title, row.category), row.title)]
+    # Keep an Amazon product anchor for every exact, current component
+    # bestseller even when it is outside the smaller curated-build range.
+    # Catalogue membership remains limited to the selected range below.
+    amazon_anchors = [row for row in observations if _importable_bestseller_observation(row)]
+    observations=[row for row in amazon_anchors
+        if _plausible_role_candidate(infer_slot_type(row.title, row.category), row.title)]
     # Recover authored requirements from captured history as identity only;
     # historical rank and price are never current demand/cost facts.
     from app.services.curated_build_policy import definitions
@@ -273,12 +277,14 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
     free_software_sync=(await _sync_ubuntu_downloads(db,parents,by_slot,pairs)
         if check_free_software else {'versions':0,'available':0,'created_listings':0,
             'created_variants':0,'skipped':'already checked earlier in this refresh'})
-    urls={row.url.split('?')[0] for row in observations}
-    external_ids={value for row in observations for value in (row.asin,f'amazon-bestseller:{row.asin}')}
+    all_current_products = {row.asin: row for row in (*amazon_anchors, *observations)}
+    urls={row.url.split('?')[0] for row in all_current_products.values()}
+    external_ids={value for row in all_current_products.values()
+                  for value in (row.asin,f'amazon-bestseller:{row.asin}')}
     listings=(await db.execute(select(Listing).where(
         (func.split_part(Listing.url,'?',1).in_(urls)) | (Listing.external_id.in_(external_ids))
-        | func.substring(Listing.url,r'/(?:dp|gp/product)/([A-Za-z0-9]{10})').in_([row.asin for row in observations]),
-    ).order_by(Listing.id).with_for_update().execution_options(populate_existing=True))).scalars().all() if observations else []
+        | func.substring(Listing.url,r'/(?:dp|gp/product)/([A-Za-z0-9]{10})').in_(all_current_products),
+    ).order_by(Listing.id).with_for_update().execution_options(populate_existing=True))).scalars().all() if all_current_products else []
     by_url={row.url.split('?')[0]:row for row in listings}
     by_external={row.external_id:row for row in listings}
     by_asin={}
@@ -288,6 +294,41 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
             by_asin.setdefault(asin,listing)
     prepared=[];case_links=[];created_listings=created_variants=0
     cases={row.name.casefold():row for row in (await db.execute(select(CaseCatalogue))).scalars().all()}
+    # Persist the exact Amazon product page as the primary source listing for
+    # every current component bestseller. Curated-range selection below only
+    # controls Playbook membership; it must not decide whether the Amazon
+    # product itself has a catalogue listing.
+    amazon_listing_anchors=0
+    for row in amazon_anchors:
+        url=row.url.split('?')[0]
+        listing=(by_asin.get(row.asin.upper()) or by_url.get(url)
+                 or by_external.get(row.asin)
+                 or by_external.get(f'amazon-bestseller:{row.asin}'))
+        if listing is None:
+            source=_bestseller_source_record(row,'pending')
+            listing=Listing(external_id=f'amazon-bestseller:{row.asin}',source_id=0,
+                source_name='amazon',source_confidence='bestseller_capture',title=row.title,
+                url=url,price=_observation_catalogue_price(row),image_urls=[row.image_url],
+                condition='new',listing_type='buy_it_now',status='active',
+                first_seen_at=row.captured_at,last_seen_at=row.captured_at,
+                raw_specs={'gem_radar_category':row.category,'bestseller':source})
+            db.add(listing)
+            by_url[url]=listing
+            by_external[listing.external_id]=listing
+            by_asin[row.asin.upper()]=listing
+            created_listings+=1
+        elif not (listing.raw_specs or {}).get('catalogue_deleted'):
+            listing.raw_specs={**(listing.raw_specs or {}),
+                'gem_radar_category':row.category,
+                'bestseller':_bestseller_source_record(row,'pending')}
+            if listing.last_seen_at is None or row.captured_at>=listing.last_seen_at.replace(tzinfo=None):
+                if row.price and row.price>0:
+                    listing.price=row.price
+                elif listing.price is None:
+                    listing.price=_observation_catalogue_price(row)
+                listing.last_seen_at=row.captured_at
+        if listing is not None and not (listing.raw_specs or {}).get('catalogue_deleted'):
+            amazon_listing_anchors+=1
     for row in observations:
         role=infer_slot_type(row.title,row.category)
         if not role:
@@ -397,6 +438,7 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
     await inherit_family_media_reviews(db)
     return {'source_products':len(prepared), 'removed_memberships':removed,
             'range_policy':'all-eligible-ranked-products-per-physical-bucket', 'created_listings':created_listings,
+            'amazon_listing_anchors':amazon_listing_anchors,
             'historical_source_identities':len(historical),
             'created_variants':created_variants,'new_products_published':0,
             'free_software_sync':free_software_sync}
