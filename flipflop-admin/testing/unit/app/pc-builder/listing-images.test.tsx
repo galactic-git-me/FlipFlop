@@ -16,12 +16,13 @@ it('keeps distinct listings for one product without duplicate React keys', async
     marketplace_url: 'https://vendor.example.test/case',
     marketplace_image_url: 'https://images.example.test/vendor.jpg',
     marketplace_image_is_reference: false, marketplace_is_self_capture: false,
-    marketplace_price: 75, marketplace_condition: 'new', marketplace_seen_at: '2026-10-14',
+    marketplace_price: 75, marketplace_condition: 'new', marketplace_seen_at: '2026-10-14', active_marketplace_listing_id: 'vendor-a',
     review_status: 'pending',
   };
   const items = [
     { ...common, asin: 'ASIN-A', marketplace_listing_id: 'vendor-a' },
-    { ...common, asin: 'ASIN-A', marketplace_listing_id: 'vendor-b' },
+    { ...common, asin: 'ASIN-A', marketplace_listing_id: 'vendor-b', active_marketplace_listing_id: 'vendor-b' },
+    { ...common, asin: 'ASIN-B', marketplace_listing_id: 'ASIN-B', active_marketplace_listing_id: 'ASIN-B', marketplace_source: 'amazon', marketplace_title: 'Amazon only capture', marketplace_is_self_capture: true },
   ];
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(
     input.includes('bestseller-catalogue') ? { items } :
@@ -30,11 +31,12 @@ it('keeps distinct listings for one product without duplicate React keys', async
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { container } = render(<CuratedBuildsPage />);
   fireEvent.click(screen.getByRole('button', { name: /^Listing Images$/ }));
-  await screen.findByText('2 product matches');
-  expect(container.querySelectorAll('article')).toHaveLength(2);
+  await screen.findByText('3 current products');
+  expect(container.querySelectorAll('article')).toHaveLength(3);
+  expect(screen.getByText('Amazon only capture')).toBeInTheDocument();
   expect(errors.mock.calls.some(args => args.some(value => String(value).includes('Encountered two children with the same key')))).toBe(false);
   // Approval is product-scoped, even though the visible listing cards are distinct.
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all (2)' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all (3)' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Approve matched products (1)' })).toBeEnabled());
 });
 

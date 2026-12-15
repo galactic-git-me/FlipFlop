@@ -32,7 +32,7 @@ def segment_topics(definition: dict) -> list[str]:
 
 
 def bestseller_candidate_allowed(*, asin, linked_asin, rank, rank_current, range_reason):
-    """Require an exact Amazon ASIN link and current top-20 rank or authored exception."""
+    """Require exact Amazon identity and a current range membership or authored exception."""
     asin=str(asin or '').strip().upper()
     linked_asin=str(linked_asin or '').strip().upper()
     try:

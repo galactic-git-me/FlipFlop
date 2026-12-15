@@ -600,7 +600,7 @@ async def _best_exact_model_cpk(db, title: str, category: str) -> dict | None:
     return {"cpk": best[0]["cpk"], "data": best[0]["data"]}
 
 
-async def _persist_top20_asin_cpk(db, asin: str, url: str | None, identity: dict) -> None:
+async def _persist_bestseller_asin_cpk(db, asin: str, url: str | None, identity: dict) -> None:
     """Persist an independently verified CPK on the exact Amazon product."""
     cpk = identity["cpk"]
     data = {**(identity.get("data") or {}), "cpk": cpk}
@@ -643,7 +643,7 @@ async def _persist_top20_asin_cpk(db, asin: str, url: str | None, identity: dict
             ON CONFLICT (kind, namespace, value) DO UPDATE SET
                 cpk = EXCLUDED.cpk, evidence = EXCLUDED.evidence
         """), {"asin": asin, "cpk": cpk, "evidence": json.dumps({
-            "source_url": url, "reason": "top20_cross_retail_identity_match",
+            "source_url": url, "reason": "ranked_bestseller_cross_retail_identity_match",
             "resolver_version": 2,
         })})
 
@@ -678,7 +678,16 @@ def bestseller_item_matches_category(title: str, category: str) -> bool:
     if category == "case":
         return bool(re.search(r"\b(?:pc\s+case|computer\s+case|chassis|mid[- ]tower|full[- ]tower)\b", value))
     if category == "ram":
-        return bool(re.search(r"\b(?:ram|memory|dimm|ddr[345])\b", value)) and not bool(re.search(r'\b(?:so[- ]?dimm|sodimm|laptop|notebook|camm)\b',value))
+        desktop_module = bool(re.search(
+            r"\b(?:desktop|pc memory|gaming memory|u[- ]?dimm|dimms?|(?:240|288)[- ]pin)\b",
+            value,
+        ))
+        desktop_ddr = bool(re.search(r"\bddr[45]\b", value))
+        excluded = bool(re.search(
+            r"\b(?:so[- ]?dimm|sodimm|laptop|notebook|camm|server|rdimm|lr[- ]?dimm|registered|optane|ddr[- ]?t|persistent memory)\b",
+            value,
+        ))
+        return desktop_module and desktop_ddr and not excluded
     if category == "psu":
         if re.search(r"\b(?:charger|adapter|echo\s+dot|router|laptop)\b", value):
             return False
@@ -702,7 +711,7 @@ def bestseller_page_matches_title(page_title: str, list_name: str, category: str
 
 
 def bestseller_cpk_reconciliation_rank_limit(category: str) -> int:
-    """Reconcile the Playbook hardware coverage window for each bestseller list."""
+    """Legacy reporting value retained for compatibility; ingestion does not use it as a gate."""
     return 100 if category == "case" else 20
 
 
@@ -885,11 +894,9 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                                 )
                                 # A stale marketplace alias must not hide an exact
                                 # manufacturer/model identity shared with other
-                                # retailers. For the actionable Top 20 only,
-                                # retry without marketplace-scoped IDs; accept
-                                # this path only when it resolves to an existing
+                                # retailers. Retry without marketplace-scoped IDs and
+                                # accept this path only when it resolves to an existing
                                 # compatible CPK, never when it proposes a new one.
-                                rank_limit = bestseller_cpk_reconciliation_rank_limit(category)
                                 needs_marketplace_alias_retry = bool(
                                     identity and (
                                         identity.get("status") == "conflict"
@@ -899,8 +906,7 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                                             ))
                                     )
                                 )
-                                if (needs_marketplace_alias_retry
-                                        and int(item.get("rank") or 0) <= rank_limit):
+                                if needs_marketplace_alias_retry:
                                     cross_retail = await resolve_identifiers(
                                         db, title=item["title"], category=category,
                                         source_url=item.get("url"), persist=False,
@@ -935,17 +941,15 @@ async def scrape_amazon_component_bestsellers(categories: list[str] | None = Non
                                 # exact model substring with compatible
                                 # category/brand/variant checks and a unique
                                 # most-specific, best-covered CPK.
-                                if (int(item.get("rank") or 0) <= rank_limit
-                                        and (not identity or identity.get("status") != "matched")):
+                                if not identity or identity.get("status") != "matched":
                                     exact_model = await _best_exact_model_cpk(db, item["title"], category)
                                     if exact_model:
                                         identity = {"status": "matched", **exact_model}
                                 if (identity and identity.get("status") == "matched"
                                         and identity.get("cpk")
                                         and _valid_existing_cpk(identity.get("data") or {}, item["title"])
-                                        and categories_compatible(category, (identity.get("data") or {}).get("category"))
-                                        and int(item.get("rank") or 0) <= rank_limit):
-                                    await _persist_top20_asin_cpk(
+                                        and categories_compatible(category, (identity.get("data") or {}).get("category"))):
+                                    await _persist_bestseller_asin_cpk(
                                         db, item["asin"], item.get("url"), identity
                                     )
                                     results["cross_retail_relinked"] += 1

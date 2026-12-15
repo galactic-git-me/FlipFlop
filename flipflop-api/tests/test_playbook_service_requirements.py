@@ -357,7 +357,7 @@ def test_multi_device_storage_requires_a_distinct_catalogue_variant_per_drive():
 
     assert 'storage_secondary' in required_parts(definition)
     parts,blockers=assemble_components(definition,[])
-    assert any('storage_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('storage_secondary' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
     assert parts=={}
 
 
@@ -408,7 +408,7 @@ def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     parts,blockers=assemble_components(definition,candidates)
 
     assert 'psu' not in parts
-    assert any('psu' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('psu' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
 
     valid={'role':'psu','title':'850W ATX PC power supply','variant_id':20,'listing_id':120,
         'listing_price_gbp':'80.00'}
@@ -462,7 +462,7 @@ def test_dual_boot_requires_both_catalogue_software_items():
 
     assert required_parts(definition)[-2:]==('os','os_secondary')
     _,blockers=assemble_components(definition,[])
-    assert any('os_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('os_secondary' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
     assert unmodelled_required_components(definition)==[]
 
 
@@ -646,3 +646,11 @@ def test_case_default_is_stably_randomized_from_compatible_cases_and_preserves_s
     saved,_=assemble_components(definition,rows,fit_check=lambda *_:True,case_fit_check=fit_case,
         preferred_case_variant_id=9)
     assert saved['case']['variant_id']==9
+
+
+def test_ram_plausibility_keeps_rdimm_workstation_kits_and_rejects_laptop_modules():
+    from app.services.playbook_service import _plausible_role_candidate
+    assert _plausible_role_candidate("ram", "256GB (8x32GB) DDR5 ECC RDIMM")
+    assert _plausible_role_candidate("ram", "32GB DDR4 memory kit")
+    assert not _plausible_role_candidate("ram", "16GB DDR5 SO-DIMM laptop memory")
+    assert not _plausible_role_candidate("ram", "Intel Optane persistent memory 128GB")
