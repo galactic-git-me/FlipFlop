@@ -303,7 +303,7 @@ async def refresh_amazon_catalogue_attributes(listings,now=None,*,db=None):
                     'error_code':'exact_asin_not_returned','attempted_at':now.isoformat()}
             else:
                 identifier_attributes={key:value for key,value in attributes.items()
-                    if re.search(r'manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number',key,re.I)}
+                    if re.search(r'manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number|colou?r|finish',key,re.I)}
                 technical_attributes={key:value for key,value in attributes.items()
                     if key not in identifier_attributes and re.search(
                         r'socket|form.factor|memory|ram|watt|power|thermal|length|height|cooler|graphics|gpu|interface|connector|module|ddr|storage|m2',
@@ -1413,7 +1413,7 @@ async def refresh_bestseller_identity_details(db, limit=64):
             properties = result.get("product_properties")
             identity_properties = {
                 key: value for key, value in (properties.items() if isinstance(properties, dict) else [])
-                if re.search(r"manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number",
+                if re.search(r"manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number|colou?r|finish",
                              str(key), re.I)
             }
             attempt = {
@@ -1421,7 +1421,8 @@ async def refresh_bestseller_identity_details(db, limit=64):
                 "url": row.url, "observed_at": result.get("observed_at") or attempted_at,
                 "attempted_at": attempted_at, "product_brand": fields.get("brand"),
                 "mpn": fields.get("mpn"), "model_number": fields.get("model_number"),
-                "gtin": fields.get("gtin"), "product_properties": identity_properties,
+                "gtin": fields.get("gtin"), "colour": fields.get("colour"),
+                "product_properties": identity_properties,
             }
             captured += 1
         else:

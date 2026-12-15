@@ -15,6 +15,7 @@ run_phase2_classification for manual/offline re-runs.
 """
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -212,7 +213,9 @@ async def run_phase2_classification(
           AND price > 0
     """), {"lookback": policy.sold_lookback_days})).all()
     sold_cohorts: dict[tuple[str, str], list[SoldComparable]] = defaultdict(list)
-    for sold_cpk, sold_condition, sold_price, sold_postage, sold_url, sold_days in sold_rows:
+    for index, (sold_cpk, sold_condition, sold_price, sold_postage, sold_url, sold_days) in enumerate(sold_rows, start=1):
+        if index % 64 == 0:
+            await asyncio.sleep(0)
         sold_cohorts[(sold_cpk, "new" if sold_condition == "new" else "used")].append(
             SoldComparable(float(sold_price), float(sold_postage or 0), sold_url, float(sold_days or 0))
         )
@@ -233,7 +236,9 @@ async def run_phase2_classification(
         WHERE p.updated_at >= CURRENT_TIMESTAMP - INTERVAL '14 days' AND p.price > 0
     """))).all()
     active_cohorts: dict[tuple[str, str], list[SoldComparable]] = defaultdict(list)
-    for active_cpk, active_listing_id, active_price, active_source, active_condition in active_rows:
+    for index, (active_cpk, active_listing_id, active_price, active_source, active_condition) in enumerate(active_rows, start=1):
+        if index % 64 == 0:
+            await asyncio.sleep(0)
         active_cohorts[(active_cpk, active_condition)].append(
             SoldComparable(float(active_price), source_url=f"{active_source or 'active'}://{active_listing_id}")
         )
@@ -292,7 +297,9 @@ async def run_phase2_classification(
     review_saved_count = 0
     classified_listing_ids: set[str] = set()
 
-    for row in listings:
+    for index, row in enumerate(listings, start=1):
+        if index % 32 == 0:
+            await asyncio.sleep(0)
         (
             listing_id, title, seller_name, image_url, image_urls, video_urls, condition,
             item_price, postage_price, delivered_price, source, observed_at,

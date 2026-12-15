@@ -50,6 +50,7 @@ from app.models.gem_radar_amazon_observation import GemRadarAmazonObservation
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_scan_observation import GemRadarScanObservation
 from app.models.gem_radar_scan_run import GemRadarScanRun
+from app.models.gem_radar_scan_sweep import GemRadarScanPairOutcome, GemRadarScanSweep
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
 from app.models.gem_radar_cpk_listing_price import GemRadarCpkListingPrice
 from app.models.gem_radar_cpk_market_price import GemRadarCpkMarketPrice
@@ -129,6 +130,8 @@ __all__ = [
     "AmazonBestsellerObservation",
     "GemRadarScanObservation",
     "GemRadarScanRun",
+    "GemRadarScanPairOutcome",
+    "GemRadarScanSweep",
     "GemRadarListingCpk",
     "GemRadarCpkListingPrice",
     "GemRadarCpkMarketPrice",
