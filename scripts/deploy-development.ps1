@@ -52,7 +52,7 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
 $repo = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\')
 $runtime = Join-Path (Split-Path -Parent $repo) 'FlipFlop-dev-runtime'
 if (-not (Test-Path -LiteralPath $repo -PathType Container)) { throw "DEV repository does not exist: $repo" }
-Write-Host "[DEV] Push received for commit $ExpectedCommit; validating exact origin/dev source."
+Write-Host "[DEV] Push received for commit $ExpectedCommit; validating exact origin/main source."
 
 function Invoke-Git([string[]]$Arguments, [string]$WorkingDirectory = $repo) {
     $output = & git -C $WorkingDirectory @Arguments 2>&1
@@ -65,11 +65,11 @@ function Invoke-Git([string[]]$Arguments, [string]$WorkingDirectory = $repo) {
 if ([System.IO.Path]::GetFullPath((Invoke-Git @('rev-parse', '--show-toplevel'))).TrimEnd('\') -ine $repo) {
     throw "Configured path is not the FlipFlop repository root: $repo"
 }
-Invoke-Git @('fetch', '--quiet', 'origin', 'dev:refs/remotes/origin/dev') | Out-Null
-$remoteDev = Invoke-Git @('rev-parse', 'origin/dev')
-if ($remoteDev -cne $ExpectedCommit) { throw "Validated commit $ExpectedCommit is no longer origin/dev ($remoteDev); refusing stale deployment." }
+Invoke-Git @('fetch', '--quiet', 'origin', 'main:refs/remotes/origin/main') | Out-Null
+$remoteMain = Invoke-Git @('rev-parse', 'origin/main')
+if ($remoteMain -cne $ExpectedCommit) { throw "Validated commit $ExpectedCommit is no longer origin/main ($remoteMain); refusing stale deployment." }
 Invoke-Git @('cat-file', '-e', "$ExpectedCommit^{commit}") | Out-Null
-Write-Host "[DEV] Commit $ExpectedCommit is present at origin/dev. Preparing the isolated runtime checkout."
+Write-Host "[DEV] Commit $ExpectedCommit is present at origin/main. Preparing the isolated runtime checkout."
 
 # Use one reusable detached worktree so deployments never touch the developer's
 # primary checkout or create a new branch for every deployment.

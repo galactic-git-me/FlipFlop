@@ -16,6 +16,13 @@ $stateMigrationAt = $deploymentScript.IndexOf('if ($needsRuntimeStateMigration)'
 if ($portsResolvedAt -lt 0 -or $stateMigrationAt -lt 0 -or $portsResolvedAt -gt $stateMigrationAt) {
     throw 'DEV admin and storefront ports must be resolved before runtime-state migration can stop services.'
 }
+if (-not $deploymentScript.Contains("fetch', '--quiet', 'origin', 'main:refs/remotes/origin/main'") -or
+    -not $deploymentScript.Contains('$remoteMain -cne $ExpectedCommit')) {
+    throw 'Main-to-DEV deployment must validate the exact expected commit against origin/main.'
+}
+if (-not $deploymentScript.Contains('$storefrontDefault = ''dev''')) {
+    throw 'Main-to-DEV deployment must preserve the independently maintained DEV storefront branch.'
+}
 
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) "flipflop-detached-worktree-$([guid]::NewGuid().ToString('N'))"
 $repo = Join-Path $testRoot 'repo'
