@@ -17,7 +17,7 @@ from app.gem_radar.product_identifiers import (
 VERSION = 2
 
 def identifier_claims(*, title, category=None, brand=None, gtin=None, mpn=None,
-                      model_number=None, epid=None, vendor_product_id=None,
+                      model_number=None, colour=None, epid=None, vendor_product_id=None,
                       source_url=None, include_title_alias=True,
                       include_manufacturer_part=True,
                       include_marketplace_identifiers=True):
@@ -46,7 +46,8 @@ def identifier_claims(*, title, category=None, brand=None, gtin=None, mpn=None,
     # identifier types. It is deliberately available only where the existing
     # resolver can form an exact product/variant key (not fuzzy title text).
     from app.gem_radar.search_identity import last_resort_title_key
-    title_key = last_resort_title_key(title, category) if include_title_alias else None
+    title_identity = {'variant_facts': {'colour': colour}} if colour else None
+    title_key = last_resort_title_key(title, category, title_identity) if include_title_alias else None
     if title_key:
         value=json.dumps(title_key[2:],separators=(',',':'),ensure_ascii=True)
         if len(value)<=255:
@@ -60,7 +61,7 @@ async def registry_available(db):
     return db.info['component_identity_registry_available']
 
 async def resolve_identifiers(db, *, title, category=None, brand=None, gtin=None, mpn=None,
-                              model_number=None, epid=None, vendor_product_id=None,
+                              model_number=None, colour=None, epid=None, vendor_product_id=None,
                               source_url=None, observation_id=None, persist=True,
                               existing_cpk=None, existing_data=None,
                               include_title_alias=True, include_manufacturer_part=True,
@@ -82,7 +83,7 @@ async def resolve_identifiers(db, *, title, category=None, brand=None, gtin=None
     if brand and captured_brand and normalise_brand(brand)!=captured_brand:
         return {'status':'conflict','reason':'manufacturer_disagrees','fields':['brand'],'claims':[],'cpks':[]}
     claims=identifier_claims(title=title,category=category,brand=brand,gtin=gtin,mpn=mpn,
-                             model_number=model_number,epid=epid,
+                             model_number=model_number,colour=colour,epid=epid,
                              vendor_product_id=vendor_product_id,source_url=source_url,
                              include_title_alias=include_title_alias,
                              include_manufacturer_part=include_manufacturer_part,
@@ -232,9 +233,11 @@ async def resolve_identifiers(db, *, title, category=None, brand=None, gtin=None
             else:
                 from app.gem_radar.identity import resolve_identity
                 parsed=resolve_identity(title)
-                facts=variant_facts(title,category or parsed.category)
+                facts=variant_facts(title,category or parsed.category,colour=colour)
                 resolved_category = category or parsed.category
                 resolved_model = normalise_mpn(mpn) or normalise_mpn(model_number)
+                if resolved_category == 'case' and facts.get('case_model'):
+                    resolved_model = facts['case_model']
                 if resolved_category == 'cpu' and parsed.model:
                     # Normalize on the exact processor designation. The Ryzen
                     # or Core tier is frequently omitted from retailer titles;
@@ -247,6 +250,7 @@ async def resolve_identifiers(db, *, title, category=None, brand=None, gtin=None
                 data={'cpk':cpk,'category':category or parsed.category,
                       'brand':brand or title_brand(title) or parsed.brand,
                       'model':resolved_model,
+                      'identity_source_title':title,
                       'specs':{'capacity_gb':facts.get('capacity_gb'),'module_count':facts.get('modules'),
                                'speed_mhz':facts.get('speed'),'type':f"ddr{facts['ddr']}" if facts.get('ddr') else None},
                       'variant_facts':facts,'resolver_version':VERSION,'extraction_method':'identifier_registry'}
