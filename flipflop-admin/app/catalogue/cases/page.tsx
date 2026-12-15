@@ -28,6 +28,10 @@ export default function CaseCataloguePage() {
     is_transparent_panel: true, notes: "", images: "",
   });
   const [saving, setSaving] = useState(false);
+  const [filter, setFilter] = useState<"all" | "hidden" | "active">("all");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,6 +50,40 @@ export default function CaseCataloguePage() {
       status: c.status === "active" ? "hidden" : "active",
     });
     await load();
+  };
+
+  const visible = cases.filter(c => filter === "all" || c.status === filter);
+  const hiddenVisible = visible.filter(c => c.status === "hidden");
+  const selectedHidden = cases.filter(c => selected.has(c.id) && c.status === "hidden");
+
+  const toggleSelected = (id: number) =>
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+
+  const selectAllHidden = () => setSelected(new Set(hiddenVisible.map(c => c.id)));
+
+  const showSelected = async () => {
+    if (selectedHidden.length === 0) return;
+    if (!window.confirm(`Show ${selectedHidden.length} hidden case(s)? They become active in the catalogue.`)) return;
+    setBulkBusy(true);
+    setBulkError(null);
+    const failed: number[] = [];
+    try {
+      for (let i = 0; i < selectedHidden.length; i += 8) {
+        const results = await Promise.allSettled(
+          selectedHidden.slice(i, i + 8).map(c => api.catalogue.updateCase(c.id, { status: "active" })),
+        );
+        results.forEach((r, j) => { if (r.status === "rejected") failed.push(selectedHidden[i + j].id); });
+      }
+      setSelected(new Set(failed));
+      if (failed.length) setBulkError(`${failed.length} case(s) failed to update and remain selected.`);
+    } finally {
+      setBulkBusy(false);
+      await load();
+    }
   };
 
   const submitAdd = async () => {
@@ -142,13 +180,42 @@ export default function CaseCataloguePage() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">
+        {(["all", "hidden", "active"] as const).map(f => (
+          <Button key={f} size="sm" variant={filter === f ? "primary" : "outline"} onClick={() => setFilter(f)}>
+            {f === "all" ? `All (${cases.length})` : `${f[0].toUpperCase()}${f.slice(1)} (${cases.filter(c => c.status === f).length})`}
+          </Button>
+        ))}
+        <span className="mx-2 text-muted-foreground">|</span>
+        <Button size="sm" variant="outline" onClick={selectAllHidden} disabled={hiddenVisible.length === 0 || bulkBusy}>
+          Select all hidden ({hiddenVisible.length})
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())} disabled={selected.size === 0 || bulkBusy}>
+          Clear
+        </Button>
+        <Button size="sm" onClick={showSelected} disabled={selectedHidden.length === 0 || bulkBusy}>
+          <Eye className="w-3 h-3 mr-1.5" />
+          {bulkBusy ? "Showing…" : `Show selected (${selectedHidden.length})`}
+        </Button>
+        {bulkError && <span role="alert" className="text-destructive">{bulkError}</span>}
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {cases.map(c => (
+        {visible.map(c => (
           <div key={c.id} className={`border rounded-lg p-3 bg-card ${c.status === "hidden" ? "opacity-50" : ""}`}>
             {c.images[0] && (
                
               <img src={c.images[0]} alt={c.name} className="w-full h-32 object-contain mb-2 rounded" />
             )}
+            <label className="flex items-center gap-2 mb-1 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={selected.has(c.id)}
+                onChange={() => toggleSelected(c.id)}
+                disabled={bulkBusy}
+              />
+              Select
+            </label>
             <p className="font-semibold text-sm truncate">{c.name}</p>
             <p className="text-xs text-muted-foreground">{c.brand} · {c.form_factor.toUpperCase()}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
