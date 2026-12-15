@@ -1503,8 +1503,15 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
         # while that listing is still an eligible candidate in the pool;
         # otherwise the normal ranking applies and the cell reports the gap.
         pin=(definition.get('pins') or {}).get(role)
+        # A saved case selection outranks the authored default pin, and a pin
+        # is only honoured while the listing has a current supplier and a
+        # landed price, so stale or sold-out evidence cannot be pinned past.
+        if role=='case' and preferred_case_variant_id is not None:
+            pin=None
         if pin is not None:
-            pinned=[row for row in pools[role] if str(row.get('listing_id'))==str(pin)]
+            from app.services.playbook_selection import _has_current_supplier,_landed_cost
+            pinned=[row for row in pools[role] if str(row.get('listing_id'))==str(pin)
+                and _has_current_supplier(row) and _landed_cost(row) is not None]
             if pinned:
                 row=deepcopy(sorted(pinned,key=lambda row:_candidate_key(row,''))[0])
                 row['_selection_trace']={'status':'authored_pin','role':role,'tier':tier or definition.get('tier'),

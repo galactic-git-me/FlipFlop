@@ -39,7 +39,7 @@ def test_workbook_definitions_preserve_all_builds_without_prices():
     assert len(data['builds'])==24
     assert len({b['segment'] for b in data['builds']})==8
     assert len(data['cases'])==183
-    assert all(set(b)=={'id','segment','tier','name','description','use','components'} for b in data['builds'])
+    assert all(set(b)-{'pins'}=={'id','segment','tier','name','description','use','components'} for b in data['builds'])
 
 
 def test_database_price_is_preserved():

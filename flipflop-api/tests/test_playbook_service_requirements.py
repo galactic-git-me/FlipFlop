@@ -662,6 +662,9 @@ def test_authored_pin_selects_the_exact_listing_over_a_cheaper_better_matching_c
     observed=datetime.now(timezone.utc).isoformat()
     def ram(variant_id,listing_id,title,price):
         return {'role':'ram','variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'item_gbp':price,'delivery_gbp':'0','postage_verified':True,'observed_at':observed},
             'source_observation':{'stock_status':'available','observed_at':observed}}
     candidates=[ram(1,10,'Kingston DDR5 32GB (2x16GB) Desktop Memory Kit','100'),
                 ram(2,20,'Lexar DDR5 32GB (2x16GB) Desktop Memory Kit','300')]
@@ -673,6 +676,9 @@ def test_authored_pin_selects_the_exact_listing_over_a_cheaper_better_matching_c
     assert pinned['_selection_trace']['status']=='authored_pin'
     # A pin to a listing that is not an eligible candidate falls back to ranking.
     assert assemble_components({**definition,'pins':{'ram':999}},candidates)[0]['ram']['listing_id']==10
+    # A pin is not honoured once the listing has no current supplier evidence.
+    stale=[candidates[0],{**candidates[1],'suggested_supplier_offer':{'fresh':False,'stock_status':'unavailable'}}]
+    assert assemble_components({**definition,'pins':{'ram':20}},stale)[0]['ram']['listing_id']==10
 
 
 def test_every_authored_pin_names_a_known_role():
