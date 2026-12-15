@@ -109,6 +109,8 @@ interface QueueStatus {
   processing: number;
   completed: number;
   failed: number;
+  oldest_pending_seconds?: number | null;
+  oldest_processing_seconds?: number | null;
 }
 
 interface QueueItem {
@@ -3058,6 +3060,16 @@ function QueueStatusBar({ queue }: { queue: QueueStatus | null }) {
       </div>
 
       <div className="flex items-center gap-3 text-[11px] text-slate-400 shrink-0">
+        {queue.pending > 0 && queue.oldest_pending_seconds != null && (
+          <span title="Age of the oldest submission waiting for a worker">
+            Oldest waiting {formatQueueAge(queue.oldest_pending_seconds)}
+          </span>
+        )}
+        {queue.processing > 0 && queue.oldest_processing_seconds != null && (
+          <span title="Time since the oldest active submission was claimed">
+            Active {formatQueueAge(queue.oldest_processing_seconds)}
+          </span>
+        )}
         <span className="flex items-center gap-1 text-emerald-400" title="Total processed successfully">
           <CheckCircle2 size={12} />
           {queue.completed}
@@ -3071,6 +3083,14 @@ function QueueStatusBar({ queue }: { queue: QueueStatus | null }) {
       </div>
     </div>
   );
+}
+
+function formatQueueAge(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}m ${total % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 export default function SourcingPage() {

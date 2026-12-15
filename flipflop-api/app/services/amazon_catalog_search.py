@@ -70,7 +70,15 @@ async def search_amazon_catalog_with_offers(
             "listings": [],
             "nextPageToken": (catalog.get("pagination") or {}).get("nextToken"),
             "sourceUrl": "https://www.amazon.co.uk/s?" + urlencode({"k": query, "i": "computers"}),
-            "diagnostics": {"catalogItems": len(catalog_items), "validAsins": 0, "pricingResponses": 0, "unpricedAsins": 0, "apiErrors": []},
+            "diagnostics": {
+                "catalogItems": len(catalog_items),
+                "catalogResultEstimate": catalog.get("numberOfResults"),
+                "hasNextPageToken": bool((catalog.get("pagination") or {}).get("nextToken")),
+                "validAsins": 0,
+                "pricingResponses": 0,
+                "unpricedAsins": 0,
+                "apiErrors": [],
+            },
         }
 
     pricing = await client.get_competitive_summaries(asins)
@@ -132,6 +140,8 @@ async def search_amazon_catalog_with_offers(
         "sourceUrl": "https://www.amazon.co.uk/s?" + urlencode({"k": query, "i": "computers"}),
         "diagnostics": {
             "catalogItems": len(catalog_items),
+            "catalogResultEstimate": catalog.get("numberOfResults"),
+            "hasNextPageToken": bool((catalog.get("pagination") or {}).get("nextToken")),
             "validAsins": len(asins),
             "pricingResponses": len(responses),
             "pricedListings": len(listings),

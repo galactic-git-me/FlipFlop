@@ -27,3 +27,19 @@ async def test_short_normalized_ebay_page_still_has_next_page() -> None:
 
     assert result["count"] == 96
     assert result["hasNextPage"] is True
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_ebay_search_is_not_reported_as_empty_success() -> None:
+    from app.services.ebay_browse import EbayRateLimitedError
+
+    with patch(
+        "app.services.ebay_browse.search_active_listings",
+        new=AsyncMock(side_effect=EbayRateLimitedError(1800)),
+    ):
+        result = await ebay_search(query="AMD CPU", page=1, limit=100, _=None)
+
+    assert result["success"] is False
+    assert result["rateLimited"] is True
+    assert result["retryAfterSeconds"] == 1800
+    assert result["count"] == 0

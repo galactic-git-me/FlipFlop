@@ -6,6 +6,7 @@ param(
     [switch]$NoAdmin,
     [switch]$NoFrontend,
     [switch]$GemRadarStandalone,
+    [switch]$NoGemRadarStandalone,
     [switch]$NoOllamaGateway,
     [switch]$BuildExtension,
     [switch]$AllowDetachedDev,
@@ -13,9 +14,14 @@ param(
     [switch]$StopOnly
 )
 
+# Run Gem Radar's submission queue in its dedicated process by default. The
+# legacy opt-in switch remains supported, and the new opt-out is explicit.
+$useGemRadarStandalone = $GemRadarStandalone -or (-not $NoGemRadarStandalone -and -not $NoBackend)
+
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
+. (Join-Path $PSScriptRoot 'lib\Resolve-ManagedDevelopmentRepositoryRoots.ps1')
 
 function Write-Host {
     [CmdletBinding()]
@@ -56,15 +62,13 @@ $storefrontPort = $developmentPorts.Storefront
 $logsDir = Join-Path $projectRoot 'logs'
 $apiRoot = Join-Path $projectRoot 'flipflop-api'
 $launcherRunId = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
-$managedRepositoryRoots = @($projectRoot)
-$configuredRepositoryRoot = [Environment]::GetEnvironmentVariable('FLIPFLOP_WORKTREE_REPO')
-if (-not [string]::IsNullOrWhiteSpace($configuredRepositoryRoot) -and (Test-Path -LiteralPath $configuredRepositoryRoot -PathType Container)) {
-    $configuredRepositoryRoot = (Resolve-Path -LiteralPath $configuredRepositoryRoot).Path.TrimEnd('\')
-    $configuredOrigin = (& git -C $configuredRepositoryRoot remote get-url origin 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $configuredOrigin -match '^(https://github\.com/galactic-git-me/FlipFlop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop(?:\.git)?)$') {
-        if ($managedRepositoryRoots -notcontains $configuredRepositoryRoot) { $managedRepositoryRoots += $configuredRepositoryRoot }
-    }
+$configuredRepositoryRoots = @([Environment]::GetEnvironmentVariable('FLIPFLOP_WORKTREE_REPO'))
+$additionalRepositoryRoots = [Environment]::GetEnvironmentVariable('FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS')
+if (-not [string]::IsNullOrWhiteSpace($additionalRepositoryRoots)) {
+    $configuredRepositoryRoots += $additionalRepositoryRoots -split ';'
 }
+$managedRepositoryRoots = Resolve-ManagedDevelopmentRepositoryRoots `
+    -ProjectRoot $projectRoot -ConfiguredRoots $configuredRepositoryRoots
 
 function Get-ApiEnvironmentValue([string]$Name) {
     if ($Name -eq 'OLLAMA_BASE_URL') {
@@ -340,6 +344,7 @@ if ($CheckOnly) {
 
 if ($StopOnly) {
     $portsToStop = @($adminPort, $storefrontPort, 4311)
+    if ($useGemRadarStandalone) { $portsToStop += 18000 }
     Write-Host '[*] Stopping only FlipFlop-owned DEV processes before runtime-state migration...' -ForegroundColor Cyan
     Stop-DevelopmentProcesses -Ports $portsToStop
     Write-Host '[OK] FlipFlop DEV processes are stopped.' -ForegroundColor Green
@@ -358,6 +363,12 @@ if ($BuildExtension) {
     & (Join-Path $PSScriptRoot 'prepare-extension.ps1') -Mode development -ProjectRoot $projectRoot
 }
 
+if ($useGemRadarStandalone) {
+    Write-Host '[*] Gem Radar queue processing will run in the standalone worker process.' -ForegroundColor Cyan
+} else {
+    Write-Host '[*] Gem Radar queue processing will run inside the main API process.' -ForegroundColor Yellow
+}
+
 Ensure-OllamaPriorityGateway
 New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
 
@@ -365,7 +376,7 @@ $portsToClean = @()
 if (-not $NoBackend) { $portsToClean += 4311 }
 if (-not $NoAdmin) { $portsToClean += $adminPort }
 if (-not $NoFrontend) { $portsToClean += $storefrontPort }
-if ($GemRadarStandalone) { $portsToClean += 18000 }
+if ($useGemRadarStandalone) { $portsToClean += 18000 }
 
 Write-Host '[*] Clearing selected development ports...' -ForegroundColor Cyan
 Stop-DevelopmentProcesses -Ports $portsToClean
@@ -409,11 +420,12 @@ $apiUrl = 'http://127.0.0.1:4311'
 
 if (-not $NoBackend) {
     $corsOrigins = "http://localhost:$adminPort,http://127.0.0.1:$adminPort,http://localhost:$storefrontPort,http://127.0.0.1:$storefrontPort"
-    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"DEV_LOOPBACK_ADMIN_AUTH=true`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:$adminPort`" && set `"FRONTEND_URL=http://localhost:$storefrontPort`" && set `"CORS_ALLOWED_ORIGINS=$corsOrigins`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
+    $externalGemRadarWorkerEnvironment = if ($useGemRadarStandalone) { 'set "EXTERNAL_GEM_RADAR_WORKER_ENABLED=true" && ' } else { '' }
+    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"DEV_LOOPBACK_ADMIN_AUTH=true`" && " + $externalGemRadarWorkerEnvironment + "set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:$adminPort`" && set `"FRONTEND_URL=http://localhost:$storefrontPort`" && set `"CORS_ALLOWED_ORIGINS=$corsOrigins`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
     $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4311 -Color Yellow
 }
 
-if ($GemRadarStandalone) {
+if ($useGemRadarStandalone) {
     $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"PYTHONUNBUFFERED=1`" && .venv\Scripts\python.exe -m uvicorn app.gem_radar_standalone:app --host 127.0.0.1 --port 18000 --reload --reload-dir app"
     $servers += Start-DevelopmentServer -Name 'gemradar-api' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 18000 -Color Blue
 }
