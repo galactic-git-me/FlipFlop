@@ -718,3 +718,15 @@ def test_missing_evidence_reason_names_the_actual_gap():
     assert 'used offer' in why({}, {**base, 'condition': 'used'}, 'standard')
     assert 'no delivery estimate' in why({}, {**base, 'delivery_working_days': None}, 'standard')
     assert 'not trusted for fast track' in why({}, base, 'fast_track')
+
+
+def test_asus_wifi_boards_carry_manufacturer_verified_bluetooth_but_others_do_not():
+    from app.services.playbook_component_facts import manufacturer_facts
+    for title in ('ASUS TUF Gaming B550-PLUS (WI-FI), AMD B550 (Ryzen AM4) ATX',
+                  'ASUS PRIME X870-P WIFI AMD ATX motherboard',
+                  'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) mic-ATX'):
+        facts = manufacturer_facts('motherboard', title)
+        assert facts['wifi'] is True and facts['bluetooth'] is True
+        assert facts['source_url'].startswith('https://www.asus.com/')
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'ASUS PRIME X870-P AMD ATX motherboard') or {})
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'GIGABYTE X870E AORUS ELITE WIFI7') or {})

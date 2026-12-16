@@ -88,6 +88,21 @@ def manufacturer_facts(role,title,product_identifier=None):
             return {'source_url':source_url,
                     'socket':'am5','power_w':120 if model in {'9800x3d','9850x3d'} else 65,
                     'integrated_graphics':True,'cpu_id':model}
+    # Wireless facts read from the manufacturer's own spec pages on 16 Dec 2026.
+    if role=='motherboard' and re.search(r'\btuf\s+gaming\s+b550[ -]plus\s+\(?wi[ -]?fi\)?',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/motherboards/tuf-gaming/tuf-gaming-b550-plus-wifi-ii/techspec/',
+                'wifi':True,'bluetooth':True}  # "2x2 Wi-Fi 6", "Bluetooth v5.2"
+    if role=='motherboard' and re.search(r'\bprime\s+x870[ -]p\s+wi[ -]?fi\b',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/motherboards/prime/prime-x870-p-wifi/techspec/',
+                'wifi':True,'bluetooth':True}  # "2x2 Wi-Fi 7", "Bluetooth v5.4"
+    if role=='motherboard' and re.search(r'\bprime\s+h610m[ -]a\s+wi[ -]?fi\s+d4\b',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/motherboards/prime/prime-h610m-a-wifi-d4/techspec/',
+                'wifi':True,'bluetooth':True}  # "Wi-Fi 5", "Bluetooth v5.0"
+    # Generic PCIe card sold with Wi-Fi 6 and Bluetooth 5.4 stated in the product
+    # title; the retailer page is the only source (no manufacturer spec page).
+    if role=='wireless_adapter' and str(product_identifier or '').upper()=='B0GQGJZWSQ':
+        return {'source_url':'https://www.amazon.co.uk/dp/B0GQGJZWSQ','wifi':True,'bluetooth':True,
+                'form_factor':'pcie'}
     if role=='motherboard' and re.search(r'\bprime\s+x870[ -]p\b',text) and not re.search(r'\bwifi\b|\bwi[ -]?fi\b',text):
         return {'source_url':'https://www.asus.com/motherboards-components/motherboards/prime/prime-x870-p/techspec/',
                 'socket':'am5','ram_type':'ddr5','ram_slots':4,'form_factor':'atx',
