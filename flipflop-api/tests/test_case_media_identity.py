@@ -36,3 +36,15 @@ def test_inventory_keeps_unlinked_cases_separate():
 
     assert len(result) == 2
     assert all(row["product_count"] == 1 for row in result)
+
+
+def test_inventory_row_shows_the_newest_model_that_storefront_serves():
+    old = {"id": 5, "version": 1, "status": "final", "is_active": True, "model_file_available": True, "glb_ref": "/old.glb"}
+    new = {"id": 9, "version": 2, "status": "final", "is_active": True, "model_file_available": True, "glb_ref": "/new.glb"}
+    # The older model's listing comes first, as catalogue variant order would give it.
+    rows = [_row(1, 11, asset=old), _row(2, 12, asset=new)]
+
+    shared = group_media_inventory(rows)[0]
+
+    assert shared["asset"] is new
+    assert shared["listing_id"] == 2
