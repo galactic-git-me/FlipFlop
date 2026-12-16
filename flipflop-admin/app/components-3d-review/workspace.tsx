@@ -1153,20 +1153,20 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     });
   };
 
-  // Bulk approval is limited to undecided models with a loadable GLB in the
-  // current review batch; each one is saved through the same queue as a single
-  // approval, so failures stay visible with a retry button.
-  const canBulkApprove = (asset: Component3DAsset) => Boolean(batch && asset.glb_ref && !asset.review_decision
+  // Bulk approval works across review batches: every "Review model" click
+  // claims its own one-model batch, and a decision is always saved against the
+  // model's own batch. Each approval goes through the same ordered queue as a
+  // single approval, so failures stay visible with a retry button.
+  const canBulkApprove = (asset: Component3DAsset) => Boolean(asset.review_batch_id && asset.glb_ref && !asset.review_decision
     && (asset.status === "meshy_draft" || asset.status === "cleaned")
-    && batch.assets.some(item => item.id === asset.id) && !approvalLocks.current.has(asset.id)
-    && !approvalJobs[asset.id]);
+    && !approvalLocks.current.has(asset.id) && !approvalJobs[asset.id]);
   const bulkApprovable = filteredAssets.filter(canBulkApprove);
   const selectedForApproval = bulkApprovable.filter(asset => approvalSelection.has(asset.id));
   const approveSelectedModels = () => {
-    if (!batch || !selectedForApproval.length) return;
+    if (!selectedForApproval.length) return;
     const count = selectedForApproval.length;
-    if (!window.confirm(`Approve ${count} model${count === 1 ? "" : "s"}? Each one will be marked as matching its product. You can unapprove a model later.`)) return;
-    for (const asset of selectedForApproval) queueApproval(asset, batch.batch_id, "");
+    if (!window.confirm(`Approve ${count} model${count === 1 ? "" : "s"}? Approving confirms visual quality, usage rights and scale for each one and publishes it for reuse. You can unapprove a model later.`)) return;
+    for (const asset of selectedForApproval) queueApproval(asset, asset.review_batch_id!, "");
     setApprovalSelection(new Set());
   };
 
@@ -1458,8 +1458,8 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
         <button type="button" onClick={() => void queueSelectedModels()} disabled={actionBusy || !selectedForGeneration.length} className="ml-auto rounded bg-cyan-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">{queueProgress || `Queue selected models (${selectedForGeneration.length})`}</button>
       </section>}
 
-      {batch && <section aria-label="Approve multiple models" className="flex shrink-0 flex-wrap items-center gap-3 rounded-lg border border-emerald-400/30 bg-slate-950/90 px-4 py-3 text-sm text-slate-100">
-        <button type="button" disabled={!bulkApprovable.length} onClick={() => setApprovalSelection(new Set(bulkApprovable.map(asset => asset.id)))} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40">Select all in batch ({bulkApprovable.length})</button>
+      {assets.some(canBulkApprove) && <section aria-label="Approve multiple models" className="flex shrink-0 flex-wrap items-center gap-3 rounded-lg border border-emerald-400/30 bg-slate-950/90 px-4 py-3 text-sm text-slate-100">
+        <button type="button" disabled={!bulkApprovable.length} onClick={() => setApprovalSelection(new Set(bulkApprovable.map(asset => asset.id)))} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40">Select all shown ({bulkApprovable.length})</button>
         <button type="button" disabled={!approvalSelection.size} onClick={() => setApprovalSelection(new Set())} className="px-2 py-2 disabled:opacity-40">Clear selection</button>
         <span>{selectedForApproval.length} selected for approval</span>
         <button type="button" onClick={approveSelectedModels} disabled={!selectedForApproval.length} className="ml-auto rounded bg-emerald-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">Approve selected ({selectedForApproval.length})</button>
