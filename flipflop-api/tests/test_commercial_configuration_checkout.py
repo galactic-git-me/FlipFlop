@@ -103,3 +103,10 @@ def test_exact_configuration_policy_reuses_approved_playbook_rules_without_marke
     assert policy.checkout_enabled is False
     assert set(policy.modes) == {"fast_track", "standard", "flexible"}
     assert policy.required_part_keys == [f"variant:{100 + index}" for index in range(1, 9)] + ["case:303"]
+
+
+def test_flexible_promise_shows_estimate_without_promising_a_date():
+    from app.services.commercial_checkout import _flexible_promise
+    text = _flexible_promise({"expected_delivery_working_days": 12})
+    assert "no promised delivery date" in text and "12 working days" in text
+    assert _flexible_promise({}) == "Flexible pace — no promised delivery date."
