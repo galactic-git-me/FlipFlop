@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyQueueFailure } from "@/lib/model-queue-message";
 import { useEffect, useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, CirclePlay, Images, RefreshCw, ScanSearch, Plus, Trash2, Save, Loader2 } from "lucide-react";
@@ -1036,7 +1037,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
           setAssets(current => current.map(item => item.id === asset.id ? { ...item, generation_status: "PREPARING", generation_progress: 0, generation_error: null } : item));
           setSelectedAsset(current => current?.id === asset.id ? { ...current, generation_status: "PREPARING", generation_progress: 0, generation_error: null } : current);
         } catch (error) {
-          failures.push(`${asset.subject_name}: ${error instanceof Error ? error.message : "Could not queue model"}`);
+          failures.push(`${asset.subject_name}: ${friendlyQueueFailure(error instanceof Error ? error.message : "Could not queue model")}`);
         }
       }
       setActionNotice(`${accepted} model${accepted === 1 ? "" : "s"} queued for Meshy generation. You can leave this page once submission finishes.`);
