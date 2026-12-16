@@ -792,6 +792,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   const searchQuery = searchParams.toString();
   const router = useRouter();
   const [generationSelection, setGenerationSelection] = useState<Set<number>>(new Set());
+  const [approvalSelection, setApprovalSelection] = useState<Set<number>>(new Set());
   const [queueProgress, setQueueProgress] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [assets, setAssets] = useState<Component3DAsset[]>([]);
@@ -1152,6 +1153,23 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     });
   };
 
+  // Bulk approval is limited to undecided models with a loadable GLB in the
+  // current review batch; each one is saved through the same queue as a single
+  // approval, so failures stay visible with a retry button.
+  const canBulkApprove = (asset: Component3DAsset) => Boolean(batch && asset.glb_ref && !asset.review_decision
+    && (asset.status === "meshy_draft" || asset.status === "cleaned")
+    && batch.assets.some(item => item.id === asset.id) && !approvalLocks.current.has(asset.id)
+    && !approvalJobs[asset.id]);
+  const bulkApprovable = filteredAssets.filter(canBulkApprove);
+  const selectedForApproval = bulkApprovable.filter(asset => approvalSelection.has(asset.id));
+  const approveSelectedModels = () => {
+    if (!batch || !selectedForApproval.length) return;
+    const count = selectedForApproval.length;
+    if (!window.confirm(`Approve ${count} model${count === 1 ? "" : "s"}? Each one will be marked as matching its product. You can unapprove a model later.`)) return;
+    for (const asset of selectedForApproval) queueApproval(asset, batch.batch_id, "");
+    setApprovalSelection(new Set());
+  };
+
   const decideAsset = async (decision: "approved" | "rejected") => {
     if (!batch || !selectedAsset) return;
     if (decision === "approved") {
@@ -1440,6 +1458,13 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
         <button type="button" onClick={() => void queueSelectedModels()} disabled={actionBusy || !selectedForGeneration.length} className="ml-auto rounded bg-cyan-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">{queueProgress || `Queue selected models (${selectedForGeneration.length})`}</button>
       </section>}
 
+      {batch && <section aria-label="Approve multiple models" className="flex shrink-0 flex-wrap items-center gap-3 rounded-lg border border-emerald-400/30 bg-slate-950/90 px-4 py-3 text-sm text-slate-100">
+        <button type="button" disabled={!bulkApprovable.length} onClick={() => setApprovalSelection(new Set(bulkApprovable.map(asset => asset.id)))} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40">Select all in batch ({bulkApprovable.length})</button>
+        <button type="button" disabled={!approvalSelection.size} onClick={() => setApprovalSelection(new Set())} className="px-2 py-2 disabled:opacity-40">Clear selection</button>
+        <span>{selectedForApproval.length} selected for approval</span>
+        <button type="button" onClick={approveSelectedModels} disabled={!selectedForApproval.length} className="ml-auto rounded bg-emerald-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">Approve selected ({selectedForApproval.length})</button>
+      </section>}
+
       <MeshyGenerationQueue refreshKey={refreshVersion} />
 
       <div style={{ flex: 1, minHeight: 0 }} className="flex gap-3 relative">
@@ -1484,7 +1509,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
                     };
                     const statusIcon = getStatusIcon();
                     return (
-                      <div key={asset.id} className={`relative rounded ${asset.catalogue_variant_id && generationSelection.has(asset.catalogue_variant_id) ? "ring-2 ring-cyan-300" : ""}`}>
+                      <div key={asset.id} className={`relative rounded ${asset.catalogue_variant_id && generationSelection.has(asset.catalogue_variant_id) ? "ring-2 ring-cyan-300" : approvalSelection.has(asset.id) ? "ring-2 ring-emerald-300" : ""}`}>
                       <button
                         onClick={() => void selectApprovalAsset(asset)}
                         className={`group rounded border overflow-hidden cursor-pointer transition hover:scale-105 relative flex flex-col ${selectedAsset?.id === asset.id ? "ring-2 ring-orange-400" : ""} ${statusColors[asset.status] || ""}`}
@@ -1504,6 +1529,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
                         </div>
                       </button>
                       {asset.catalogue_variant_id && <input type="checkbox" aria-label={`Queue model for ${asset.subject_name || asset.family_key}`} checked={generationSelection.has(asset.catalogue_variant_id)} disabled={actionBusy || !canQueueModel(asset)} onChange={event => setGenerationSelection(current => { const next = new Set(current); event.target.checked ? next.add(asset.catalogue_variant_id!) : next.delete(asset.catalogue_variant_id!); return next; })} className="absolute right-2 top-2 z-10 h-5 w-5 accent-cyan-400 disabled:opacity-40" />}
+                      {canBulkApprove(asset) && <input type="checkbox" aria-label={`Select ${asset.subject_name || asset.family_key} for approval`} checked={approvalSelection.has(asset.id)} onChange={event => setApprovalSelection(current => { const next = new Set(current); event.target.checked ? next.add(asset.id) : next.delete(asset.id); return next; })} className="absolute bottom-2 left-2 z-10 h-5 w-5 accent-emerald-400" />}
                       {activeModelJobs.has(asset.generation_status || "") && <span role="status" className="absolute inset-x-0 bottom-0 bg-slate-950/90 px-1 py-1 text-center text-[10px] text-cyan-200">{asset.generation_status === "PREPARING" ? "Queued / preparing" : "Generating"} · {asset.generation_progress || 0}%</span>}
                       </div>
                     );
