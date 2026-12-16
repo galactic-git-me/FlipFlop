@@ -8,6 +8,8 @@ import MeshyGenerationQueue from "@/components/playbooks/MeshyGenerationQueue";
 import { readJsonResponse } from "@/lib/read-json-response";
 import { detectRgbFans } from "./fan-detection";
 import { originalImageUrl } from "@/lib/model-reference-images";
+import SwipeReview from "@/components/swipe-review/SwipeReview";
+import { Build3DViewer } from "@/components/builds/Build3DViewer";
 
 interface Star {
   x: number;
@@ -148,6 +150,7 @@ interface Component3DAsset {
   status: "missing" | "meshy_draft" | "cleaned" | "validated" | "final" | "rejected";
   version: number;
   glb_ref: string | null;
+  model_file_available?: boolean;
   preview_image_ref: string | null;
   file_size_kb: number | null;
   poly_count: number | null;
@@ -793,6 +796,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   const router = useRouter();
   const [generationSelection, setGenerationSelection] = useState<Set<number>>(new Set());
   const [approvalSelection, setApprovalSelection] = useState<Set<number>>(new Set());
+  const [swipeDeck, setSwipeDeck] = useState<Component3DAsset[] | null>(null);
   const [queueProgress, setQueueProgress] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [assets, setAssets] = useState<Component3DAsset[]>([]);
@@ -1157,7 +1161,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   // claims its own one-model batch, and a decision is always saved against the
   // model's own batch. Each approval goes through the same ordered queue as a
   // single approval, so failures stay visible with a retry button.
-  const canBulkApprove = (asset: Component3DAsset) => Boolean(asset.review_batch_id && asset.glb_ref && !asset.review_decision
+  const canBulkApprove = (asset: Component3DAsset) => Boolean(asset.review_batch_id && asset.glb_ref && asset.model_file_available !== false && !asset.review_decision
     && (asset.status === "meshy_draft" || asset.status === "cleaned")
     && !approvalLocks.current.has(asset.id) && !approvalJobs[asset.id]);
   const bulkApprovable = filteredAssets.filter(canBulkApprove);
@@ -1168,6 +1172,20 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     if (!window.confirm(`Approve ${count} model${count === 1 ? "" : "s"}? Approving confirms visual quality, usage rights and scale for each one and publishes it for reuse. You can unapprove a model later.`)) return;
     for (const asset of selectedForApproval) queueApproval(asset, asset.review_batch_id!, "");
     setApprovalSelection(new Set());
+  };
+
+  // Swipe review: a left swipe rejects the model against its own review batch.
+  const rejectModel = async (asset: Component3DAsset) => {
+    if (!asset.review_batch_id) throw new Error("This model is not in a review batch");
+    const response = await fetch(`/api/assets-3d/review-batches/${encodeURIComponent(asset.review_batch_id)}/assets/${asset.id}/decision`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "rejected", notes: null }), signal: AbortSignal.timeout(60000),
+    });
+    const data = await readJsonResponse<Partial<Component3DAsset> & { detail?: string; error?: string }>(response);
+    if (!response.ok) throw new Error(data.detail || data.error || "Could not save rejection");
+    const reviewed = { ...asset, ...data } as Component3DAsset;
+    setAssets(current => current.map(item => item.id === asset.id ? reviewed : item));
+    setSelectedAsset(current => current?.id === asset.id ? reviewed : current);
   };
 
   const decideAsset = async (decision: "approved" | "rejected") => {
@@ -1462,8 +1480,22 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
         <button type="button" disabled={!bulkApprovable.length} onClick={() => setApprovalSelection(new Set(bulkApprovable.map(asset => asset.id)))} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40">Select all shown ({bulkApprovable.length})</button>
         <button type="button" disabled={!approvalSelection.size} onClick={() => setApprovalSelection(new Set())} className="px-2 py-2 disabled:opacity-40">Clear selection</button>
         <span>{selectedForApproval.length} selected for approval</span>
-        <button type="button" onClick={approveSelectedModels} disabled={!selectedForApproval.length} className="ml-auto rounded bg-emerald-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">Approve selected ({selectedForApproval.length})</button>
+        <button type="button" onClick={() => setSwipeDeck(bulkApprovable)} disabled={!bulkApprovable.length} className="ml-auto rounded border border-cyan-300/60 px-4 py-2 font-semibold text-cyan-200 disabled:opacity-40">Swipe review ({bulkApprovable.length})</button>
+        <button type="button" onClick={approveSelectedModels} disabled={!selectedForApproval.length} className="rounded bg-emerald-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">Approve selected ({selectedForApproval.length})</button>
       </section>}
+
+      {swipeDeck && <SwipeReview<Component3DAsset>
+        title="Swipe review · 3D models"
+        items={swipeDeck}
+        keyOf={asset => asset.id}
+        dragMode="handle"
+        approveLabel="Approve"
+        rejectLabel="Reject"
+        onClose={() => setSwipeDeck(null)}
+        onDecide={(asset, decision) => decision === "approve" ? queueApproval(asset, asset.review_batch_id!, "") : rejectModel(asset)}
+        renderCard={asset => asset.glb_ref ? <div className="h-full overflow-y-auto p-3"><Build3DViewer url={asset.glb_ref} /></div> : <p className="p-6 text-slate-400">No model file</p>}
+        caption={asset => <div><p className="font-semibold text-white">{asset.subject_name || asset.family_key}</p><p className="text-xs text-slate-400">{asset.category} · {asset.status.replace("_", " ")}{asset.file_size_kb ? ` · ${(asset.file_size_kb / 1024).toFixed(0)} MB` : ""}</p></div>}
+      />}
 
       <MeshyGenerationQueue refreshKey={refreshVersion} />
 
