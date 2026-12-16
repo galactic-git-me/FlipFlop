@@ -333,6 +333,14 @@ def start_scheduler():
             replace_existing=True, max_instances=1, coalesce=True,
             next_run_time=now + timedelta(seconds=45),
         )
+        from app.services.playbook_compatibility_worker import run_pending_workshop_reviews
+        scheduler.add_job(
+            _run_job_with_history, trigger=IntervalTrigger(minutes=1),
+            id='playbook_workshop_reviews', name='Playbook workshop compatibility reviews',
+            kwargs={'job_id':'playbook_workshop_reviews','fn':run_pending_workshop_reviews},
+            replace_existing=True, max_instances=1, coalesce=True,
+            next_run_time=now + timedelta(seconds=55),
+        )
     from app.services.playbook_mvp import audit_live_playbook_availability
     async def run_playbook_availability_watchdog():
         from sqlalchemy import select

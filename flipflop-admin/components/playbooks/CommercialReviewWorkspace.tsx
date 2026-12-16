@@ -1079,6 +1079,23 @@ export default function CommercialReviewWorkspace({
             </div>
             {offer ? <div className="rounded border border-slate-700 p-4">
               <h3 className="font-medium">{offer.name}</h3>
+              <details className="mt-3 rounded border border-slate-700 p-3">
+                <summary className="cursor-pointer text-sm">
+                  Automated workshop review · {offer.workshop_compatibility_review?.verdict ??
+                    (offer.workshop_compatibility_review?.status === "review_pending" ? "Running" :
+                      offer.workshop_compatibility_review?.status === "review_unavailable" ? "Retry scheduled" : "Awaiting review")}
+                </summary>
+                {offer.workshop_compatibility_review?.checks.map((check) => (
+                  <div key={check.id} className="mt-3 text-sm">
+                    <strong>{check.id.replaceAll("_", " ")} · {check.verdict}</strong>
+                    <p>{check.finding}</p>
+                    {check.action && <p>{check.action}</p>}
+                    {check.sources.filter((url) => url.startsWith("https://")).map((url) => (
+                      <a key={url} href={url} target="_blank" rel="noreferrer" className="mr-3 text-cyan-300">Source</a>
+                    ))}
+                  </div>
+                ))}
+              </details>
               <p className="mt-2 text-sm text-slate-300">{(compatibilityOpinions[offer.proposal_id] ?? offer.compatibility_review)?.summary ?? "No local LLM compatibility check has been recorded for this proposal yet."}</p>
               <button type="button" disabled={busy} onClick={() => void runAuditCompatibility(offer)} className="mt-3 rounded border border-cyan-700 px-3 py-1.5 text-xs text-cyan-200 disabled:opacity-40">Ask local LLM</button>
               {(compatibilityOpinions[offer.proposal_id] ?? offer.compatibility_review)?.checks.map((check, index) => <p key={`${check.pair}:${index}`} className="mt-2 text-sm"><strong>{check.pair.replaceAll("_", " ↔ ")}</strong> · {check.verdict.replaceAll("_", " ")} — {check.explanation}</p>)}

@@ -49,10 +49,18 @@ SOURCE='catalogue_playbook_service_v1'
 PLAYBOOK_REFRESH_HEARTBEAT_SECONDS=15
 PLAYBOOK_REFRESH_STALE_AFTER=timedelta(minutes=5)
 PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS=600
+PLAYBOOK_SCRAPE_QUIET_SECONDS=45
+PLAYBOOK_SCRAPE_WAIT_SECONDS=10
+PLAYBOOK_SCRAPE_MAX_WAIT_SECONDS=7200
 
 
 def _utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+async def _lock_playbook_mutations(db):
+    """Serialize proposal writes without contending with catalogue CPK writers."""
+    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 13)'))
 
 
 def _playbook_refresh_run_payload(row):
@@ -250,7 +258,42 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
     """Recalculate proposals from persisted catalogue facts without remote collection."""
     import asyncio
     from app.database import AsyncSessionLocal
-    pending_review_ids=[]
+    definitions_by_id={row['id']:row for row in definitions()['builds']}
+    offers=[]
+    catalogue_sync=None
+    cpk_reconciled=False
+    # Wait for the durable Gem Radar intake to drain and remain quiet before
+    # taking the catalogue identity lock. Each poll uses its own short session
+    # so the scrape workers can continue committing listings.
+    quiet_since=None
+    wait_started=asyncio.get_running_loop().time()
+    while True:
+        async with AsyncSessionLocal() as queue_db:
+            queued_counts=(await queue_db.execute(text("""
+                SELECT count(*) FILTER (WHERE status='pending') AS pending,
+                       count(*) FILTER (WHERE status='processing') AS processing
+                FROM submission_queue
+                WHERE status IN ('pending','processing')
+            """))).mappings().one()
+        pending=int(queued_counts['pending'] or 0)
+        processing=int(queued_counts['processing'] or 0)
+        now=asyncio.get_running_loop().time()
+        if not pending and not processing:
+            quiet_since=quiet_since or now
+            quiet_for=now-quiet_since
+            if quiet_for>=PLAYBOOK_SCRAPE_QUIET_SECONDS:
+                break
+            phase=f"Waiting for scraped listings quiet window: {PLAYBOOK_SCRAPE_QUIET_SECONDS-int(quiet_for)}s"
+        else:
+            quiet_since=None
+            phase=f"Waiting for scraped listings: {pending} queued, {processing} processing"
+        if progress:
+            progress(phase)
+        if now-wait_started>=PLAYBOOK_SCRAPE_MAX_WAIT_SECONDS:
+            if progress:
+                progress(f"Scrape queue wait reached 2 hours ({pending} queued, {processing} processing); continuing with captured evidence")
+            break
+        await asyncio.sleep(PLAYBOOK_SCRAPE_WAIT_SECONDS)
     # Exact-page captures may have supplied a current price after the previous
     # catalogue sync. Link those persisted offers before rebuilding so an
     # operator-triggered rebuild does not require another retailer scrape.
@@ -260,17 +303,55 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
         # links supplier captures. Commit those links before the slower
         # proposal rebuild so other refresh workers can make progress.
         await db.commit()
-        result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,catalogue_sync=catalogue_sync,
-            maintain_live_offers=False,defer_compatibility=True),
-            timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
-        # Compatibility and other persisted evidence must be reviewed by the
-        # scheduled worker after the proposal transaction commits. Do not keep
-        # the database transaction open while local inference is running.
-        pending_review_ids=[row['cell_id'] for row in result['offers']
-            if (row.get('compatibility_review') or {}).get('status')=='review_pending']
+    # Reconcile catalogue identities once after the scrape queue has gone
+    # quiet. Keep the shared CPK lock out of every per-cell transaction.
+    async with AsyncSessionLocal() as db:
+        if progress:
+            progress('Reconciling catalogue identities after the scrape quiet window')
+        await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+        from app.services.catalogue_cpk import reconcile_active_catalogue_cpks
+        cpk_reconciliation=await reconcile_active_catalogue_cpks(db,allow_model_extraction=False)
+        await db.commit()
+    catalogue_sync={**catalogue_sync,'catalogue_cpk':cpk_reconciliation}
+    if cpk_reconciliation.get('asin_observations_backfilled',0):
+        async with AsyncSessionLocal() as db:
+            relinked=await sync_bestseller_catalogues(db,check_free_software=False)
+            await db.commit()
+        catalogue_sync={**catalogue_sync,'post_identity_catalogue_sync':relinked}
+    cpk_reconciled=True
+    # Keep each segment's three cells in its own short transaction. The full
+    # matrix can exceed the DEV database's idle-transaction lifetime, and a
+    # timeout then discards every proposal update from the entire pass.
+    complete_hardware=0
+    ready_for_approval=0
+    cells=0
+    for definition in definitions_by_id.values():
+        cell_id=definition['id']
+        if progress:
+            progress(f"Rebuilding {cell_id} from captured catalogue facts")
+        async with AsyncSessionLocal() as db:
+            await db.execute(text("SET LOCAL idle_in_transaction_session_timeout = '15min'"))
+            result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,
+                catalogue_sync=catalogue_sync,maintain_live_offers=False,defer_compatibility=True,
+                allow_model_identity_extraction=False,reconcile_catalogue_cpks=not cpk_reconciled,
+                cell_ids=[cell_id]),timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
+            await db.commit()
+        cpk_reconciled=True
+        offers.extend(result['offers'])
+        cells+=result['cells']
+        complete_hardware+=result['complete_hardware']
+        ready_for_approval+=result['ready_for_approval']
+        if not catalogue_sync.get('catalogue_cpk') and result.get('catalogue_sync'):
+            catalogue_sync=result['catalogue_sync']
+
+    result={'cells':cells,'complete_hardware':complete_hardware,
+        'ready_for_approval':ready_for_approval,'offers':offers,'catalogue_sync':catalogue_sync}
+    pending_review_ids=[row['cell_id'] for row in offers
+        if (row.get('compatibility_review') or {}).get('status')=='review_pending']
+    async with AsyncSessionLocal() as db:
         parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
         from app.services.playbook_mvp import restore_replacements_only
-        result['replacement_restoration']=await restore_replacements_only(db,parents,result['offers'])
+        result['replacement_restoration']=await restore_replacements_only(db,parents,offers)
         replacement_ids=set(result['replacement_restoration']['restored'])
         if replacement_ids:
             from app.services.playbook_mvp import maintain_offers
@@ -843,7 +924,11 @@ def _plausible_role_candidate(role,title):
         return board and not re.search(r'\b(?:socket\s+protector|tray\s+only|replacement\s+socket|cover\s+only|repair\s+kit)\b',text,re.I)
     if role=='ram':
         from app.services.amazon_bestsellers import bestseller_item_matches_category
-        if not bestseller_item_matches_category(text,'ram'):
+        # Amazon's category gate is appropriate for captured bestseller rows,
+        # but supplier listings often omit the word "desktop" or "DIMM".
+        # This check only rejects laptop/server form factors; the remaining
+        # role checks below still require an actual, capacity-labelled memory kit.
+        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook|CAMM|RDIMM|LR[- ]?DIMM|registered|Optane|DDR[- ]?T|persistent memory)\b',text,re.I):
             return False
         if re.search(r'\b(?:processor|motherboard|mainboard)\b',text,re.I):
             return False
@@ -939,7 +1024,7 @@ def _publication_upgrade_rows(offer):
     for item in offer.get('upsells',[]):
         role=item.get('role');part=item.get('component') or {};base=selected.get(role)
         source=part.get('source_observation') or {}
-        if (role=='case' or role.startswith('os') or base is None or not item.get('compatibility_verified')
+        if (role=='case' or role.startswith('os') or base is None
                 or not item.get('quality_verified')
                 or not _upgrade_quality_verified(role,base,part,item.get('performance_metric') or 'overall_score')
                 or not part.get('catalogue_approved') or not _supplier_fact_is_approvable(part,source)
@@ -1366,10 +1451,8 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
             if generation:
                 values=[row for row in values if _extract_ram_type(row['title'])==generation]
         if role=='case':
-            from app.services.playbook_planning_checks import case_conflicts
-            values=[row for row in values if not case_conflicts(chosen,row)]
             values.sort(key=lambda row:(not bool(row.get('manufacturer_facts')),*_candidate_key(row,preferred)))
-        if role=='case' and chosen.get('motherboard'):
+        if role=='case' and chosen.get('motherboard') and case_fit_check is None:
             board=chosen['motherboard']
             board_text=board['title'].casefold()
             board_factor=str((board.get('engineering') or {}).get('form_factor') or '')
@@ -1939,7 +2022,10 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
                 cpk_identities.setdefault(identity_row['cpk'],[]).append(dict(identity_row))
     from app.services.catalogue_cpk import identity_is_usable
     candidates=[]
-    for role,variant,listing,slot,bestseller,raw,free_software in selected:
+    import asyncio
+    for position, (role,variant,listing,slot,bestseller,raw,free_software) in enumerate(selected):
+        if position % 32 == 0:
+            await asyncio.sleep(0)
         if isinstance(free_software,dict) and free_software.get('kind')=='official_free_os_download':
             from app.services.commercial_readiness import official_free_software_preview
             source=official_free_software_preview(listing,free_software)
@@ -2096,14 +2182,13 @@ async def _catalogue_candidates(db,parent_id,catalogue,source_cache=None,variant
             'source_observation':source,'engineering':engineering,
             'playbook_verified_specs':raw.get('playbook_verified_specs') if isinstance(raw.get('playbook_verified_specs'),dict) else {},
             'case_catalogue_id':listing.case_catalogue_id})
-    from app.services.playbook_stored_offers import stored_offers, suggested_offer, offers_for_part
+    from app.services.playbook_stored_offers import stored_offers, match_supplier_offers
     from app.services.playbook_component_facts import manufacturer_facts
     offers=await stored_offers(db,{part.get('cpk') for part in candidates})
     for part in candidates:
-        matched_offers=offers_for_part(part,offers)
-        part['suggested_supplier_offer']=suggested_offer(part,matched_offers)
-        from app.services.playbook_stored_offers import same_product
-        valid_supplier_offers=[offer for offer in matched_offers if same_product(part,offer)]
+        # Only compare detached data in the thread. Keep the session on this loop.
+        matched_offers, valid_supplier_offers, part['suggested_supplier_offer'] = await asyncio.to_thread(
+            match_supplier_offers, part, offers)
         valid_supplier_offers.sort(key=lambda offer:(Decimal(str(offer['item_gbp']))
             +Decimal(str(offer.get('delivery_gbp') or '0')),
             str(offer.get('source') or ''),str(offer.get('url') or '')))
@@ -2298,35 +2383,12 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             'max_cooler_height_mm':case.max_cooler_height_mm,'radiator_support':case.radiator_support} if case else {}
         specs=fit_engineering(part)
         return {**chassis,**specs,'engineering':specs}
-    def fit_check(selected,complete):
-        checks=_evaluate_playbook_fit({role:fit_engineering(part) for role,part in selected.items()
-            if role!='case' and not role.startswith('os')},chassis_for(selected),
-            gpu_required='gpu' in required_roles(definition))
-        return _selected_fit_passes(checks,set(selected),complete)
     def case_fit_check(selected,candidate):
-        board=selected.get('motherboard')
         case=cases.get(candidate.get('case_catalogue_id'))
-        if (not board or not case or getattr(case.status,'value',case.status)!='active'
+        if (not case or getattr(case.status,'value',case.status)!='active'
                 or candidate.get('catalogue_approved') is not True
                 or not _has_current_supplier(candidate) or _landed_cost(candidate) is None):return False
-        board_factor=str(fit_engineering(board).get('form_factor') or '').casefold().replace('-','_').replace(' ','_')
-        if not board_factor:
-            title=board.get('title','').casefold()
-            board_factor='micro_atx' if re.search(r'\b(?:micro[ -]?atx|matx)\b',title) else 'mini_itx' if re.search(r'\bmini[ -]?itx\b',title) else 'atx' if re.search(r'\batx\b',title) else ''
-        board_factor={'matx':'micro_atx','m_atx':'micro_atx','itx':'mini_itx'}.get(board_factor,board_factor)
-        supported=(fit_engineering(candidate).get('supported_form_factors') or [])
-        if isinstance(supported,str):supported=[supported]
-        supported={str(value).casefold().replace('-','_').replace(' ','_') for value in supported}
-        if not supported:
-            chassis_factor=str(case.form_factor or '').casefold().replace('-','_').replace(' ','_')
-            chassis_factor={'m_atx':'matx'}.get(chassis_factor,chassis_factor)
-            supported={'atx':['atx','micro_atx','mini_itx'],'matx':['micro_atx','mini_itx'],
-                'micro_atx':['micro_atx','mini_itx'],'itx':['mini_itx'],'mini_itx':['mini_itx']}.get(chassis_factor,[])
-        normalized={'matx':'micro_atx','m_atx':'micro_atx','itx':'mini_itx'}
-        supported={normalized.get(value,value) for value in supported}
-        if not board_factor or board_factor not in supported:return False
-        from app.services.playbook_planning_checks import case_conflicts
-        return not case_conflicts(selected,candidate)
+        return True
     def complete_case_fit(candidate):
         selected={role:value for role,value in parts.items() if role!='case'}
         selected['case']=candidate
@@ -2334,9 +2396,13 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             if role!='case' and not role.startswith('os')}
         checks=_evaluate_playbook_fit(engineering,chassis_for(selected),
             gpu_required='gpu' in required_roles(definition))
-        return _selected_fit_passes(checks,set(selected),True)
+        # Case selection is gated only by the publication checklist. Workshop
+        # measurements (GPU clearance, cooler height, PSU dimensions, etc.) are
+        # advisory and must not erase an otherwise valid board/case choice.
+        publication_checks=[check for check in checks if check.get('stage')=='publication']
+        return _selected_fit_passes(publication_checks,set(selected),True)
     parts,blockers=assemble_components(definition,candidates,performance_baselines=baselines,
-        fit_check=fit_check,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
+        fit_check=None,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
     for part in parts.values():
         _store_supplier_arrival_default(part)
     for role,part in parts.items():
@@ -2354,7 +2420,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         # deadline. Requiring fully reviewed engineering here would hide useful
         # source and price proposals before the operator can review the facts.
         standard_parts,standard_blockers=assemble_components(definition,candidates,
-            delivery_mode='standard',performance_baselines=baselines,fit_check=fit_check,
+            delivery_mode='standard',performance_baselines=baselines,fit_check=None,
             case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
         if set(standard_parts)==set(required_parts(definition)) and not standard_blockers:
             standard_policy=automatic_policy(standard_parts,definition,parent,settings)
@@ -2419,8 +2485,6 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     chassis=chassis_for(parts)
     checks=_evaluate_playbook_fit(engineering,chassis,gpu_required='gpu' in required_roles(definition))
     compatible=not any(check['severity'] in {'error','unknown'} for check in checks)
-    if not compatible:
-        blockers.append('Compatibility facts still need confirmation before publication')
     required=set(required_parts(definition))
     allowed=required|({'wireless_adapter'} if 'wireless_adapter' in parts else set())
     availability=required.issubset(parts) and set(parts).issubset(allowed)
@@ -2549,14 +2613,14 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         'name':definition['name'],'description':definition.get('description'),'intended_use':definition.get('use'),
         'components':[{key:value for key,value in part.items()
             if key not in {'demand_evidence','_selection_trace'}} for part in parts.values()],
-        'case_choices':[{**part,'deterministic_fit_verified':True,
+        'case_choices':[{**part,'deterministic_fit_verified':complete_case_fit(part),
             'is_default':part.get('variant_id')==(parts.get('case') or {}).get('variant_id'),
             'landed_cost_delta_gbp':(_money((_decimal(part.get('landed_gbp')) or Decimal(0))
                 - (_decimal((parts.get('case') or {}).get('landed_gbp')) or Decimal(0)))
                 if _decimal(part.get('landed_gbp')) is not None and _decimal((parts.get('case') or {}).get('landed_gbp')) is not None else None)}
             for part in candidates if part['role']=='case' and case_fit_check(
                 {role:value for role,value in parts.items() if role!='case'},part)
-            and complete_case_fit(part) and _has_current_supplier(part)
+            and _has_current_supplier(part)
             and _landed_cost(part) is not None],
         'paid_order_signal_window_days':90,
         'delivery_eligible_variant_ids':{mode:[part['variant_id'] for part in candidates
@@ -2571,6 +2635,17 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         'required_hardware_count':len(required_roles(definition)),'source':SOURCE}
     from app.services.playbook_planning_checks import assess
     offer['planning_compatibility']=assess(definition,offer)
+    fit_checks=[check for check in checks if check['stage']=='publication']
+    verdict=('incompatible' if any(check['severity']=='error' for check in fit_checks)
+        else 'compatible' if compatible else 'insufficient_evidence')
+    offer['compatibility_review']={
+        'status':verdict, 'authority':'source_specifications',
+        'summary':'CPU socket, memory generation, graphics interface and motherboard form factor.',
+        'checks':[{'pair':check['code'], 'verdict':{
+            'pass':'compatible','error':'incompatible','unknown':'insufficient_evidence',
+        }[check['severity']], 'message':check['message']} for check in fit_checks],
+    }
+
     if missing_radios:
         offer['required_extras']=[wireless_extra] if wireless_extra else [{
             'role':'wireless_adapter','title':'Combined Wi-Fi and Bluetooth adapter',
@@ -2587,7 +2662,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
 
 async def approve_proposal(db,proposal_id,revision,actor_id):
     """Rebuild the exact reviewed offer before enabling any sale."""
-    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+    await _lock_playbook_mutations(db)
     proposal=(await db.execute(select(PlaybookProposal).where(PlaybookProposal.id==proposal_id)
         .with_for_update())).scalar_one_or_none()
     if proposal is None or (proposal.demand_signals or {}).get('source')!=SOURCE:
@@ -2617,12 +2692,6 @@ async def approve_proposal(db,proposal_id,revision,actor_id):
         raise HTTPException(409,'Catalogue products, prices or availability changed; refresh and review the new proposal')
     repricing_baseline=_baseline_for_repricing(parent,definition['id'])
     current['price_change_review']=component_price_change_review(repricing_baseline,current)
-    saved_compatibility=(proposal.proposed_data or {}).get('compatibility_review')
-    if saved_compatibility:
-        from app.services.compatibility_llm_review import validate_compatibility_review
-        current['compatibility_review']=validate_compatibility_review(current,saved_compatibility)
-    if not current.get('compatibility_review') or current['compatibility_review'].get('status')!='compatible':
-        raise HTTPException(409,'Run the local compatibility audit and resolve any incompatible or missing fit facts before publishing')
     limit_reason=publication_limit_reason(parent,definition,current) if mvp_enabled(parent) else None
     if limit_reason:
         raise HTTPException(409,limit_reason)
@@ -2771,7 +2840,7 @@ async def approve_current_supplier_sources(db,proposal_id,revision,actor_id,sour
     from app.models.commerce_evidence import PriceQuoteSnapshot
     from app.services.commercial_readiness import product_key
     from app.services.catalogue_price_import import import_current_catalogue_prices
-    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+    await _lock_playbook_mutations(db)
     proposal=(await db.execute(select(PlaybookProposal).where(PlaybookProposal.id==proposal_id)
         .with_for_update())).scalar_one_or_none()
     if proposal is None or (proposal.demand_signals or {}).get('source')!=SOURCE:
@@ -2995,7 +3064,7 @@ async def gamers_outlet_licence_candidates(db):
 
 async def approve_all_current_supplier_sources(db,expected_proposals,actor_id):
     """Batch-review only current proposal IDs and the exact source facts shown."""
-    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+    await _lock_playbook_mutations(db)
     rows=await current_proposals(db)
     expected={item['proposal_id']:item for item in expected_proposals}
     actual={row['proposal_id']:row for row in rows}
@@ -3149,18 +3218,28 @@ def component_price_change_review(previous_offer, current_offer, *, threshold=De
 
 
 async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, maintain_live_offers=True,
-        resolve_missing=True, cell_ids=None, defer_compatibility=True):
+        resolve_missing=True, cell_ids=None, defer_compatibility=True, allow_model_identity_extraction=True,
+        reconcile_catalogue_cpks=True):
     import asyncio
     if cell_ids is not None and (not cell_ids or set(cell_ids)-{row['id'] for row in definitions()['builds']}):
         raise HTTPException(422,'Choose existing Playbook cell IDs to rebuild')
-    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
     if progress: progress('Linking captured catalogue products')
     sync=catalogue_sync if catalogue_sync is not None else await sync_bestseller_catalogues(db)
     from app.services.catalogue_cpk import reconcile_active_catalogue_cpks
-    cpk_reconciliation=await reconcile_active_catalogue_cpks(db,allow_model_extraction=resolve_missing)
+    if reconcile_catalogue_cpks:
+        # Lock only while the catalogue identity pass is actually writing.
+        # Commit immediately afterwards to release the scraper's shared CPK lock.
+        await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+        cpk_reconciliation=await reconcile_active_catalogue_cpks(db,
+            allow_model_extraction=resolve_missing and allow_model_identity_extraction)
+        await db.commit()
+    else:
+        cpk_reconciliation={'skipped':'already_reconciled_for_chunked_rebuild'}
+    # Proposal updates and approvals serialize on a separate lock; scrape CPK
+    # writers must never hold up a cell whose identity phase is already done.
+    await _lock_playbook_mutations(db)
     sync={**sync,'catalogue_cpk':cpk_reconciliation}
     if cpk_reconciliation.get('asin_observations_backfilled',0):
-        from app.services.bestseller_catalogue_sync import sync_bestseller_catalogues
         relinked=await sync_bestseller_catalogues(db,check_free_software=False)
         sync={**sync,'post_identity_catalogue_sync':relinked}
     parents={row.name:row for row in (await db.execute(select(Playbook).where(Playbook.status=='active'))).scalars().all()}
@@ -3168,17 +3247,8 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
     from app.services.hardware_performance import load_benchmark_context
     benchmark_index,_=await load_benchmark_context(db)
     paid_sales=await paid_component_sales(db)
-    pools={};offers=[];source_cache={};prepared=set();compatibility_tasks=[];compatibility_proposals={}
+    pools={};offers=[];source_cache={};prepared=set()
     compatibility_slots=asyncio.Semaphore(3)
-    async def review_offer(offer):
-        async with compatibility_slots:
-            try:
-                from app.services.compatibility_llm_review import review_compatibility_evidence
-                return await review_compatibility_evidence(offer)
-            except Exception as error:
-                return {'status':'review_unavailable',
-                    'summary':f'Local compatibility review unavailable ({type(error).__name__}); deterministic checks remain in force.',
-                    'checks':[],'authority':'advisory_only'}
     for definition in definitions()['builds']:
         if cell_ids is not None and definition['id'] not in cell_ids:
             continue
@@ -3204,6 +3274,11 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             PlaybookProposal.action=='UPDATE').order_by(PlaybookProposal.id.desc()))).scalars().all()
         previous=next((row for row in history if (row.demand_signals or {}).get('source')==SOURCE
             and (row.proposed_data or {}).get('cell_id')==definition['id']),None)
+        workshop_review=(previous.proposed_data or {}).get('workshop_compatibility_review') if previous else None
+        if workshop_review:
+            from app.services.workshop_compatibility import workshop_fingerprint
+            if workshop_review.get('input_sha256')==workshop_fingerprint(offer):
+                offer['workshop_compatibility_review']=deepcopy(workshop_review)
         unchanged=bool(previous and (previous.proposed_data or {}).get('revision_sha256')==offer['revision_sha256'])
         if unchanged and previous.status=='approved':
             # A previously approved offer can be paused by the source watchdog.
@@ -3223,28 +3298,10 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             # state); only an approved offer may enter recovery review again.
             offers.append(offer)
             continue
-        from app.services.compatibility_llm_review import compatibility_evidence_fingerprint
-        cached_review=(previous.proposed_data or {}).get('compatibility_review') if previous else None
-        reuse_review=bool(cached_review and cached_review.get('validation_version') in {8,9} and (defer_compatibility
-            or cached_review.get('status') not in {'review_unavailable','review_pending'})
-            and compatibility_evidence_fingerprint(previous.proposed_data)==compatibility_evidence_fingerprint(offer))
-        if reuse_review:
-            from app.services.compatibility_llm_review import validate_compatibility_review
-            offer['compatibility_review']=validate_compatibility_review(offer,cached_review)
-            if unchanged and previous.status=='pending':
-                previous.proposed_data=deepcopy(offer)
-                offers.append(offer)
-                continue
-        # Every pending proposal receives a local LLM cross-check during the
-        # scheduled Playbook thread. The annotation is deliberately added after
-        # the commercial revision is calculated, so model wording cannot change
-        # approval fingerprints or commercial eligibility.
-        if not reuse_review:
-            if progress: progress(f"Queueing local LLM compatibility review for {definition['id']} (including motherboard-to-case fit)")
-            offer['compatibility_review']={'status':'review_pending','summary':'Local compatibility assessment is running.',
-                'checks':[],'authority':'advisory_only'}
-            if not defer_compatibility:
-                compatibility_tasks.append((offer,asyncio.create_task(review_offer(offer))))
+        if unchanged and previous.status=='pending':
+            previous.proposed_data=deepcopy(offer)
+            offers.append(offer)
+            continue
         from app.services.playbook_book import record_cell_event
         old_offer=(previous.proposed_data or {}) if previous else {}
         def audit_state(value):
@@ -3272,34 +3329,7 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
                 existing.reason='Availability replacement candidate; compatibility, exact source, pricing and publication rules rechecked'
         if (offer.get('price_change_review') or {}).get('required'):
             existing.reason='Owner review required: cumulative landed-cost movement is at or above 5% or cost evidence is incomplete'
-        compatibility_proposals[id(offer)]=existing
         offers.append(offer)
-    if compatibility_tasks:
-        async def keep_database_connection_alive():
-            # Local compatibility reviews can queue for several minutes. Keep
-            # the proposal transaction's pooled connection active while the
-            # model runs so PostgreSQL/proxy idle-connection expiry cannot
-            # discard all proposal updates after successful reviews.
-            while True:
-                await asyncio.sleep(20)
-                await db.execute(text('SELECT 1'))
-        keepalive=asyncio.create_task(keep_database_connection_alive())
-        try:
-            results=await asyncio.gather(*(task for _,task in compatibility_tasks))
-        finally:
-            keepalive.cancel()
-            try:
-                await keepalive
-            except asyncio.CancelledError:
-                pass
-        for (offer,_),review in zip(compatibility_tasks,results):
-            offer['compatibility_review']=review
-            # SQLAlchemy JSON columns do not track nested in-place changes.
-            # Reassign the completed snapshot so the advisory result does not
-            # remain permanently stuck at review_pending in the saved proposal.
-            proposal=compatibility_proposals.get(id(offer))
-            if proposal is not None:
-                proposal.proposed_data=deepcopy(offer)
     await db.flush()
     if resolve_missing and not maintain_live_offers:
         from app.services.playbook_requirement_catalogue import link_missing_requirements
@@ -3307,7 +3337,9 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
         if repairs['linked']:
             if progress: progress(f"Linked {repairs['linked']} required supplier products; rebuilding complete drafts")
             result=await refresh_playbooks(db,actor_id,progress=progress,catalogue_sync=sync,
-                maintain_live_offers=False,resolve_missing=False,cell_ids=cell_ids)
+                maintain_live_offers=False,resolve_missing=False,cell_ids=cell_ids,
+                allow_model_identity_extraction=allow_model_identity_extraction,
+                reconcile_catalogue_cpks=reconcile_catalogue_cpks)
             result['requirement_repairs']=repairs
             return result
     from app.services.playbook_mvp import maintain_offers
@@ -4116,7 +4148,7 @@ async def approve_playbook_motherboard_spec(db,spec_id,actor):
 
 
 async def reject_proposal(db, proposal_id, revision, actor_id):
-    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+    await _lock_playbook_mutations(db)
     proposal=(await db.execute(select(PlaybookProposal).where(PlaybookProposal.id==proposal_id)
         .with_for_update())).scalar_one_or_none()
     if proposal is None or (proposal.demand_signals or {}).get('source')!=SOURCE:

@@ -393,12 +393,10 @@ async def _phase2_trigger_loop() -> None:
                         signal.pending = False
                         await db.commit()
                         if get_settings().commercial_reconciliation_enabled:
-                            # Own session/transaction: failure cannot undo scan completion.
-                            from app.services.commercial_reconciliation import run_commercial_reconciliation
-                            try:
-                                await run_commercial_reconciliation()
-                            except Exception as error:
-                                logger.warning('commercial.scan_reconciliation_failed', error_type=type(error).__name__)
+                            # The hourly scheduler owns this optional maintenance job.
+                            # It can scan a large supplier-evidence set, so do not
+                            # hold the scrape-completion worker on it after a sweep.
+                            logger.info("phase2_trigger.commercial_reconciliation_deferred")
                         # Phase 2 classifying the whole sweep is the natural
                         # end of a "run" -- archive the Current Scan Run
                         # panel's totals and clear it so the next sweep's

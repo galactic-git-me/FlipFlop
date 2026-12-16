@@ -37,6 +37,7 @@ export default function SuperGemsPage() {
   // Listings data
   const [listings, setListings] = useState<Listing[]>([]);
   const [listingsLoading, setListingsLoading] = useState(true);
+  const [listingsError, setListingsError] = useState<string | null>(null);
 
   // Parts data per category (loaded lazily on first visit to that tab)
   const [parts, setParts] = useState<Partial<Record<ComponentCategory, GroupedPart[]>>>({});
@@ -44,11 +45,19 @@ export default function SuperGemsPage() {
 
   useEffect(() => {
     // Use only gem-radar scored listings (includes all marketplaces: eBay, Vinted, Overclockers, Temu, Amazon)
-    fetch(`/api/gem-radar/scored-listings`).then((r) => r.json()).catch(() => []).then((scored) => {
+    fetch(`/api/gem-radar/scored-listings-latest-run?classification=GEM%2CSUPER_GEM&limit=100`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(60_000),
+    }).then(async (response) => {
+      if (!response.ok) throw new Error(`Gem Radar feed returned ${response.status}.`);
+      return response.json();
+    }).then((scored) => {
       const scoredArray = Array.isArray(scored) ? scored : [];
 
       // All data comes from gem-radar scored listings
-      const combined = scoredArray.map((s: any) => ({ ...s, _source: 'scored' }));
+      const combined = scoredArray
+        .filter((s: any) => s.classification === 'SUPER_GEM' || s.classification === 'GEM')
+        .map((s: any) => ({ ...s, _source: 'scored' }));
 
       // Sort by deal_score/gem_score descending, dedup by listing_id
       const seen = new Set<number>();
@@ -145,8 +154,12 @@ export default function SuperGemsPage() {
             };
           });
         setListings(gems);
+        setListingsError(null);
       })
-      .catch(() => setListings([]))
+      .catch((error) => {
+        setListings([]);
+        setListingsError(error instanceof Error ? error.message : "Gem Radar feed is unavailable.");
+      })
       .finally(() => setListingsLoading(false));
   }, []);
 
@@ -243,7 +256,7 @@ export default function SuperGemsPage() {
 
       {/* Tab content */}
       {activeTab === "flip_opportunities" && (
-        <ListingGemsGrid listings={listings} loading={listingsLoading} />
+        <ListingGemsGrid listings={listings} loading={listingsLoading} error={listingsError} />
       )}
       {activeTab !== "flip_opportunities" && (
         <ComponentGemsGrid
@@ -258,11 +271,14 @@ export default function SuperGemsPage() {
 
 // ── Listing gems grid ─────────────────────────────────────────────────────────
 
-function ListingGemsGrid({ listings, loading }: { listings: Listing[]; loading: boolean }) {
+function ListingGemsGrid({ listings, loading, error }: { listings: Listing[]; loading: boolean; error: string | null }) {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24 text-slate-500 text-sm">Loading…</div>
     );
+  }
+  if (error) {
+    return <div role="alert" className="rounded-xl border border-red-400/20 bg-red-400/[0.04] p-4 text-sm text-red-200">{error}</div>;
   }
   if (listings.length === 0) {
     return (

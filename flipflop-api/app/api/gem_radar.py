@@ -52,6 +52,7 @@ from app.gem_radar import pipeline_status
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
+from app.models.gem_radar_marketplace_sourcing_result import GemRadarMarketplaceSourcingResult
 from app.models.submission_queue import SubmissionQueue
 from app.gem_radar.purchases import create_provisional_purchase
 from app.gem_radar.seller_intelligence import get_seller_profile
@@ -84,6 +85,65 @@ from app.services.playbook_extension import bestseller_tags_for_cpks
 router = APIRouter(prefix="/gem-radar", tags=["gem-radar"])
 
 _GEM_SPOTLIGHT_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+class MarketplaceSourcingResultsRequest(BaseModel):
+    jobId: str
+    listings: list[dict]
+
+
+class MarketplaceSourcingResultsResponse(BaseModel):
+    job_id: str
+    received_count: int
+    stored_count: int
+
+
+@router.post("/sourcing/results", response_model=MarketplaceSourcingResultsResponse)
+async def submit_marketplace_sourcing_results(
+    payload: MarketplaceSourcingResultsRequest,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> MarketplaceSourcingResultsResponse:
+    """Persist product-page variant evidence independently from scan queue timing.
+
+    Extension scan submissions are asynchronous, so evidence may arrive before
+    its listing observation exists. This ledger retains it durably and makes
+    repeated page submissions idempotent by job, marketplace, and listing.
+    """
+    from fastapi import HTTPException
+    from sqlalchemy.dialects.postgresql import insert
+
+    job_id = payload.jobId.strip()
+    if not job_id or len(job_id) > 255 or len(payload.listings) > 100:
+        raise HTTPException(status_code=422, detail="Invalid sourcing job or listing count")
+
+    rows = []
+    for listing in payload.listings:
+        marketplace = str(listing.get("marketplace") or "").strip().lower()
+        listing_id = str(listing.get("marketplaceListingId") or "").strip()
+        if not marketplace or len(marketplace) > 40 or not listing_id or len(listing_id) > 255:
+            raise HTTPException(status_code=422, detail="Each sourcing result requires marketplace and marketplaceListingId")
+        rows.append({
+            "job_id": job_id,
+            "marketplace": marketplace,
+            "marketplace_listing_id": listing_id,
+            "result_json": listing,
+        })
+
+    if rows:
+        statement = insert(GemRadarMarketplaceSourcingResult).values(rows)
+        statement = statement.on_conflict_do_update(
+            constraint="uq_gem_radar_sourcing_job_market_listing",
+            set_={"result_json": statement.excluded.result_json, "received_at": func.now()},
+        )
+        await db.execute(statement)
+        await db.commit()
+
+    return MarketplaceSourcingResultsResponse(
+        job_id=job_id,
+        received_count=len(payload.listings),
+        stored_count=len(rows),
+    )
 
 
 @router.get('/playbook-market-searches')
@@ -128,6 +188,7 @@ async def amazon_item_details(
 async def amazon_search(
     query: str = Query(..., min_length=1, max_length=200),
     page_token: str | None = Query(default=None, max_length=4000),
+    candidate_limit: int = Query(default=20, ge=1, le=20),
     _: None = Depends(require_operator),
 ):
     """Capture Amazon catalog matches and new consumer offer prices via SP-API."""
@@ -135,7 +196,7 @@ async def amazon_search(
     from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
 
     try:
-        return await search_amazon_catalog_with_offers(AmazonSPAPI(), query, page_token=page_token)
+        return await search_amazon_catalog_with_offers(AmazonSPAPI(), query, page_token=page_token, candidate_limit=candidate_limit)
     except AmazonSPAPIError as error:
         # Keep the failure actionable without returning Amazon's raw response,
         # headers, request IDs, or token-exchange material.
@@ -1420,7 +1481,11 @@ async def get_scored_listings_latest_run(
     elif category:
         statement = statement.where(GemRadarScoredListing.category == category.lower())
     if classification and classification != "all":
-        statement = statement.where(GemRadarScoredListing.classification == classification)
+        classifications = [value.strip() for value in classification.split(",") if value.strip()]
+        if len(classifications) > 1:
+            statement = statement.where(GemRadarScoredListing.classification.in_(classifications))
+        elif classifications:
+            statement = statement.where(GemRadarScoredListing.classification == classifications[0])
     condition = func.lower(func.coalesce(GemRadarScoredListing.condition, ""))
     if stock_lane == "new":
         statement = statement.where(condition == "new")
@@ -2779,20 +2844,30 @@ async def _gem_spotlight_platform_builds(db: AsyncSession, pools: dict, platform
         gems = {category: None for category in pools}
         if chosen:
             for category, item in zip(("motherboard", "cpu", "ram", "gpu", "case"), chosen):
-                gems[category] = item
+                gems[category] = {**item, "compatibility_status": "reviewed"}
         else:
             # Show individually verified matches even when the active pool is
             # too sparse to produce a complete platform-compatible set.
             board = next((item for item in ordered["motherboard"]
                 if reviewed(item, "socket") == socket and reviewed(item, "ram_type") and reviewed(item, "form_factor")), None)
-            gems["motherboard"] = board
+            gems["motherboard"] = {**board, "compatibility_status": "reviewed"} if board else None
             if board:
-                gems["cpu"] = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
-                gems["ram"] = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+                cpu = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
+                ram = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+                gems["cpu"] = {**cpu, "compatibility_status": "reviewed"} if cpu else None
+                gems["ram"] = {**ram, "compatibility_status": "reviewed"} if ram else None
                 if isinstance(reviewed(board, "gpu_interfaces"), list) and any(
                     "pcie" in str(value).casefold() for value in reviewed(board, "gpu_interfaces")):
-                    gems["gpu"] = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"), None)
-                gems["case"] = next((item for item in ordered["case"] if supports_board(board, item)), None)
+                    gpu = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"), None)
+                    gems["gpu"] = {**gpu, "compatibility_status": "reviewed"} if gpu else None
+                component_case = next((item for item in ordered["case"] if supports_board(board, item)), None)
+                gems["case"] = {**component_case, "compatibility_status": "reviewed"} if component_case else None
+            # Missing engineering evidence should not erase real Gem listings
+            # from the sourcing view. Keep the best remaining candidate visible
+            # and label its fit as unverified in the concept UI.
+            for category in ("motherboard", "cpu", "ram", "gpu", "case"):
+                if gems[category] is None and ordered[category]:
+                    gems[category] = {**ordered[category][0], "compatibility_status": "unverified"}
         for category in ("cooler", "ssd", "psu"):
             gems[category] = orderings[objective][category][0] if orderings[objective][category] else None
         priced = [item for item in gems.values() if item]
@@ -4643,6 +4718,7 @@ async def ebay_search(
     query: str = Query(..., description="eBay search query"),
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     limit: int = Query(100, ge=1, le=200, description="Results per page"),
+    offset: int | None = Query(default=None, ge=0, description="Explicit result offset; use when page size varies"),
     _: None = Depends(require_operator),
 ) -> dict:
     """Search eBay via the backend to bypass CORS restrictions in the extension.
@@ -4651,13 +4727,33 @@ async def ebay_search(
     so it proxies through this endpoint instead. Supports pagination to retrieve
     all results, not just the first page.
     """
-    from app.services.ebay_browse import search_active_listings
+    from app.services.ebay_browse import EbayRateLimitedError, search_active_listings
     from datetime import datetime, timezone
 
     try:
-        offset = (page - 1) * limit
-        log.info("ebay_search.searching", query=query, page=page, offset=offset, limit=limit)
-        listings = await search_active_listings(query, min_price=0, limit=limit, offset=offset)
+        result_offset = offset if offset is not None else (page - 1) * limit
+        log.info("ebay_search.searching", query=query, page=page, offset=result_offset, limit=limit)
+        try:
+            listings = await search_active_listings(query, min_price=0, limit=limit, offset=result_offset)
+        except EbayRateLimitedError as exc:
+            log.warning(
+                "ebay_search.rate_limited",
+                query=query,
+                page=page,
+                status=exc.status_code,
+                retry_after_seconds=round(exc.retry_after_seconds),
+            )
+            return {
+                "success": False,
+                "rateLimited": True,
+                "retryAfterSeconds": round(exc.retry_after_seconds),
+                "error": str(exc),
+                "listings": [],
+                "count": 0,
+                "page": page,
+                "limit": limit,
+                "hasNextPage": False,
+            }
         log.info("ebay_search.success", query=query, count=len(listings), page=page)
         # EbayListing has: title, price, condition, url, image_url, epid
         # Extract URL's listing ID from eBay URL format: https://www.ebay.co.uk/itm/LISTINGID

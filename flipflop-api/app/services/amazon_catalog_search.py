@@ -53,6 +53,7 @@ async def search_amazon_catalog_with_offers(
     query: str,
     *,
     page_token: str | None = None,
+    candidate_limit: int = 20,
 ) -> dict[str, Any]:
     """Return priced UK new offers and concise diagnostics for one catalog page."""
     if not client.configured:
@@ -64,13 +65,34 @@ async def search_amazon_catalog_with_offers(
         item for item in catalog_items
         if isinstance(item.get("asin"), str) and len(item["asin"]) == 10
     ]
+    # Cheap relevance check before any Pricing API call.
+    query_terms = [term.casefold() for term in query.split() if term.strip()]
+    eligible_items = []
+    for item in valid_items:
+        summaries = [row for row in item.get("summaries", []) if isinstance(row, dict)]
+        title = str((summaries[0] if summaries else {}).get("itemName") or "").strip()
+        normalized = title.casefold()
+        if title and (not query_terms or all(term in normalized for term in query_terms)):
+            eligible_items.append(item)
+    # Keep this bounded to one Catalog Items page (20) so pricing work never
+    # expands beyond the candidate shortlist delivered by that page.
+    valid_items = eligible_items[: max(1, min(20, candidate_limit))]
     asins = list(dict.fromkeys(item["asin"].upper() for item in valid_items))
     if not asins:
         return {
             "listings": [],
             "nextPageToken": (catalog.get("pagination") or {}).get("nextToken"),
             "sourceUrl": "https://www.amazon.co.uk/s?" + urlencode({"k": query, "i": "computers"}),
-            "diagnostics": {"catalogItems": len(catalog_items), "validAsins": 0, "pricingResponses": 0, "unpricedAsins": 0, "apiErrors": []},
+            "diagnostics": {
+                "catalogItems": len(catalog_items),
+                "catalogResultEstimate": catalog.get("numberOfResults"),
+                "hasNextPageToken": bool((catalog.get("pagination") or {}).get("nextToken")),
+                "validAsins": 0,
+                "eligibleCandidates": 0,
+                "pricingResponses": 0,
+                "unpricedAsins": 0,
+                "apiErrors": [],
+            },
         }
 
     pricing = await client.get_competitive_summaries(asins)
@@ -132,7 +154,10 @@ async def search_amazon_catalog_with_offers(
         "sourceUrl": "https://www.amazon.co.uk/s?" + urlencode({"k": query, "i": "computers"}),
         "diagnostics": {
             "catalogItems": len(catalog_items),
+            "catalogResultEstimate": catalog.get("numberOfResults"),
+            "hasNextPageToken": bool((catalog.get("pagination") or {}).get("nextToken")),
             "validAsins": len(asins),
+            "eligibleCandidates": len(valid_items),
             "pricingResponses": len(responses),
             "pricedListings": len(listings),
             "unpricedAsins": unpriced,

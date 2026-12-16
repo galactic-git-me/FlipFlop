@@ -34,10 +34,14 @@ log "Checking Codex browser tools"
 node --test "$ROOT_DIR/scripts/browser-listing/testing/browser-mcp.test.mjs"
 
 if [[ "$run_api_tests" == "1" ]]; then
-  log "Installing API dependencies"
+  if [[ "${FLIPFLOP_CI_INSTALL_API_DEPENDENCIES:-1}" == "1" ]]; then
+    log "Installing API dependencies"
   python -m pip install --disable-pip-version-check -q \
     -r "$ROOT_DIR/flipflop-api/requirements.txt" \
     -r "$ROOT_DIR/flipflop-api/requirements-dev.txt"
+  else
+    log "Using preinstalled and cached API dependencies"
+  fi
 
   log "Checking Alembic revision graph"
   (
@@ -55,7 +59,10 @@ if [[ "$run_api_tests" == "1" ]]; then
   log "Running API tests"
   (
     cd "$ROOT_DIR/flipflop-api"
-    export FLIPFLOP_TEST_ADMIN_DATABASE_URL="${FLIPFLOP_TEST_ADMIN_DATABASE_URL:-${SYNC_DATABASE_URL%/*}/postgres}"
+    # The isolated runner validates this as a loopback `postgres` maintenance
+    # database before it creates a unique disposable *_test database. Never
+    # derive the admin target from the application/test URL at runtime.
+    export FLIPFLOP_TEST_ADMIN_DATABASE_URL="${FLIPFLOP_TEST_ADMIN_DATABASE_URL:-postgresql://postgres:postgres@127.0.0.1:5432/postgres}"
     if [[ "${FLIPFLOP_CI_FULL_API_TESTS:-0}" == "1" ]]; then
       python scripts/run_isolated_tests.py -- tests testing/unit -q
     else

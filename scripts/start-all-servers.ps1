@@ -6,6 +6,7 @@ param(
     [switch]$NoAdmin,
     [switch]$NoFrontend,
     [switch]$GemRadarStandalone,
+    [switch]$NoGemRadarStandalone,
     [switch]$NoOllamaGateway,
     [switch]$BuildExtension,
     [switch]$AllowDetachedDev,
@@ -279,7 +280,28 @@ function Ensure-OllamaPriorityGateway {
 function Warm-OllamaModel([string]$BaseUrl, [string]$Model) {
     if ($NoOllamaGateway) { return }
 
-    $uri = "$($BaseUrl.TrimEnd('/'))/api/chat"
+    $baseUri = $BaseUrl.TrimEnd('/')
+    $tagsUri = "$baseUri/api/tags"
+    $psUri = "$baseUri/api/ps"
+    $modelNames = @($Model, $(if ($Model.Contains(':')) { $Model } else { "$Model`:latest" }))
+    try {
+        $running = Invoke-RestMethod -Uri $psUri -TimeoutSec 2
+        if (@($running.models | Where-Object { $_.name -in $modelNames -or $_.model -in $modelNames }).Count -gt 0) {
+            Write-Host "[OK] Ollama model '$Model' is already loaded; skipping warm-up." -ForegroundColor Green
+            return
+        }
+
+        $available = Invoke-RestMethod -Uri $tagsUri -TimeoutSec 2
+        if (@($available.models | Where-Object { $_.name -in $modelNames }).Count -eq 0) {
+            Write-Host "[WARN] Ollama model '$Model' is not present in the local model list; skipping startup warm-up." -ForegroundColor Yellow
+            return
+        }
+    } catch {
+        Write-Host "[WARN] Could not check Ollama model state quickly: $($_.Exception.Message). Continuing startup without warm-up." -ForegroundColor Yellow
+        return
+    }
+
+    $uri = "$baseUri/api/chat"
     $payload = @{
         model = $Model
         messages = @(@{ role = 'user'; content = 'Reply OK.' })
@@ -288,14 +310,25 @@ function Warm-OllamaModel([string]$BaseUrl, [string]$Model) {
         options = @{ num_predict = 1 }
     } | ConvertTo-Json -Depth 5 -Compress
 
-    Write-Host "[*] Loading Ollama model '$Model' and keeping it resident..." -ForegroundColor Cyan
+    Write-Host "[*] Loading Ollama model '$Model' in the background; app startup will not wait for it..." -ForegroundColor Cyan
     try {
-        Invoke-RestMethod -Uri $uri -Method Post -ContentType 'application/json' `
-            -Body $payload -TimeoutSec 180 | Out-Null
-        Write-Host "[OK] Ollama model '$Model' is loaded and will stay resident until Ollama stops." -ForegroundColor Green
+        $warmupJob = Start-Job -ScriptBlock {
+            param($RequestUri, $RequestBody)
+            try {
+                Invoke-RestMethod -Uri $RequestUri -Method Post -ContentType 'application/json' `
+                    -Body $RequestBody -TimeoutSec 120 | Out-Null
+            } catch {
+                Write-Error $_
+            }
+        } -ArgumentList $uri, $payload
+        $null = Register-ObjectEvent -InputObject $warmupJob -EventName StateChanged -Action {
+            if ($Sender.State -in @('Completed', 'Failed', 'Stopped')) {
+                Receive-Job -Job $Sender -ErrorAction SilentlyContinue | Out-Null
+                Remove-Job -Job $Sender -Force -ErrorAction SilentlyContinue
+            }
+        }
     } catch {
-        Write-Host "[WARN] Could not warm Ollama model '$Model': $($_.Exception.Message)" -ForegroundColor Yellow
-        Write-Host '[WARN] The API can still use its configured cloud fallback; check the model name and Ollama logs.' -ForegroundColor Yellow
+        Write-Host "[WARN] Could not start Ollama warm-up for '$Model': $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
@@ -317,6 +350,13 @@ function Start-DevelopmentServer {
 }
 
 if (-not $StopOnly) { Assert-DevelopmentPrerequisites }
+$startGemRadarStandalone = if ($NoGemRadarStandalone) {
+    $false
+} elseif ($GemRadarStandalone) {
+    $true
+} else {
+    -not $NoBackend
+}
 $sourceBranch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
 $sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'dev' } else { $sourceBranch }
 $sourceCommit = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim()
@@ -339,7 +379,7 @@ if ($CheckOnly) {
 }
 
 if ($StopOnly) {
-    $portsToStop = @($adminPort, $storefrontPort, 4311)
+    $portsToStop = @($adminPort, $storefrontPort, 4311, 18000)
     Write-Host '[*] Stopping only FlipFlop-owned DEV processes before runtime-state migration...' -ForegroundColor Cyan
     Stop-DevelopmentProcesses -Ports $portsToStop
     Write-Host '[OK] FlipFlop DEV processes are stopped.' -ForegroundColor Green
@@ -365,7 +405,7 @@ $portsToClean = @()
 if (-not $NoBackend) { $portsToClean += 4311 }
 if (-not $NoAdmin) { $portsToClean += $adminPort }
 if (-not $NoFrontend) { $portsToClean += $storefrontPort }
-if ($GemRadarStandalone) { $portsToClean += 18000 }
+if ($startGemRadarStandalone) { $portsToClean += 18000 }
 
 Write-Host '[*] Clearing selected development ports...' -ForegroundColor Cyan
 Stop-DevelopmentProcesses -Ports $portsToClean
@@ -413,7 +453,8 @@ if (-not $NoBackend) {
     $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4311 -Color Yellow
 }
 
-if ($GemRadarStandalone) {
+if ($startGemRadarStandalone) {
+    Write-Host '[*] Starting Gem Radar standalone API on http://127.0.0.1:18000...' -ForegroundColor Cyan
     $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"PYTHONUNBUFFERED=1`" && .venv\Scripts\python.exe -m uvicorn app.gem_radar_standalone:app --host 127.0.0.1 --port 18000 --reload --reload-dir app"
     $servers += Start-DevelopmentServer -Name 'gemradar-api' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 18000 -Color Blue
 }

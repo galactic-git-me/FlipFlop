@@ -106,9 +106,29 @@ _last_ebay_api_request_at = 0.0
 # batch/history match, and each one pays the retry cost until the breaker
 # trips; tripping after 2 failures instead of 5 caps that startup cost.
 _CIRCUIT_BREAKER_THRESHOLD = 10
-_CIRCUIT_BREAKER_COOLDOWN_S = 60  # 1 minute
+_CIRCUIT_BREAKER_COOLDOWN_S = 60 * 60  # eBay quota windows commonly last about an hour; honor Retry-After when supplied.
 _consecutive_429_failures = 0
 _circuit_open_until = 0.0
+_last_rate_limit_retry_after_s: float | None = None
+
+
+class EbayRateLimitedError(RuntimeError):
+    """Browse API throttling must not be mistaken for a successful empty search."""
+
+    def __init__(self, retry_after_seconds: float, *, status_code: int = 429):
+        self.retry_after_seconds = max(1.0, retry_after_seconds)
+        self.status_code = status_code
+        super().__init__(f"eBay Browse API rate limited (HTTP {status_code}); retry in {self.retry_after_seconds:.0f}s")
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(1.0, seconds) if seconds > 0 else None
 
 
 async def _wait_for_api_slot() -> None:
@@ -179,14 +199,15 @@ async def _search(token: str, query: str, condition_filter: str, limit: int = 50
 
     if category_id:
         params['category_ids'] = category_id
-    global _consecutive_429_failures, _circuit_open_until
+    global _consecutive_429_failures, _circuit_open_until, _last_rate_limit_retry_after_s
 
     if time.time() < _circuit_open_until:
+        remaining = _circuit_open_until - time.time()
         log.warning(
             "ebay_browse.circuit_open", query=query,
-            resumes_in_s=round(_circuit_open_until - time.time(), 1),
+            resumes_in_s=round(remaining, 1),
         )
-        return []
+        raise EbayRateLimitedError(remaining)
 
     resp: httpx.Response | None = None
     async with _API_SEM:
@@ -194,30 +215,38 @@ async def _search(token: str, query: str, condition_filter: str, limit: int = 50
             for attempt in range(_EBAY_API_MAX_RETRIES + 1):
                 await _wait_for_api_slot()
                 resp = await client.get(url, headers=headers, params=params)
-                if resp.status_code != 429 or attempt == _EBAY_API_MAX_RETRIES:
+                if resp.status_code not in (429, 503) or attempt == _EBAY_API_MAX_RETRIES:
                     break
-                retry_after = resp.headers.get("Retry-After")
-                try:
-                    backoff = float(retry_after) if retry_after else 2.0 * (2 ** attempt)
-                except ValueError:
-                    backoff = 2.0 * (2 ** attempt)
+                backoff = _retry_after_seconds(resp.headers.get("Retry-After")) or 2.0 * (2 ** attempt)
                 log.warning(
                     "ebay_browse.rate_limited", query=query, attempt=attempt + 1,
                     max_attempts=_EBAY_API_MAX_RETRIES, backoff_s=backoff,
                 )
                 await asyncio.sleep(backoff)
 
-    if resp is not None and resp.status_code == 429:
+    if resp is not None and resp.status_code in (429, 503):
         _consecutive_429_failures += 1
+        retry_after = _retry_after_seconds(resp.headers.get("Retry-After"))
+        # Respect provider timing immediately; otherwise grow the fallback window
+        # exponentially, bounded at one hour, and reset after a successful call.
+        delay = retry_after or min(_CIRCUIT_BREAKER_COOLDOWN_S, 60 * (2 ** (_consecutive_429_failures - 1)))
+        _last_rate_limit_retry_after_s = delay
+        _circuit_open_until = max(_circuit_open_until, time.time() + delay)
         if _consecutive_429_failures >= _CIRCUIT_BREAKER_THRESHOLD:
-            _circuit_open_until = time.time() + _CIRCUIT_BREAKER_COOLDOWN_S
             log.warning(
                 "ebay_browse.circuit_opened",
                 consecutive_failures=_consecutive_429_failures,
-                cooldown_s=_CIRCUIT_BREAKER_COOLDOWN_S,
+                cooldown_s=delay,
             )
     elif resp is not None and resp.status_code == 200:
         _consecutive_429_failures = 0
+        _circuit_open_until = 0.0
+        _last_rate_limit_retry_after_s = None
+
+    if resp is not None and resp.status_code in (429, 503):
+        remaining = max(1.0, _circuit_open_until - time.time())
+        log.warning("ebay_browse.rate_limited", query=query, status=resp.status_code, retry_after_s=remaining)
+        raise EbayRateLimitedError(remaining, status_code=resp.status_code)
 
     if resp is None or resp.status_code != 200:
         status = resp.status_code if resp is not None else None

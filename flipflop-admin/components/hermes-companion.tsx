@@ -3,12 +3,25 @@
 import { useRef, useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { X, Send, Loader2, ExternalLink, Repeat2 } from "lucide-react";
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { useHermes, HermesMessage, ListingCard, QuickReply } from "@/components/hermes-context";
 import { streamCompanion } from "@/lib/api";
 import dynamic from "next/dynamic";
 
-const HermesBotAvatar = dynamic(() => import("@/components/hermes-bot-avatar"), { ssr: false });
+function HermesBotAvatarFallback() {
+  return <Image src="/pics/hermes.gif" alt="" fill sizes="96px" className="object-cover" unoptimized />;
+}
+
+const HermesBotAvatar = process.env.NODE_ENV === "development"
+  ? HermesBotAvatarFallback
+  : dynamic(
+    () => import("@/components/hermes-bot-avatar").catch((error: unknown) => {
+      console.error("[FlipFlop] 3D avatar chunk failed; using the GIF fallback", error);
+      return { default: HermesBotAvatarFallback };
+    }),
+    { ssr: false, loading: HermesBotAvatarFallback },
+  );
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 
