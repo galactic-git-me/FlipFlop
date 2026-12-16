@@ -13,6 +13,7 @@ from app.models.catalogue import CatalogueVariant, PlaybookSlot, CaseCatalogue
 from app.models.listing import Listing
 from app.models.playbook import Playbook
 from app.services.amazon_bestsellers import bestseller_item_matches_category
+from app.services.case_form_factor import UNKNOWN as UNKNOWN_FORM_FACTOR, backfill_unknown_case_form_factors, infer_case_form_factor
 from app.services.catalogue_service import infer_slot_type, compute_display_price
 
 FREE_SOFTWARE_SOURCE_NAME='Ubuntu official download'
@@ -384,7 +385,8 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
                 continue
             case=cases.get(row.title.casefold())
             if case is None:
-                case=CaseCatalogue(name=row.title,brand=row.title.split()[0],form_factor='unknown',
+                case=CaseCatalogue(name=row.title,brand=row.title.split()[0],
+                    form_factor=infer_case_form_factor(row.title) or UNKNOWN_FORM_FACTOR,
                     rrp_gbp=case_price,status='hidden',images=[row.image_url],
                     notes=f'Automatically linked to Amazon bestseller ASIN {row.asin}; product facts await source collection')
                 db.add(case);cases[row.title.casefold()]=case
@@ -392,6 +394,7 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
     await db.flush()
     for listing,case in case_links:
         listing.case_catalogue_id=case.id
+    case_form_factors_filled=await backfill_unknown_case_form_factors(db)
     for row,role,listing in prepared:
         # Bestseller-linked source products are materialised only for priced hardware.
         # Identity/photo review is possible before a supplier price is captured.
@@ -451,5 +454,6 @@ async def sync_bestseller_catalogues(db, *, check_free_software=True):
             'range_policy':'all-eligible-ranked-products-per-physical-bucket', 'created_listings':created_listings,
             'amazon_listing_anchors':amazon_listing_anchors,
             'historical_source_identities':len(historical),
-            'created_variants':created_variants,'new_products_published':0,
+            'created_variants':created_variants,'case_form_factors_filled':case_form_factors_filled,
+            'new_products_published':0,
             'free_software_sync':free_software_sync}

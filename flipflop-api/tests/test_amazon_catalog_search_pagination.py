@@ -50,27 +50,6 @@ async def test_catalog_search_preserves_next_page_token_and_reports_pagination_m
 
 
 @pytest.mark.asyncio
-async def test_catalog_search_filters_and_caps_candidates_before_pricing():
-    client = SimpleNamespace(
-        configured=True,
-        search_catalog_items_by_keywords=AsyncMock(return_value={
-            "items": [
-                {"asin": "B000000001", "summaries": [{"itemName": "AMD Ryzen 7 CPU"}]},
-                {"asin": "B000000002", "summaries": [{"itemName": "Intel Core CPU"}]},
-            ],
-            "pagination": {"nextToken": "next-page"},
-        }),
-        get_competitive_summaries=AsyncMock(return_value={"responses": []}),
-    )
-
-    result = await search_amazon_catalog_with_offers(client, "AMD CPU", candidate_limit=1)
-
-    client.get_competitive_summaries.assert_awaited_once_with(["B000000001"])
-    assert result["nextPageToken"] == "next-page"
-    assert result["diagnostics"]["eligibleCandidates"] == 1
-
-
-@pytest.mark.asyncio
 async def test_competitive_summary_retries_quota_throttle_and_learns_rate_header():
     client = AmazonSPAPI()
     response = SimpleNamespace(
@@ -107,7 +86,11 @@ async def test_competitive_summary_retries_transient_oauth_transport_failure():
     with (
         patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
         patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
-        patch.object(client, "_request", AsyncMock(side_effect=[httpx.RemoteProtocolError("disconnected"), response])) as request,
+        patch.object(
+            client,
+            "_request",
+            AsyncMock(side_effect=[httpx.RemoteProtocolError("disconnected"), response]),
+        ) as request,
         patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
     ):
         result = await client.get_competitive_summaries(["B000000000"])
@@ -133,22 +116,3 @@ async def test_competitive_summary_retries_transient_server_errors():
 
     assert result == {"responses": []}
     assert request.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_final_competitive_summary_throttle_preserves_retry_after_for_next_search():
-    client = AmazonSPAPI()
-    throttled = AmazonSPAPIError("throttled", status_code=429, retry_after_seconds=120)
-    with (
-        patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
-        patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
-        patch("app.services.amazon_sp_api.time.monotonic", return_value=100),
-        patch.object(client, "_request", AsyncMock(side_effect=[throttled, throttled, throttled])),
-        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
-    ):
-        with pytest.raises(AmazonSPAPIError, match="throttled"):
-            await client.get_competitive_summaries(["B000000000"])
-        from app.services import amazon_sp_api
-
-        assert amazon_sp_api._competitive_summary_next_request_at == 220
-        assert sleep.await_count == 2

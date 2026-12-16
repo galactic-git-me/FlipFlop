@@ -213,7 +213,7 @@ async def enqueue_scheduled_playbook_rebuild(reason):
 
 
 async def run_pending_scheduled_playbook_rebuild():
-    """Run a queued rebuild only after other durable Playbook work has cleared."""
+    """Run a queued rebuild, recovering a scheduled run that lost its heartbeat."""
     from app.database import AsyncSessionLocal
     async with AsyncSessionLocal() as db:
         queued=(await db.execute(select(PlaybookRefreshRun).where(
@@ -221,7 +221,23 @@ async def run_pending_scheduled_playbook_rebuild():
             PlaybookRefreshRun.status=='queued'
         ).order_by(PlaybookRefreshRun.started_at.asc()).limit(1))).scalar_one_or_none()
         if queued is None:
-            return {'ok':True,'skipped':True,'reason':'no_pending_rebuild'}
+            stale_run=(await db.execute(select(PlaybookRefreshRun).where(
+                PlaybookRefreshRun.actor_id==0,PlaybookRefreshRun.mode=='rebuild',
+                PlaybookRefreshRun.status=='running'
+            ).order_by(PlaybookRefreshRun.started_at.desc()).limit(1).with_for_update())).scalar_one_or_none()
+            now=_utcnow()
+            last_progress=(stale_run.heartbeat_at or stale_run.started_at) if stale_run else None
+            if stale_run is None or now-last_progress<=PLAYBOOK_REFRESH_STALE_AFTER:
+                return {'ok':True,'skipped':True,'reason':'no_pending_rebuild'}
+            stale_run.status='interrupted'
+            stale_run.phase='Interrupted after the scheduled rebuild stopped progressing'
+            stale_run.completed_at=now
+            stale_run.error='The scheduled Playbook rebuild remained running without a heartbeat.'
+            queued=PlaybookRefreshRun(job_id=str(uuid4()),actor_id=0,mode='rebuild',status='queued',
+                phase=f'Requeued after stale scheduled rebuild {stale_run.job_id}',
+                started_at=now,heartbeat_at=now)
+            db.add(queued)
+            await db.commit()
         active=(await db.execute(select(PlaybookRefreshRun).where(
             PlaybookRefreshRun.status.in_(('queued','running')),
             PlaybookRefreshRun.job_id!=queued.job_id
@@ -923,12 +939,10 @@ def _plausible_role_candidate(role,title):
                 and re.search(r'\b(?:am[45]|lga\s*\d{4,5}|atx|micro[- ]?atx|mini[- ]?itx)\b',text,re.I)))
         return board and not re.search(r'\b(?:socket\s+protector|tray\s+only|replacement\s+socket|cover\s+only|repair\s+kit)\b',text,re.I)
     if role=='ram':
-        from app.services.amazon_bestsellers import bestseller_item_matches_category
-        # Amazon's category gate is appropriate for captured bestseller rows,
-        # but supplier listings often omit the word "desktop" or "DIMM".
-        # This check only rejects laptop/server form factors; the remaining
-        # role checks below still require an actual, capacity-labelled memory kit.
-        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook|CAMM|RDIMM|LR[- ]?DIMM|registered|Optane|DDR[- ]?T|persistent memory)\b',text,re.I):
+        # Amazon's category gate suits captured bestseller rows, but supplier
+        # listings often omit "desktop" or "DIMM". Reject only laptop/server
+        # form factors here; later checks still require a capacity-labelled kit.
+        if re.search(r'\b(?:SO[- ]?DIMM|SODIMM|laptop|notebook|CAMM|Optane|DDR[- ]?T|persistent memory)\b',text,re.I):
             return False
         if re.search(r'\b(?:processor|motherboard|mainboard)\b',text,re.I):
             return False
@@ -1481,6 +1495,29 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
         return tier_order(values,role,tier or definition.get('tier'),preferred,
             definition.get('use') or definition.get('segment') or '',
             (performance_baselines or {}).get(role))
+    unpinned_choices=choices
+    def choices(role,chosen):
+        # An authored build may pin the exact catalogue listing for a role
+        # (``pins``: role -> listing id). A pin is the owner's explicit pick,
+        # so it replaces the ranking and authored-spec filters, but only
+        # while that listing is still an eligible candidate in the pool;
+        # otherwise the normal ranking applies and the cell reports the gap.
+        pin=(definition.get('pins') or {}).get(role)
+        # A saved case selection outranks the authored default pin, and a pin
+        # is only honoured while the listing has a current supplier and a
+        # landed price, so stale or sold-out evidence cannot be pinned past.
+        if role=='case' and preferred_case_variant_id is not None:
+            pin=None
+        if pin is not None:
+            from app.services.playbook_selection import _has_current_supplier,_landed_cost
+            pinned=[row for row in pools[role] if str(row.get('listing_id'))==str(pin)
+                and _has_current_supplier(row) and _landed_cost(row) is not None]
+            if pinned:
+                row=deepcopy(sorted(pinned,key=lambda row:_candidate_key(row,''))[0])
+                row['_selection_trace']={'status':'authored_pin','role':role,'tier':tier or definition.get('tier'),
+                    'rule':'authored build pins this catalogue listing; it is used while the listing is an eligible candidate'}
+                return [row]
+        return unpinned_choices(role,chosen)
     chosen={};blockers=[]
     from app.services.playbook_selection import _has_current_supplier
     roles=required_parts(definition)

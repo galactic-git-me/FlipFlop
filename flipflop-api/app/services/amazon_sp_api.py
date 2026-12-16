@@ -233,25 +233,7 @@ class AmazonSPAPI:
         }
         if page_token:
             params["pageToken"] = page_token
-        for attempt in range(3):
-            try:
-                response = await self._request("GET", "/catalog/2022-04-01/items", params=params)
-                break
-            except httpx.TransportError:
-                if attempt == 2:
-                    raise AmazonSPAPIError(
-                        "Amazon Catalog Items request failed after transient connection retries.",
-                        status_code=503,
-                    ) from None
-                await asyncio.sleep(1.0 * (attempt + 1))
-            except AmazonSPAPIError as error:
-                if error.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
-                    raise
-                if error.status_code == 429 and error.retry_after_seconds is not None:
-                    delay = error.retry_after_seconds
-                else:
-                    delay = min(error.retry_after_seconds or (1.0 * (attempt + 1)), 8.0)
-                await asyncio.sleep(max(0.0, delay))
+        response = await self._request("GET", "/catalog/2022-04-01/items", params=params)
         payload = _json(response) or {}
         return payload if isinstance(payload, dict) else {}
 
@@ -285,7 +267,10 @@ class AmazonSPAPI:
                         json=request_body,
                     )
                 except httpx.TransportError:
-                    cooldown = max(_competitive_summary_interval_seconds, min(2 ** attempt, 8.0))
+                    cooldown = max(
+                        _competitive_summary_interval_seconds,
+                        min(2 ** attempt, 8.0),
+                    )
                     _competitive_summary_next_request_at = max(
                         _competitive_summary_next_request_at,
                         time.monotonic() + cooldown,
@@ -299,7 +284,7 @@ class AmazonSPAPI:
                 except AmazonSPAPIError as error:
                     if error.rate_limit_per_second:
                         _competitive_summary_interval_seconds = 1 / error.rate_limit_per_second
-                    if error.status_code not in {429, 500, 502, 503, 504}:
+                    if error.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
                         raise
                     retry_delay = error.retry_after_seconds or min(2 ** attempt, 8.0)
                     cooldown = max(_competitive_summary_interval_seconds, retry_delay)
@@ -307,8 +292,6 @@ class AmazonSPAPI:
                         _competitive_summary_next_request_at,
                         time.monotonic() + cooldown,
                     )
-                    if attempt == 2:
-                        raise
                     continue
 
                 try:

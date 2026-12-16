@@ -572,6 +572,8 @@ def test_playbook_rebuild_is_queued_as_a_background_job(monkeypatch):
 @pytest.mark.asyncio
 async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(monkeypatch):
     class Result:
+        def mappings(self): return self
+        def one(self): return {'pending':0,'processing':0}
         def scalars(self): return self
         def all(self): return []
         def mappings(self): return self
@@ -597,6 +599,7 @@ async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(
     refresh.side_effect=lambda *_args,**_kwargs: events.append(('rebuild',None)) or {
         'cells':24,'complete_hardware':13,'ready_for_approval':0,'offers':[{'published':False}]}
     monkeypatch.setattr(playbook_service,'refresh_playbooks',refresh)
+    monkeypatch.setattr(playbook_service,'PLAYBOOK_SCRAPE_QUIET_SECONDS',0)
 
     result=await playbook_service.run_playbook_rebuild(17,progress=lambda _phase:None)
 

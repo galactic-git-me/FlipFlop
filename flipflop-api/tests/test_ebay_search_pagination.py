@@ -51,7 +51,7 @@ async def test_explicit_offset_does_not_change_when_page_limit_shrinks() -> None
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_is_not_reported_as_successful_empty_page() -> None:
+async def test_rate_limited_ebay_search_is_not_reported_as_empty_success() -> None:
     from app.services.ebay_browse import EbayRateLimitedError
 
     with patch(

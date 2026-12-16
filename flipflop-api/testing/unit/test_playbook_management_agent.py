@@ -34,6 +34,9 @@ class _Session:
     async def __aexit__(self, *_args):
         return False
 
+    async def commit(self):
+        return None
+
 
 @pytest.mark.asyncio
 async def test_fresh_duplicate_refresh_does_not_settle_the_triggering_event(monkeypatch):
@@ -45,9 +48,10 @@ async def test_fresh_duplicate_refresh_does_not_settle_the_triggering_event(monk
         idempotency_key="source-key-1",
     )
     monkeypatch.setattr(autonomous_agent_handoffs, "AsyncSessionLocal", _Session)
-    monkeypatch.setattr(
-        autonomous_agent_handoffs, "pending_agent_events", AsyncMock(return_value=[event]),
-    )
+    async def pending(_db, *, event_types, **_kwargs):
+        return [event] if "playbook_refresh_requested" in event_types else []
+
+    monkeypatch.setattr(autonomous_agent_handoffs, "pending_agent_events", pending)
     process = AsyncMock(side_effect=PlaybookRefreshInProgress("active"))
     monkeypatch.setattr(autonomous_agent_handoffs, "process_playbook_event", process)
     settle = AsyncMock()
@@ -119,7 +123,7 @@ async def test_completed_handoff_is_marked_complete_and_not_redispatched(monkeyp
 
     await autonomous_agent_handoffs.process_playbook_event(event)
 
-    assert autonomous_agent_handoffs.mark_agent_event.await_args_list == [
+    assert [(call.args[1:], call.kwargs) for call in autonomous_agent_handoffs.mark_agent_event.await_args_list] == [
         ((completion.event_id,), {"status": "completed"}),
         ((event.event_id,), {"status": "completed"}),
     ]
@@ -168,7 +172,7 @@ async def test_demand_and_price_triggers_share_one_auditable_refresh(monkeypatch
     assert batch_event.payload["demand_event_ids"] == ["demand-event-1"]
     assert batch_event.payload["price_event_ids"] == ["price-event-1"]
     assert set(batch_event.evidence_refs) == {event.event_id for event in events}
-    assert settle.await_args_list == [
+    assert [(call.args[1:], call.kwargs) for call in settle.await_args_list] == [
         ((completion.event_id,), {"status": "completed"}),
         (("demand-event-1",), {"status": "completed"}),
         (("price-event-1",), {"status": "completed"}),

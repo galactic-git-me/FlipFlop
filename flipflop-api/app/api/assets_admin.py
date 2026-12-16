@@ -41,6 +41,7 @@ from app.services.component_family_classifier import KNOWN_FAMILY_BUCKETS
 from app.services.media_sync import sync_to_public_media
 from app.services.meshy_generation import build_prompt, generate_multi_image_asset, poll_multi_image_asset
 from app.services.curated_media_pipeline import MediaPipelineError, select_component_photo
+from app.services.glb_files import glb_file_available
 from app.services.catalogue_photo_inventory import catalogue_generation_queue, catalogue_photo_inventory
 from app.services.shared_variant_assets import component_slot_type, component_slot_types
 from app.services.component_media_identity import media_members, media_key, media_family, media_asset_filter, group_media_inventory, family_label
@@ -223,14 +224,7 @@ def _case_status_to_asset_status(case_status: str) -> str:
 
 
 def _serialize(a: Component3DAsset, source_video_refs: list[dict] | None = None) -> dict:
-    model_file_available = False
-    if a.glb_ref:
-        parsed_glb_ref = urlparse(a.glb_ref)
-        if parsed_glb_ref.scheme in {"http", "https"} and parsed_glb_ref.path.startswith("/api/3d-media/"):
-            media_name = Path(parsed_glb_ref.path).name
-            model_file_available = bool(media_name and (_DEV_MEDIA_ROOT / media_name).is_file())
-        elif parsed_glb_ref.scheme in {"http", "https"}:
-            model_file_available = True
+    model_file_available = glb_file_available(a.glb_ref, _DEV_MEDIA_ROOT)
 
     return {
         "id": a.id,

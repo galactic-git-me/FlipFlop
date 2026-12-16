@@ -3,7 +3,7 @@ name: Clean up merged branch worktree
 on:
   pull_request:
     types: [closed]
-    branches: [main]
+    branches: [dev, main]
 
 permissions:
   contents: read

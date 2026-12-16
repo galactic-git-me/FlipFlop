@@ -69,6 +69,12 @@ from app.gem_radar.schemas import (
     ScanQueuedResponse,
     ScanRunHistorySubmitRequest,
     ScanRunHistoryOut,
+    ScanPairOutcomeIn,
+    ScanSweepCoveragePair,
+    ScanSweepCoverageResponse,
+    ScanSweepOutcomeBatchIn,
+    ScanSweepStartRequest,
+    ScanSweepStartResponse,
     ScoredListing,
     SellerIntelligence,
     ExtractedListing,
@@ -474,7 +480,23 @@ async def pipeline_status_endpoint(
     Sourcing Dashboard's pipeline diagram. Ephemeral, in-memory (see
     app/gem_radar/pipeline_status.py); resets on API restart."""
     environment = _runtime_environment()
-    snapshot = await pipeline_status.snapshot(db, environment=environment)
+    from app.config import get_settings
+
+    live_items = await SubmissionQueueService.get_live_items(db, limit=500)
+    active_search_ids = {row.search_id for row in live_items}
+    external_worker_mode = get_settings().external_gem_radar_worker_enabled
+    # In external-worker mode this API process cannot receive queue-completion
+    # updates. Its in-memory scan states therefore become stale and grow across
+    # sweeps; calculating whole-run prices/scores from them on every dashboard
+    # poll made /pipeline-status take several seconds under load. Use only the
+    # durable active-queue projection in that mode, and scope the in-process
+    # projection to search terms that still have live submissions otherwise.
+    snapshot_search_ids = set() if external_worker_mode else active_search_ids
+    snapshot = await pipeline_status.snapshot(
+        db,
+        environment=environment,
+        search_ids=snapshot_search_ids,
+    )
     # The queue worker runs in a separate process, so it cannot update the
     # API process's ephemeral pipeline_status object.  Keep the original
     # response shape/card rendering, but hydrate activeScans from the shared
@@ -485,7 +507,7 @@ async def pipeline_status_endpoint(
     # the authoritative progress source in that case as well.
     active_scans = snapshot.get("activeScans") or []
     active_totals = snapshot.get("totalsAcrossActive") or {}
-    needs_durable_hydration = (
+    needs_durable_hydration = external_worker_mode or (
         not active_scans
         or int(active_totals.get("ingestedCount") or 0) == 0
     )
@@ -494,9 +516,6 @@ async def pipeline_status_endpoint(
         from app.gem_radar.cpk_market import MIN_LISTINGS_FOR_SETTLED_PRICE
         from datetime import datetime
 
-        live_items = await SubmissionQueueService.get_live_items(
-            db, limit=500
-        )
         # search_id is the configured search-term identity. One extension
         # sweep can submit pages with query text that differs only in generated
         # exclusions, so grouping by (search_id, query) created duplicate
@@ -3365,6 +3384,197 @@ async def get_scan_schedule_status(db: AsyncSession = Depends(get_db), _: None =
     }
 
 
+@router.post("/scan-sweeps", response_model=ScanSweepStartResponse, status_code=201)
+async def register_scan_sweep(
+    payload: ScanSweepStartRequest,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> ScanSweepStartResponse:
+    """Persist the exact task matrix produced by the extension's live queue."""
+    from app.models.gem_radar_scan_sweep import GemRadarScanSweep
+
+    existing = await db.get(GemRadarScanSweep, payload.sweep_id)
+    pairs = [pair.model_dump(mode="json") for pair in payload.planned_pairs]
+    if existing is not None:
+        if (
+            existing.environment != payload.environment
+            or existing.run_by != payload.run_by
+            or existing.planned_pairs != pairs
+        ):
+            raise HTTPException(status_code=409, detail="Sweep id was already registered with a different plan")
+        return ScanSweepStartResponse(
+            sweep_id=existing.id,
+            planned_pair_count=len(existing.planned_pairs),
+            already_registered=True,
+        )
+
+    row = GemRadarScanSweep(
+        id=payload.sweep_id,
+        environment=payload.environment,
+        run_by=payload.run_by,
+        extension_version=payload.extension_version,
+        planned_pairs=pairs,
+        started_at=payload.started_at if payload.started_at.tzinfo else payload.started_at.replace(tzinfo=timezone.utc),
+    )
+    db.add(row)
+    await db.commit()
+    return ScanSweepStartResponse(sweep_id=row.id, planned_pair_count=len(pairs))
+
+
+async def _store_scan_pair_outcomes(
+    db: AsyncSession,
+    sweep_id: str,
+    outcomes: list[ScanPairOutcomeIn],
+) -> int:
+    from fastapi import HTTPException
+    from app.models.gem_radar_scan_sweep import GemRadarScanPairOutcome, GemRadarScanSweep
+
+    sweep = await db.get(GemRadarScanSweep, sweep_id)
+    if sweep is None:
+        raise HTTPException(status_code=404, detail="Scan sweep manifest was not found")
+    planned_keys = {
+        (pair["search_id"], pair["marketplace"], pair.get("condition") or "")
+        for pair in sweep.planned_pairs
+    }
+    stored_count = 0
+    for outcome in outcomes:
+        condition = outcome.condition or ""
+        key = (outcome.search_id, outcome.marketplace, condition)
+        if key not in planned_keys:
+            raise HTTPException(status_code=422, detail="Outcome does not match a planned scan task")
+        values = {
+            "search_run_id": outcome.search_run_id,
+            "outcome": outcome.outcome,
+            "listing_count": outcome.listing_count,
+            "api_accepted_count": outcome.api_accepted_count,
+            "api_rejected_count": outcome.api_rejected_count,
+            "dropped_count": outcome.dropped_count,
+            "api_submission_status": outcome.api_submission_status,
+            "error_message": outcome.error_message,
+            "completed_at": outcome.completed_at if outcome.completed_at.tzinfo else outcome.completed_at.replace(tzinfo=timezone.utc),
+        }
+        existing_result = await db.execute(
+            select(GemRadarScanPairOutcome).where(
+                GemRadarScanPairOutcome.sweep_id == sweep_id,
+                GemRadarScanPairOutcome.search_id == outcome.search_id,
+                GemRadarScanPairOutcome.marketplace == outcome.marketplace,
+                GemRadarScanPairOutcome.condition == condition,
+            )
+        )
+        existing = existing_result.scalar_one_or_none()
+        if existing is None:
+            db.add(GemRadarScanPairOutcome(
+                sweep_id=sweep_id,
+                search_id=outcome.search_id,
+                marketplace=outcome.marketplace,
+                condition=condition,
+                **values,
+            ))
+        else:
+            for key, value in values.items():
+                setattr(existing, key, value)
+        stored_count += 1
+
+    if stored_count:
+        await db.flush()
+        await db.commit()
+    return stored_count
+
+
+@router.post("/scan-sweeps/{sweep_id}/outcomes", status_code=202)
+async def submit_scan_sweep_outcomes(
+    sweep_id: str,
+    payload: ScanSweepOutcomeBatchIn,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> dict[str, int | str]:
+    stored = await _store_scan_pair_outcomes(db, sweep_id, payload.outcomes)
+    return {"sweepId": sweep_id, "storedCount": stored}
+
+
+@router.post("/scan-sweeps/{sweep_id}/complete", status_code=200)
+async def complete_scan_sweep(
+    sweep_id: str,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> dict[str, str | bool]:
+    from app.models.gem_radar_scan_sweep import GemRadarScanSweep
+
+    sweep = await db.get(GemRadarScanSweep, sweep_id)
+    if sweep is None:
+        raise HTTPException(status_code=404, detail="Scan sweep manifest was not found")
+    sweep.completed_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"sweepId": sweep_id, "completed": True}
+
+
+@router.get("/scan-sweeps/{sweep_id}/coverage", response_model=ScanSweepCoverageResponse)
+async def get_scan_sweep_coverage(
+    sweep_id: str,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+) -> ScanSweepCoverageResponse:
+    from app.models.gem_radar_scan_sweep import GemRadarScanPairOutcome, GemRadarScanSweep
+
+    sweep = await db.get(GemRadarScanSweep, sweep_id)
+    if sweep is None:
+        raise HTTPException(status_code=404, detail="Scan sweep manifest was not found")
+    rows = (
+        await db.execute(select(GemRadarScanPairOutcome).where(GemRadarScanPairOutcome.sweep_id == sweep_id))
+    ).scalars().all()
+    by_key = {(row.search_id, row.marketplace, row.condition): row for row in rows}
+    pairs: list[ScanSweepCoveragePair] = []
+    for planned in sweep.planned_pairs:
+        search_id = planned["search_id"]
+        marketplace = planned["marketplace"]
+        condition = planned.get("condition")
+        outcome = by_key.get((search_id, marketplace, condition or ""))
+        pairs.append(ScanSweepCoveragePair(
+            search_id=search_id,
+            label=planned["label"],
+            marketplace=marketplace,
+            condition=condition,
+            outcome=outcome.outcome if outcome else None,
+            listing_count=outcome.listing_count if outcome else 0,
+            api_accepted_count=outcome.api_accepted_count if outcome else 0,
+            api_rejected_count=outcome.api_rejected_count if outcome else 0,
+            dropped_count=outcome.dropped_count if outcome else 0,
+            api_submission_status=outcome.api_submission_status if outcome else None,
+            search_run_id=outcome.search_run_id if outcome else None,
+            error_message=outcome.error_message if outcome else None,
+            completed_at=outcome.completed_at if outcome else None,
+        ))
+
+    reported = list(rows)
+    by_outcome = {name: sum(row.outcome == name for row in reported) for name in ("SUCCESS", "PARTIAL", "FAILED", "BLOCKED")}
+    pending_count = max(0, len(pairs) - len(reported))
+
+    def api_accepted(pair: ScanSweepCoveragePair) -> bool:
+        if pair.outcome != "SUCCESS" or pair.api_rejected_count or pair.dropped_count:
+            return False
+        if pair.listing_count == 0:
+            return pair.api_submission_status == "not_required" and pair.api_accepted_count == 0
+        return pair.api_submission_status == "accepted" and pair.api_accepted_count == pair.listing_count
+
+    return ScanSweepCoverageResponse(
+        sweep_id=sweep.id,
+        environment=sweep.environment,
+        run_by=sweep.run_by,
+        extension_version=sweep.extension_version,
+        started_at=sweep.started_at,
+        completed_at=sweep.completed_at,
+        planned_pair_count=len(pairs),
+        reported_pair_count=len(reported),
+        successful_pair_count=sum(api_accepted(pair) for pair in pairs),
+        partial_pair_count=by_outcome["PARTIAL"],
+        failed_pair_count=by_outcome["FAILED"],
+        blocked_pair_count=by_outcome["BLOCKED"],
+        pending_pair_count=pending_count,
+        api_acceptance_complete=bool(pairs) and pending_count == 0 and all(api_accepted(pair) for pair in pairs),
+        pairs=pairs,
+    )
+
+
 @router.post("/scan-run-history", response_model=ScanRunHistoryOut, status_code=201)
 async def record_scan_run_history(
     payload: ScanRunHistorySubmitRequest,
@@ -3387,6 +3597,8 @@ async def record_scan_run_history(
     )
     db.add(row)
     await db.flush()
+    if payload.sweep_id and payload.pair_outcome:
+        await _store_scan_pair_outcomes(db, payload.sweep_id, [payload.pair_outcome])
     await db.refresh(row)
     return ScanRunHistoryOut.model_validate(row, from_attributes=True)
 
@@ -4126,6 +4338,8 @@ class QueueStatusResponse(BaseModel):
     processing: int
     completed: int
     failed: int
+    oldest_pending_seconds: float | None = None
+    oldest_processing_seconds: float | None = None
 
 class QueueItemResponse(BaseModel):
     id: int
