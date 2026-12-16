@@ -27,7 +27,7 @@ from app.models.app_settings import AppSettings
 from app.services.curated_build_policy import definitions
 from app.services.commercial_readiness import fingerprint, source_preview, source_preview_many
 from app.services.commercial_pilot_policy import APPROVED_TIER_FLOORS
-from app.services.commercial_pilot_policy import DELIVERY_CEILINGS, BUILD_WORKING_DAYS, COURIER_WORKING_DAYS
+from app.services.commercial_pilot_policy import DELIVERY_CEILINGS, BUILD_WORKING_DAYS, COURIER_WORKING_DAYS, SUPPLIER_ARRIVAL_WINDOW
 from app.services.studio_fit import engineering_specs, evaluate_playbook_fit as evaluate_fit
 
 from app.services.playbook_mvp import mvp_enabled, mvp_mode, prepare_candidates, publication_limit_reason, commercial_revision_payload
@@ -1656,7 +1656,7 @@ def component_delivery_eligibility(part, policy):
     explicit=(isinstance(captured_days,int) and not isinstance(captured_days,bool)
         and captured_days>=0
         and source.get('delivery_estimate_source') in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES)
-    limits={'fast_track':1,'standard':5,'flexible':None}
+    limits={**SUPPLIER_ARRIVAL_WINDOW,'flexible':None}
     return {mode:bool(current and mode in limits and (limits[mode] is None
         or explicit and days is not None and 0<=days<=limits[mode]))
         for mode in policy.modes}

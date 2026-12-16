@@ -686,3 +686,13 @@ def test_every_authored_pin_names_a_known_role():
     roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','cooling','psu','case'}
     for build in definitions()['builds']:
         assert set(build.get('pins',{}))<=roles, build['id']
+
+
+def test_fast_track_eligibility_accepts_a_two_day_explicit_arrival_estimate():
+    from types import SimpleNamespace
+    from app.services.playbook_service import component_delivery_eligibility
+    part = {'source_observation': {'fresh': True, 'active_listing': True, 'stock_status': 'available',
+        'delivery_working_days': 2, 'delivery_estimate_source': 'retailer_page_displayed_estimate'}}
+    policy = SimpleNamespace(modes={'fast_track': None, 'standard': None, 'flexible': None})
+    result = component_delivery_eligibility(part, policy)
+    assert result['fast_track'] and result['standard'] and result['flexible']
