@@ -27,6 +27,9 @@ const labels: Record<string, string> = {
   DRAFT_CREATED: "Ready for approval", FAILED: "Failed", TIMED_OUT: "Polling timed out", CANCELED: "Cancelled",
 };
 
+// The queue endpoint can take 20s+ while several models are generating, so allow for it.
+const MODEL_QUEUE_TIMEOUT_MS = 60000;
+
 export default function MeshyGenerationQueue({ refreshKey }: { refreshKey: number }) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,7 +47,7 @@ export default function MeshyGenerationQueue({ refreshKey }: { refreshKey: numbe
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      const response = await fetch("/api/assets-3d/catalogue/generation-queue", { cache: "no-store", signal: AbortSignal.timeout(20000) });
+      const response = await fetch("/api/assets-3d/catalogue/generation-queue", { cache: "no-store", signal: AbortSignal.timeout(MODEL_QUEUE_TIMEOUT_MS) });
       const rows = await response.json();
       if (!response.ok || !Array.isArray(rows)) throw new Error(rows.detail || "Could not refresh the model queue");
       const unique = new Map<string, QueueItem>();
