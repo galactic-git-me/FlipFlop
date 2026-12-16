@@ -194,6 +194,7 @@ async def amazon_item_details(
 async def amazon_search(
     query: str = Query(..., min_length=1, max_length=200),
     page_token: str | None = Query(default=None, max_length=4000),
+    candidate_limit: int = Query(default=20, ge=1, le=20),
     _: None = Depends(require_operator),
 ):
     """Capture Amazon catalog matches and new consumer offer prices via SP-API."""
@@ -201,7 +202,7 @@ async def amazon_search(
     from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
 
     try:
-        return await search_amazon_catalog_with_offers(AmazonSPAPI(), query, page_token=page_token)
+        return await search_amazon_catalog_with_offers(AmazonSPAPI(), query, page_token=page_token, candidate_limit=candidate_limit)
     except AmazonSPAPIError as error:
         # Keep the failure actionable without returning Amazon's raw response,
         # headers, request IDs, or token-exchange material.
@@ -1499,7 +1500,11 @@ async def get_scored_listings_latest_run(
     elif category:
         statement = statement.where(GemRadarScoredListing.category == category.lower())
     if classification and classification != "all":
-        statement = statement.where(GemRadarScoredListing.classification == classification)
+        classifications = [value.strip() for value in classification.split(",") if value.strip()]
+        if len(classifications) > 1:
+            statement = statement.where(GemRadarScoredListing.classification.in_(classifications))
+        elif classifications:
+            statement = statement.where(GemRadarScoredListing.classification == classifications[0])
     condition = func.lower(func.coalesce(GemRadarScoredListing.condition, ""))
     if stock_lane == "new":
         statement = statement.where(condition == "new")
@@ -2858,20 +2863,30 @@ async def _gem_spotlight_platform_builds(db: AsyncSession, pools: dict, platform
         gems = {category: None for category in pools}
         if chosen:
             for category, item in zip(("motherboard", "cpu", "ram", "gpu", "case"), chosen):
-                gems[category] = item
+                gems[category] = {**item, "compatibility_status": "reviewed"}
         else:
             # Show individually verified matches even when the active pool is
             # too sparse to produce a complete platform-compatible set.
             board = next((item for item in ordered["motherboard"]
                 if reviewed(item, "socket") == socket and reviewed(item, "ram_type") and reviewed(item, "form_factor")), None)
-            gems["motherboard"] = board
+            gems["motherboard"] = {**board, "compatibility_status": "reviewed"} if board else None
             if board:
-                gems["cpu"] = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
-                gems["ram"] = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+                cpu = next((item for item in ordered["cpu"] if reviewed(item, "socket") == socket), None)
+                ram = next((item for item in ordered["ram"] if reviewed(item, "ram_type") == reviewed(board, "ram_type")), None)
+                gems["cpu"] = {**cpu, "compatibility_status": "reviewed"} if cpu else None
+                gems["ram"] = {**ram, "compatibility_status": "reviewed"} if ram else None
                 if isinstance(reviewed(board, "gpu_interfaces"), list) and any(
                     "pcie" in str(value).casefold() for value in reviewed(board, "gpu_interfaces")):
-                    gems["gpu"] = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"), None)
-                gems["case"] = next((item for item in ordered["case"] if supports_board(board, item)), None)
+                    gpu = next((item for item in ordered["gpu"] if reviewed(item, "gpu_interface") == "pcie"), None)
+                    gems["gpu"] = {**gpu, "compatibility_status": "reviewed"} if gpu else None
+                component_case = next((item for item in ordered["case"] if supports_board(board, item)), None)
+                gems["case"] = {**component_case, "compatibility_status": "reviewed"} if component_case else None
+            # Missing engineering evidence should not erase real Gem listings
+            # from the sourcing view. Keep the best remaining candidate visible
+            # and label its fit as unverified in the concept UI.
+            for category in ("motherboard", "cpu", "ram", "gpu", "case"):
+                if gems[category] is None and ordered[category]:
+                    gems[category] = {**ordered[category][0], "compatibility_status": "unverified"}
         for category in ("cooler", "ssd", "psu"):
             gems[category] = orderings[objective][category][0] if orderings[objective][category] else None
         priced = [item for item in gems.values() if item]
@@ -4917,6 +4932,7 @@ async def ebay_search(
     query: str = Query(..., description="eBay search query"),
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     limit: int = Query(100, ge=1, le=200, description="Results per page"),
+    offset: int | None = Query(default=None, ge=0, description="Explicit result offset; use when page size varies"),
     _: None = Depends(require_operator),
 ) -> dict:
     """Search eBay via the backend to bypass CORS restrictions in the extension.
@@ -4929,10 +4945,10 @@ async def ebay_search(
     from datetime import datetime, timezone
 
     try:
-        offset = (page - 1) * limit
-        log.info("ebay_search.searching", query=query, page=page, offset=offset, limit=limit)
+        result_offset = offset if offset is not None else (page - 1) * limit
+        log.info("ebay_search.searching", query=query, page=page, offset=result_offset, limit=limit)
         try:
-            listings = await search_active_listings(query, min_price=0, limit=limit, offset=offset)
+            listings = await search_active_listings(query, min_price=0, limit=limit, offset=result_offset)
         except EbayRateLimitedError as exc:
             log.warning(
                 "ebay_search.rate_limited",

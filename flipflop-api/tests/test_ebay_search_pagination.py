@@ -30,6 +30,27 @@ async def test_short_normalized_ebay_page_still_has_next_page() -> None:
 
 
 @pytest.mark.asyncio
+async def test_explicit_offset_does_not_change_when_page_limit_shrinks() -> None:
+    """The extension's budget-limited page size must not rewind eBay pagination."""
+    listing = {
+        "url": "https://www.ebay.co.uk/itm/123",
+        "title": "AMD Ryzen Processor",
+        "condition": "Used",
+        "price": 100.0,
+        "image_url": None,
+    }
+
+    with patch(
+        "app.services.ebay_browse.search_active_listings",
+        new=AsyncMock(return_value=[listing]),
+    ) as search:
+        result = await ebay_search(query="AMD CPU", page=6, limit=2, offset=502, _=None)
+
+    search.assert_awaited_once_with("AMD CPU", min_price=0, limit=2, offset=502)
+    assert result["count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_rate_limited_ebay_search_is_not_reported_as_empty_success() -> None:
     from app.services.ebay_browse import EbayRateLimitedError
 

@@ -609,6 +609,7 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
             return await response.json();
           } catch (error) {
             console.warn(`Pipeline refresh failed: ${path}`, error);
+            if (path === "/api/gem-radar/pipeline-status") setStatusLoaded(true);
             return null;
           }
         };
@@ -840,9 +841,13 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
     };
 
     if (!enabled) return;
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 5000); // Avoid competing with active ingestion.
-    return () => clearInterval(interval);
+    let timer: number | undefined;
+    const poll = async () => {
+      await fetchStatus();
+      if (enabled) timer = window.setTimeout(() => void poll(), 30_000);
+    };
+    void poll();
+    return () => { if (timer !== undefined) clearTimeout(timer); };
   }, [displayedScans.length, enabled, queueStatus]);
 
   useEffect(() => {
@@ -3191,7 +3196,7 @@ function SourcingPageInner() {
       // Allow headroom for active sweeps; the in-flight guard prevents overlap.
       const fetchCritical = async <T,>(url: string): Promise<T | null> => {
         try {
-          const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(url.includes("scored-listings-latest-run") ? 30_000 : 15_000) });
+          const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           // The timeout also covers the body. Parse inside this request's
           // catch so a slow listing body cannot discard a successful queue read.
@@ -3277,7 +3282,10 @@ function SourcingPageInner() {
         }
       } catch (error) {
         console.warn("Error fetching component gem summary:", error);
-        if (active) setComponentGemsRetrying(true);
+        if (active) {
+          setComponentGemsLoading(false);
+          setComponentGemsRetrying(true);
+        }
       }
       if (!active) return;
       const delay = succeeded ? 60_000 : retryDelay;
@@ -3309,7 +3317,13 @@ function SourcingPageInner() {
         }
       } catch (error) {
         console.warn("Market snapshot refresh failed; retaining the last snapshot:", error);
-        if (active) setMarketSnapshotRetrying(true);
+        if (active) {
+          setMarketSnapshotRetrying(true);
+          setMarketSnapshot((current) => current ?? {
+            ingestedCount: 0, superGemCount: 0, gemCount: 0,
+            avgSuperGemScore: 0, avgGemScore: 0, binPricesCount: 0, soldPricesCount: 0,
+          });
+        }
       }
       if (!active) return;
       const delay = succeeded ? 120_000 : retryDelay;
