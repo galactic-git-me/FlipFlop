@@ -100,7 +100,7 @@ def manufacturer_facts(role,title,product_identifier=None):
                 'wifi':True,'bluetooth':True}  # "Wi-Fi 5", "Bluetooth v5.0"
     # Generic PCIe card sold with Wi-Fi 6 and Bluetooth 5.4 stated in the product
     # title; the retailer page is the only source (no manufacturer spec page).
-    if role=='wireless_adapter' and str(product_identifier or '').upper()=='B0GQGJZWSQ':
+    if role=='wireless_adapter' and re.search(r'\bugreen\b.*\bpcie\s+wi[ -]?fi\s+card\b.*\bbluetooth\s*5\.4\b',text):
         return {'source_url':'https://www.amazon.co.uk/dp/B0GQGJZWSQ','wifi':True,'bluetooth':True,
                 'form_factor':'pcie'}
     if role=='motherboard' and re.search(r'\bprime\s+x870[ -]p\b',text) and not re.search(r'\bwifi\b|\bwi[ -]?fi\b',text):
