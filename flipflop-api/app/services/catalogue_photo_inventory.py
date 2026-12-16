@@ -141,7 +141,7 @@ async def catalogue_photo_inventory(db: AsyncSession, selected_ids: list[int] | 
             "custom_for_builds": False,
             "automatic_media_preparation_enabled": get_settings().app_env == "dev",
             "asset_media_review": aliases[0].asset_media_review,
-            "asset": {"id": asset.id, "status": asset.status.value, "review_decision": asset.review_decision, "is_active": asset.is_active, "glb_ref": asset.glb_ref, "model_file_available": glb_file_available(asset.glb_ref), "review_batch_id": asset.review_batch_id} if asset else None,
+            "asset": {"id": asset.id, "version": asset.version, "status": asset.status.value, "review_decision": asset.review_decision, "is_active": asset.is_active, "glb_ref": asset.glb_ref, "model_file_available": glb_file_available(asset.glb_ref), "review_batch_id": asset.review_batch_id} if asset else None,
         })
     from app.services.component_media_identity import group_media_inventory
     family_assets = (await db.execute(select(Component3DAsset).where(

@@ -50,7 +50,11 @@ def _best_asset(assets):
 
 def _shared_case_row(key, members):
     """One inventory row for a case product, however many listings supply it."""
-    asset = _best_asset([row["asset"] for row in members if row.get("asset")])
+    # Newest version first, the order the storefront and Playbook gate serve in,
+    # so the row an operator reviews is the model customers actually see.
+    newest_first = sorted((row["asset"] for row in members if row.get("asset")),
+        key=lambda a: (a.get("version") or 0, a.get("id") or 0), reverse=True)
+    asset = _best_asset(newest_first)
     owner = next((row for row in members if asset and row.get("asset") is asset),
         next((row for row in members if row.get("main_photo_approved")), members[0]))
     return {**owner, "media_scope": "product", "media_family_key": key,
