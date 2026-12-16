@@ -241,14 +241,14 @@ def test_draft_delivery_exposes_proposed_workshop_allowance_and_failed_fast_dead
     modes=estimate_delivery_products(parts,{'id':'TEST','tier':'Budget','components':{'gpu':'Integrated'}},
         SimpleNamespace(profit_strategy={}, pricing_model={}),settings)
     assert modes['fast_track']['recommended_price_gbp'] is None
-    assert modes['fast_track']['expected_delivery_working_days']==10
-    assert modes['fast_track']['maximum_delivery_working_days']==3
+    assert modes['fast_track']['expected_delivery_working_days']==9
+    assert modes['fast_track']['maximum_delivery_working_days']==7
     standard=modes['standard']
     assert standard['supplier_arrival_working_days']==7
     assert standard['workshop_working_days']==1
     assert standard['courier_working_days']==2
     assert standard['expected_delivery_working_days']==10
-    assert standard['maximum_delivery_working_days']==5
+    assert standard['maximum_delivery_working_days']==14
     assert standard['workshop_wait_working_days'] is None
     assert standard['timing_basis']=='proposed_from_delivery_target'
 

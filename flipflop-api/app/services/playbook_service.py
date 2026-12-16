@@ -27,7 +27,7 @@ from app.models.app_settings import AppSettings
 from app.services.curated_build_policy import definitions
 from app.services.commercial_readiness import fingerprint, source_preview, source_preview_many
 from app.services.commercial_pilot_policy import APPROVED_TIER_FLOORS
-from app.services.commercial_pilot_policy import DELIVERY_CEILINGS
+from app.services.commercial_pilot_policy import DELIVERY_CEILINGS, BUILD_WORKING_DAYS, COURIER_WORKING_DAYS
 from app.services.studio_fit import engineering_specs, evaluate_playbook_fit as evaluate_fit
 
 from app.services.playbook_mvp import mvp_enabled, mvp_mode, prepare_candidates, publication_limit_reason, commercial_revision_payload
@@ -1590,7 +1590,7 @@ def automatic_policy(parts, definition, parent, settings, *, definition_sha256_o
     modes={}
     for mode in MODES:
         configured_days=getattr(settings,{'fast_track':'speedy_curated_custom_days','standard':'standard_curated_custom_days','flexible':'flexible_curated_custom_days'}[mode],None)
-        target_days=(None if mode=='flexible' else min(configured_days,DELIVERY_CEILINGS[mode])
+        target_days=(None if mode=='flexible' else configured_days
             if isinstance(configured_days,int) and not isinstance(configured_days,bool) else None)
         if mode=='flexible':
             # Flexible is explicitly unpromised; its arrival estimate is internal
@@ -1605,7 +1605,7 @@ def automatic_policy(parts, definition, parent, settings, *, definition_sha256_o
             'minimum_margin_fraction':margin,
             'repricing_price_gbp':str((repricing_targets or {}).get(mode)) if (repricing_targets or {}).get(mode) is not None else None,
             'premium_gbp':str(getattr(settings,'speedy_delivery_price_gbp',0) if mode=='fast_track' else 0),
-            'workshop_working_days':1,'courier_working_days':2,
+            'workshop_working_days':BUILD_WORKING_DAYS,'courier_working_days':COURIER_WORKING_DAYS[mode],
             'maximum_delivery_working_days':None if mode=='flexible' else target_days}
     mappings={part['slot_id']:(part['variant_id'],f"variant:{part['variant_id']}") for role,part in parts.items() if role!='case'}
     case=parts.get('case') or {}
