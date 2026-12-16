@@ -14,10 +14,10 @@ _EXPLICIT_LISTING_ARRIVAL_ESTIMATES={'listing_estimate','retailer_page_displayed
     # classification does not grant customer distribution entitlement.
     'official_software_download','digital_delivery'}
 # Amazon shows its estimate for its default delivery address. Owner rule
-# (16 Dec 2026): it counts as an explicit arrival estimate only when it is
-# under two working days, i.e. next-day style Prime delivery.
+# (16 Dec 2026): it counts as an explicit arrival estimate when it fits the
+# Fast Track component window (1-2 working days).
 AMAZON_DEFAULT_DESTINATION_ESTIMATE='amazon_displayed_default_destination'
-AMAZON_ESTIMATE_MAX_WORKING_DAYS=1
+AMAZON_ESTIMATE_MAX_WORKING_DAYS=SUPPLIER_ARRIVAL_WINDOW['fast_track']
 
 
 _FALLBACK_ARRIVAL_ESTIMATES={'prime_default','next_day_retailer_default'}
