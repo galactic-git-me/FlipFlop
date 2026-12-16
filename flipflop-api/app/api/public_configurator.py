@@ -165,8 +165,7 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
         # that supplied their source photos, rather than a ``Case`` row. A
         # storefront case selection carries the ``case_catalogue`` ID, so only
         # bridge it through the listing's explicit case_catalogue_id link. If
-        # that link points to multiple distinct case models, leave it unresolved
-        # instead of silently choosing a different chassis.
+        # that link carries no approved model, the case is left unresolved.
         if exact is None and subject.subject_type == "case":
             linked_case_assets = (
                 await db.execute(
@@ -183,8 +182,12 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
                     )
                 )
             ).scalars().all()
-            if len(linked_case_assets) == 1 and linked_case_assets[0].glb_ref:
-                exact = linked_case_assets[0]
+            # Listings of one case_catalogue product share its model, so a link
+            # with several approved models means duplicates of the same chassis:
+            # serve the newest rather than showing nothing.
+            newest = max(linked_case_assets, key=lambda a: (a.version or 0, a.id), default=None)
+            if newest is not None and newest.glb_ref:
+                exact = newest
 
         if exact and exact.glb_ref:
             results.append(

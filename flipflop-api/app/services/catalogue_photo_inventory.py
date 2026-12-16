@@ -133,6 +133,7 @@ async def catalogue_photo_inventory(db: AsyncSession, selected_ids: list[int] | 
         result.append({
             "variant_id": aliases[0].id, "variant_ids": [alias.id for alias in aliases], "listing_id": listing_id,
             "title": listing.title, "category": category, "main_photo_url": photo,
+            "case_catalogue_id": listing.case_catalogue_id,
             "listing_image_urls": images,
             "range_reason": (listing.raw_specs or {}).get("curated_range"),
             "main_photo_approved": bool(photo and any((alias.asset_media_review or {}).get("main_photo_approved_url") == photo for alias in aliases)),
@@ -154,7 +155,7 @@ async def catalogue_photo_inventory(db: AsyncSession, selected_ids: list[int] | 
 async def catalogue_generation_queue(db: AsyncSession) -> list[dict]:
     """Return only generated catalogue jobs, without assembling photo/sales galleries."""
     rows = (await db.execute(
-        select(CatalogueVariant, Listing.title, Listing.id, PlaybookSlot.slot_type)
+        select(CatalogueVariant, Listing.title, Listing.id, PlaybookSlot.slot_type, Listing.case_catalogue_id)
         .join(Listing, Listing.id == CatalogueVariant.listing_id)
         .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
         .where(
@@ -167,7 +168,7 @@ async def catalogue_generation_queue(db: AsyncSession) -> list[dict]:
     if not rows:
         return []
 
-    variants = [variant for variant, _, _, _ in rows]
+    variants = [variant for variant, _, _, _, _ in rows]
     variant_ids = [variant.id for variant in variants]
     assets = (await db.execute(select(Component3DAsset).where(
         Component3DAsset.status != Component3DAssetStatus.REJECTED,
@@ -187,12 +188,12 @@ async def catalogue_generation_queue(db: AsyncSession) -> list[dict]:
 
     result: list[dict] = []
     seen: set[str] = set()
-    for variant, title, listing_id, slot_type in rows:
+    for variant, title, listing_id, slot_type, case_catalogue_id in rows:
         review = variant.asset_media_review or {}
         generation = review.get("generation") or {}
         if not generation.get("status"):
             continue
-        category, family_key = media_key(slot_type, title, listing_id)
+        category, family_key = media_key(slot_type, title, listing_id, case_catalogue_id)
         asset = variant_assets.get(variant.id)
         if category != "case":
             asset = family_assets.get((category, family_key)) or asset
