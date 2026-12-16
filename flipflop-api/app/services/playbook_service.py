@@ -692,7 +692,7 @@ def _supplier_snapshot_matches_current(proposed, current):
         old.scheme=='https' and new.scheme=='https' and old.hostname==new.hostname
         and old.hostname in {'amazon.co.uk','www.amazon.co.uk'}
         and old.path.rstrip('/')==new.path.rstrip('/'))
-    default_estimates={'vendor_default','prime_default','saved_vendor_default',
+    default_estimates={'vendor_default','prime_default','next_day_retailer_default','saved_vendor_default',
         'configured_vendor_default','owner_fallback'}
     old_default=proposed.get('delivery_estimate_source') in default_estimates
     new_default=current.get('delivery_estimate_source') in default_estimates
@@ -1651,11 +1651,10 @@ def component_delivery_eligibility(part, policy):
     source=_current_suggested_supplier_source(part) or part.get('source_observation') or {}
     current=source.get('fresh') and source.get('active_listing') and source.get('stock_status')=='available'
     days,estimate_source=_supplier_arrival_estimate(part,source)
-    from app.services.playbook_pace_sources import has_explicit_arrival
-    explicit=has_explicit_arrival(source)
+    from app.services.playbook_pace_sources import arrival_qualifies
     limits={**SUPPLIER_ARRIVAL_WINDOW,'flexible':None}
     return {mode:bool(current and mode in limits and (limits[mode] is None
-        or explicit and days is not None and 0<=days<=limits[mode]))
+        or arrival_qualifies(source,mode) and days is not None and 0<=days<=limits[mode]))
         for mode in policy.modes}
 
 
