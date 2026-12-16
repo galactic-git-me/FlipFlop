@@ -131,6 +131,7 @@ async def run_playbook_manager_cycle(event: Any):
 
 async def _run_locked_playbook_cycle(*, normalized, incoming, event_type, demand_fingerprint,
         job_id, now, skill_text, refresh_playbooks, AsyncSessionLocal, PlaybookRefreshRun, utcnow):
+    from app.schemas.autonomous_agents import AgentEvent
     async with AsyncSessionLocal() as db:
         await db.execute(text("SELECT pg_advisory_xact_lock(61311, 9)"))
         rebuild_has_priority = (await db.execute(text("""
