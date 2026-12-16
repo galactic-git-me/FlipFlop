@@ -48,7 +48,7 @@ RAM_MANUFACTURERS = {
     "teamgroup": ("TeamGroup", r"\bteam[\s-]*group\b|\bt[\s-]*force\b|\bt[\s-]*create\b"),
     "v_color": ("V-Color", r"\bv[\s-]?color\b"),
     "lexar": ("Lexar", r"\blexar\b"),
-    "patriot": ("Patriot", r"\bpatriot\b"),
+    "patriot": ("Patriot", r"\bpatriot\b|\bviper\b"),
     "adata": ("ADATA", r"\badata\b|\bxpg\b"),
     "silicon_power": ("Silicon Power", r"\bsilicon[\s-]+power\b"),
     "samsung": ("Samsung", r"\bsamsung\b"),
@@ -57,6 +57,14 @@ RAM_MANUFACTURERS = {
     "pny": ("PNY", r"\bpny\b"),
     "integral": ("Integral", r"\bintegral\b"),
     "netac": ("Netac", r"\bnetac\b"),
+    "klevv": ("KLEVV", r"\bklevv\b"),
+    "gigastone": ("Gigastone", r"\bgigastone\b"),
+    "timetec": ("Timetec", r"\btimetec\b"),
+    "owc": ("OWC", r"\bowc\b"),
+    "linkmore": ("LinkMore", r"\blinkmore\b"),
+    "mmoment": ("MMOMENT", r"\bmmoment\b"),
+    "puskill": ("PUSKILL", r"\bpuskill\b"),
+    "digiera": ("DIGIERA", r"\bdigiera\b"),
 }
 
 
@@ -127,6 +135,8 @@ def _classify_cooling(title: str) -> str | None:
         has_lcd = "lcd" in t
         if "360" in t:
             size = "360"
+        elif "420" in t:
+            size = "420"
         elif "280" in t:
             size = "280"
         elif "240" in t:
