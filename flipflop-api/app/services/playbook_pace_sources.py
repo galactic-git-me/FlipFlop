@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from sqlalchemy import select
 from app.services.commerce_pricing import FulfilmentMode
+from app.services.commercial_pilot_policy import SUPPLIER_ARRIVAL_WINDOW
 
 
 
@@ -174,9 +175,9 @@ async def component_pace_sources(parts,policy,db):
                 # Pace eligibility is listing-specific. Flexible carries no
                 # arrival cap or customer promise; the other modes require an
                 # explicit fresh listing ETA rather than a synthesized default.
-                if mode=='standard' and (days is None or days>5 or
+                if mode=='standard' and (days is None or days>SUPPLIER_ARRIVAL_WINDOW['standard'] or
                         source.get('delivery_estimate_source') not in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES):continue
-                if mode=='fast_track' and (days is None or days>1 or
+                if mode=='fast_track' and (days is None or days>SUPPLIER_ARRIVAL_WINDOW['fast_track'] or
                         source.get('delivery_estimate_source') not in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES):continue
                 eligible.append({k:source.get(k) for k in ('url','source','item_gbp','delivery_gbp','postage_verified',
                     'postage_assumption','delivery_working_days','delivery_estimate_source','observed_at','observation_id','fingerprint',
