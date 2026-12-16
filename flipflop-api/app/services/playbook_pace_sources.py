@@ -13,6 +13,21 @@ _EXPLICIT_LISTING_ARRIVAL_ESTIMATES={'listing_estimate','retailer_page_displayed
     # Official free software downloads are available immediately; this delivery
     # classification does not grant customer distribution entitlement.
     'official_software_download','digital_delivery'}
+# Amazon shows its estimate for its default delivery address. Owner rule
+# (16 Dec 2026): it counts as an explicit arrival estimate only when it is
+# under two working days, i.e. next-day style Prime delivery.
+AMAZON_DEFAULT_DESTINATION_ESTIMATE='amazon_displayed_default_destination'
+AMAZON_ESTIMATE_MAX_WORKING_DAYS=1
+
+
+def has_explicit_arrival(source):
+    """True when the source carries a trusted arrival estimate for its listing."""
+    days=source.get('delivery_working_days')
+    if isinstance(days,bool) or not isinstance(days,int) or days<0:
+        return False
+    estimate=source.get('delivery_estimate_source')
+    return estimate in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES or (
+        estimate==AMAZON_DEFAULT_DESTINATION_ESTIMATE and days<=AMAZON_ESTIMATE_MAX_WORKING_DAYS)
 
 
 def _arrival_precedence(source):
@@ -22,8 +37,7 @@ def _arrival_precedence(source):
     merging price and delivery facts from separate captures.
     """
     days=source.get('delivery_working_days')
-    explicit=(isinstance(days,int) and not isinstance(days,bool) and days>=0
-        and source.get('delivery_estimate_source') in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES)
+    explicit=has_explicit_arrival(source)
     try:
         observed=datetime.fromisoformat(str(source.get('observed_at') or '').replace('Z','+00:00'))
         if observed.tzinfo is None:
@@ -176,9 +190,9 @@ async def component_pace_sources(parts,policy,db):
                 # arrival cap or customer promise; the other modes require an
                 # explicit fresh listing ETA rather than a synthesized default.
                 if mode=='standard' and (days is None or days>SUPPLIER_ARRIVAL_WINDOW['standard'] or
-                        source.get('delivery_estimate_source') not in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES):continue
+                        not has_explicit_arrival(source)):continue
                 if mode=='fast_track' and (days is None or days>SUPPLIER_ARRIVAL_WINDOW['fast_track'] or
-                        source.get('delivery_estimate_source') not in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES):continue
+                        not has_explicit_arrival(source)):continue
                 eligible.append({k:source.get(k) for k in ('url','source','item_gbp','delivery_gbp','postage_verified',
                     'postage_assumption','delivery_working_days','delivery_estimate_source','observed_at','observation_id','fingerprint',
                     'listing_ends_at')})

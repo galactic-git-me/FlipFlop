@@ -44,10 +44,10 @@ class CustomerPaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(at_limit['standard'][0]['available'])
         self.assertFalse(over_limit['standard'][0]['available'])
 
-    async def test_fast_track_requires_one_day_or_less(self):
+    async def test_fast_track_requires_two_days_or_less(self):
         policy = CellCommercialPolicy.model_validate(policy_data())
-        at_limit = await component_pace_sources({'cpu': self.part(1)}, policy, self.db())
-        over_limit = await component_pace_sources({'cpu': self.part(2)}, policy, self.db())
+        at_limit = await component_pace_sources({'cpu': self.part(2)}, policy, self.db())
+        over_limit = await component_pace_sources({'cpu': self.part(3)}, policy, self.db())
         self.assertTrue(at_limit['fast_track'][0]['available'])
         self.assertFalse(over_limit['fast_track'][0]['available'])
 

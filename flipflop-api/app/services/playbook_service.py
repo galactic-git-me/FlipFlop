@@ -1651,11 +1651,8 @@ def component_delivery_eligibility(part, policy):
     source=_current_suggested_supplier_source(part) or part.get('source_observation') or {}
     current=source.get('fresh') and source.get('active_listing') and source.get('stock_status')=='available'
     days,estimate_source=_supplier_arrival_estimate(part,source)
-    captured_days=source.get('delivery_working_days')
-    from app.services.playbook_pace_sources import _EXPLICIT_LISTING_ARRIVAL_ESTIMATES
-    explicit=(isinstance(captured_days,int) and not isinstance(captured_days,bool)
-        and captured_days>=0
-        and source.get('delivery_estimate_source') in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES)
+    from app.services.playbook_pace_sources import has_explicit_arrival
+    explicit=has_explicit_arrival(source)
     limits={**SUPPLIER_ARRIVAL_WINDOW,'flexible':None}
     return {mode:bool(current and mode in limits and (limits[mode] is None
         or explicit and days is not None and 0<=days<=limits[mode]))
