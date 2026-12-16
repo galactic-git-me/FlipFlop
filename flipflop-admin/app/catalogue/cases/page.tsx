@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Plus, RefreshCw, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { CaseProductsTable } from "@/components/catalogue/CaseProductsTable";
 
 interface CaseItem {
   id: number;
@@ -28,6 +29,7 @@ export default function CaseCataloguePage() {
     is_transparent_panel: true, notes: "", images: "",
   });
   const [saving, setSaving] = useState(false);
+  const [view, setView] = useState<"products" | "manage">("products");
   const [filter, setFilter] = useState<"all" | "hidden" | "active">("all");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -103,9 +105,28 @@ export default function CaseCataloguePage() {
   };
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className={`p-6 mx-auto ${view === "products" ? "max-w-7xl" : "max-w-5xl"}`}>
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-bold">Case Catalogue</h1>
+        <div>
+          <h1 className="text-xl font-bold">Case Catalogue</h1>
+          <p className="text-xs text-muted-foreground mt-1">
+            One record per case. Best sellers come first, every supplier listing of a case shares its photos and 3D model.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button size="sm" variant={view === "products" ? "primary" : "outline"} onClick={() => setView("products")}>
+            Products &amp; 3D
+          </Button>
+          <Button size="sm" variant={view === "manage" ? "primary" : "outline"} onClick={() => setView("manage")}>
+            Manage catalogue
+          </Button>
+        </div>
+      </div>
+
+      {view === "products" && <CaseProductsTable />}
+
+      {view === "manage" && (<>
+      <div className="flex justify-end mb-4">
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={load} disabled={loading}>
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -240,6 +261,7 @@ export default function CaseCataloguePage() {
           No cases yet — add the first one above.
         </p>
       )}
+      </>)}
     </div>
   );
 }

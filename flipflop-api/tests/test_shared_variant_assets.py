@@ -108,3 +108,17 @@ async def test_unlinked_case_keeps_exact_photo_matching():
     models = await final_assets_by_variant(_SharedCaseDatabase([asset], aliases), [own, other])
 
     assert models == {1: asset}
+
+
+@pytest.mark.asyncio
+async def test_admin_view_can_show_a_hidden_variants_existing_model_but_public_cannot():
+    asset = _case_asset(92, subject_id=1)
+    aliases = [(1, 11, "Some Case", "case", False, 993)]
+    hidden = SimpleNamespace(id=1, status="hidden", asset_media_review={})
+
+    public = await final_assets_by_variant(_SharedCaseDatabase([asset], aliases), [hidden], allow_pending_review=True)
+    admin = await final_assets_by_variant(
+        _SharedCaseDatabase([asset], aliases), [hidden], allow_pending_review=True, include_hidden=True)
+
+    assert public == {}
+    assert admin == {1: asset}

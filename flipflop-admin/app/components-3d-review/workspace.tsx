@@ -810,7 +810,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   const [fanDetectionBusy, setFanDetectionBusy] = useState(false);
   const [fanSaveBusy, setFanSaveBusy] = useState(false);
   const [fanEditorMessage, setFanEditorMessage] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"meshy_draft" | "all">("all");
+  const [filter, setFilter] = useState<"meshy_draft" | "no_model" | "all">("all");
   const [batch, setBatch] = useState<ReviewBatch | null>(null);
   const [reviewNotes, setReviewNotes] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1045,7 +1045,10 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     } finally { setActionBusy(false); setQueueProgress(null); }
   };
 
-  const filteredAssets = filter === "meshy_draft" ? assets.filter(a => a.status === "meshy_draft") : assets;
+  const missingModelCount = assets.filter(a => a.status === "missing").length;
+  const filteredAssets = filter === "meshy_draft"
+    ? assets.filter(a => a.status === "meshy_draft")
+    : filter === "no_model" ? assets.filter(a => a.status === "missing") : assets;
   useEffect(() => {
     if (!selectedAsset || loadedAssetId !== selectedAsset.id) return;
     const index = filteredAssets.findIndex(asset => asset.id === selectedAsset.id);
@@ -1508,6 +1511,12 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
               className={filter === "meshy_draft" ? "px-2 py-1 rounded text-xs font-semibold bg-orange-600/30 text-orange-300 border border-orange-500/50" : "px-2 py-1 rounded text-xs font-semibold bg-slate-700/30 text-slate-400 border border-slate-600/50"}
             >
               Review ({draftCount})
+            </button>
+            <button
+              onClick={() => setFilter("no_model")}
+              className={filter === "no_model" ? "px-2 py-1 rounded text-xs font-semibold bg-cyan-600/30 text-cyan-300 border border-cyan-500/50" : "px-2 py-1 rounded text-xs font-semibold bg-slate-700/30 text-slate-400 border border-slate-600/50"}
+            >
+              No model ({missingModelCount})
             </button>
             <button
               onClick={() => setFilter("all")}

@@ -48,6 +48,17 @@ def _best_asset(assets):
             next((a for a in assets if a.get("glb_ref")), assets[0] if assets else None)))
 
 
+def _photo_source(owner, members):
+    """The member whose photo the shared row shows: approved and usable first,
+    so an owner chosen for its model but lacking photos cannot hide a sibling's."""
+    def usable(row):
+        return bool(row.get("main_photo_url") or row.get("listing_image_urls"))
+    if owner.get("main_photo_approved") and usable(owner):
+        return owner
+    return next((row for row in members if row.get("main_photo_approved") and usable(row)),
+        owner if usable(owner) else next((row for row in members if usable(row)), owner))
+
+
 def _shared_case_row(key, members):
     """One inventory row for a case product, however many listings supply it."""
     # Newest version first, the order the storefront and Playbook gate serve in,
@@ -57,7 +68,11 @@ def _shared_case_row(key, members):
     asset = _best_asset(newest_first)
     owner = next((row for row in members if asset and row.get("asset") is asset),
         next((row for row in members if row.get("main_photo_approved")), members[0]))
-    return {**owner, "media_scope": "product", "media_family_key": key,
+    photos = _photo_source(owner, members)
+    galleries = list(dict.fromkeys(url for row in (photos, *members) for url in (row.get("listing_image_urls") or [])))
+    return {**owner, "main_photo_url": photos.get("main_photo_url"),
+        "main_photo_approved": photos.get("main_photo_approved"), "listing_image_urls": galleries,
+        "media_scope": "product", "media_family_key": key,
         "product_count": len({row["listing_id"] for row in members}),
         "variant_ids": list(dict.fromkeys(v for row in members for v in row["variant_ids"])),
         "member_listing_ids": list(dict.fromkeys(row["listing_id"] for row in members)),

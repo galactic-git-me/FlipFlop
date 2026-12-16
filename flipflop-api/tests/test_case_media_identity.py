@@ -48,3 +48,17 @@ def test_inventory_row_shows_the_newest_model_that_storefront_serves():
 
     assert shared["asset"] is new
     assert shared["listing_id"] == 2
+
+
+def test_shared_row_keeps_every_listings_photos_when_the_model_owner_has_none():
+    asset = {"id": 5, "version": 1, "status": "final", "is_active": True, "model_file_available": True, "glb_ref": "/x.glb"}
+    owner = {**_row(1, 11, asset=asset), "main_photo_url": None, "listing_image_urls": [], "main_photo_approved": False}
+    sibling = {**_row(2, 12, approved=True), "main_photo_url": "https://x/b.jpg",
+               "listing_image_urls": ["https://x/b.jpg", "https://x/c.jpg"]}
+
+    shared = group_media_inventory([owner, sibling])[0]
+
+    assert shared["asset"] is asset
+    assert shared["main_photo_url"] == "https://x/b.jpg"
+    assert shared["main_photo_approved"] is True
+    assert shared["listing_image_urls"] == ["https://x/b.jpg", "https://x/c.jpg"]

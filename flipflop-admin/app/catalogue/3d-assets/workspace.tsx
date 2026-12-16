@@ -480,7 +480,7 @@ export default function Catalogue3DAssetsWorkspace({ variantIds, onReview }: Wor
           <p className="mt-1 max-w-3xl text-sm text-slate-400">Each exact product appears once, even when it is used in several Playbook cells. Listing photos and videos are included automatically.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!variantIds && <Link href="/cases-3d-priority" className="rounded-lg border border-white/15 px-4 py-2 text-sm hover:border-cyan-400/50">Case 3D sourcing</Link>}
+          {!variantIds && <Link href="/catalogue/cases" className="rounded-lg border border-white/15 px-4 py-2 text-sm hover:border-cyan-400/50">Case products</Link>}
           <Link href={`/components-3d-review?${catalogue}Only=1&returnTo=${encodeURIComponent(`/catalogue/3d-assets?catalogue=${catalogue}`)}`} className="rounded-lg border border-white/15 px-4 py-2 text-sm hover:border-cyan-400/50">Open 3D review queue</Link>
         </div>
       </div>
