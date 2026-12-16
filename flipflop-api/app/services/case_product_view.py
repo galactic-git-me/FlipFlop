@@ -86,7 +86,8 @@ async def build_case_products(db: AsyncSession, scope: str = "available") -> lis
         select(CaseCatalogue).where(CaseCatalogue.id.in_(list(variants_by_product))))).scalars()}
 
     all_variants = [v for vs in variants_by_product.values() for v in vs]
-    shared_final = await final_assets_by_variant(db, all_variants, allow_pending_review=True)
+    shared_final = await final_assets_by_variant(
+        db, all_variants, allow_pending_review=True, include_hidden=scope == "all")
     drafts = (await db.execute(
         select(Component3DAsset, CatalogueVariant.id)
         .join(CatalogueVariant, Component3DAsset.subject_id == CatalogueVariant.id)
