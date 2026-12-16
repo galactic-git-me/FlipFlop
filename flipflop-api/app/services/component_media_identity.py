@@ -23,8 +23,12 @@ def media_family(category, title):
     return None if category == "case" or category.startswith("os") else classify_family(category, title)
 
 
-def media_key(category, title, listing_id):
+def media_key(category, title, listing_id, case_catalogue_id=None):
     category = "storage" if category == "storage_secondary" else category
+    if category == "case" and case_catalogue_id is not None:
+        # Every supplier listing of one case product shares its photos and model
+        # through the case_catalogue row, instead of one model per listing.
+        return category, f"case_catalogue_{case_catalogue_id}"
     if category in {"case", "wireless_adapter"}:
         # Wireless adapters have meaningfully different shapes (PCIe cards,
         # USB dongles, external antenna bases). Keep their approved media and
@@ -38,21 +42,46 @@ def family_label(key):
     return FAMILY_LABELS.get(key, key.replace("_", " ").capitalize())
 
 
+def _best_asset(assets):
+    return next((a for a in assets if a.get("is_active") and a.get("status") == "final" and a.get("model_file_available", True)),
+        next((a for a in assets if a.get("model_file_available")),
+            next((a for a in assets if a.get("glb_ref")), assets[0] if assets else None)))
+
+
+def _shared_case_row(key, members):
+    """One inventory row for a case product, however many listings supply it."""
+    # Newest version first, the order the storefront and Playbook gate serve in,
+    # so the row an operator reviews is the model customers actually see.
+    newest_first = sorted((row["asset"] for row in members if row.get("asset")),
+        key=lambda a: (a.get("version") or 0, a.get("id") or 0), reverse=True)
+    asset = _best_asset(newest_first)
+    owner = next((row for row in members if asset and row.get("asset") is asset),
+        next((row for row in members if row.get("main_photo_approved")), members[0]))
+    return {**owner, "media_scope": "product", "media_family_key": key,
+        "product_count": len({row["listing_id"] for row in members}),
+        "variant_ids": list(dict.fromkeys(v for row in members for v in row["variant_ids"])),
+        "member_listing_ids": list(dict.fromkeys(row["listing_id"] for row in members)),
+        "asset": asset}
+
+
 def group_media_inventory(rows, family_assets=()):
     groups = {}
     for row in rows:
         if row["category"].startswith("os"):
             continue
-        groups.setdefault(media_key(row["category"], row["title"], row["listing_id"]), []).append(row)
+        groups.setdefault(media_key(row["category"], row["title"], row["listing_id"], row.get("case_catalogue_id")), []).append(row)
     result = []
     for (category, key), members in groups.items():
         if category == "case":
-            result.extend({**row, "media_scope": "product", "product_count": 1} for row in members)
+            if key.startswith("case_catalogue_"):
+                result.append(_shared_case_row(key, members))
+            else:
+                result.extend({**row, "media_scope": "product", "product_count": 1} for row in members)
             continue
         owner = next((row for row in members if (row.get("asset_media_review") or {}).get("media_family_key") == key), members[0])
         assets = [a for a in family_assets if a.get("category") == category and a.get("family_key") == key]
         assets.extend(row["asset"] for row in members if row.get("asset"))
-        asset = next((a for a in assets if a.get("is_active") and a.get("status") == "final" and a.get("model_file_available", True)), next((a for a in assets if a.get("model_file_available")), next((a for a in assets if a.get("glb_ref")), assets[0] if assets else None)))
+        asset = _best_asset(assets)
         display_title = owner["title"] if key == f"{category}_product_{owner['listing_id']}" else family_label(key)
         owner_review = owner.get("asset_media_review") or {}
         approval_scope_matches = owner_review.get("media_family_key") == key or (
@@ -72,7 +101,7 @@ def group_media_inventory(rows, family_assets=()):
 async def media_members(db, variant, *, lock=False):
     slot = await db.get(PlaybookSlot, variant.slot_id)
     listing = await db.get(Listing, variant.listing_id)
-    category, key = media_key(slot.slot_type, listing.title, listing.id)
+    category, key = media_key(slot.slot_type, listing.title, listing.id, listing.case_catalogue_id)
     if lock:
         number = zlib.crc32(f"{category}:{key}".encode()) & 0x7fffffff
         await db.execute(text("SELECT pg_advisory_xact_lock(61312, :key)"), {"key": number})
@@ -81,7 +110,7 @@ async def media_members(db, variant, *, lock=False):
         .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
         .where(PlaybookSlot.slot_type.in_(("storage", "storage_secondary") if category == "storage" else (category,)))
         .order_by(CatalogueVariant.id))).all()
-    members = [v for v, item, s in rows if media_key(s.slot_type, item.title, item.id) == (category, key)
+    members = [v for v, item, s in rows if media_key(s.slot_type, item.title, item.id, item.case_catalogue_id) == (category, key)
         and not (item.raw_specs or {}).get("catalogue_deleted")]
     if lock and members:
         members = list((await db.execute(select(CatalogueVariant).where(CatalogueVariant.id.in_([v.id for v in members]))
