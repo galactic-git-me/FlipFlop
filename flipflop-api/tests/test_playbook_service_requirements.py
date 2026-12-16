@@ -736,4 +736,4 @@ def test_ugreen_pcie_card_is_registered_as_wifi_and_bluetooth_adapter():
     from app.services.playbook_component_facts import manufacturer_facts
     facts = manufacturer_facts('wireless_adapter', 'UGREEN PCIe WiFi Card for PC, AX1800 Wi-Fi 6 with Bluetooth 5.4')
     assert facts['wifi'] is True and facts['bluetooth'] is True
-    assert manufacturer_facts('wireless_adapter', 'Generic USB WiFi dongle Bluetooth 5.0') is None
+    assert manufacturer_facts('wireless_adapter', 'Generic USB WiFi dongle Bluetooth 5.0') == {}
