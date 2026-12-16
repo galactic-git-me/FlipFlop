@@ -11,6 +11,7 @@ FAMILY_LABELS = {
     "cpu_intel": "Intel CPUs",
     "gpu_nvidia": "NVIDIA GPUs", "gpu_amd": "AMD Radeon GPUs", "gpu_intel": "Intel Arc GPUs",
     **{f"ram_{key}": f"{label} RAM" for key, (label, _) in RAM_MANUFACTURERS.items()},
+    "ram_generic": "Unbranded RAM",
     "storage_nvme_m2": "NVMe SSDs", "storage_sata_2_5": "SATA SSDs",
     **{f"motherboard_{key}": f"{label} motherboards" for key, (label, _) in MOTHERBOARD_MANUFACTURERS.items()},
     "psu_atx_standard": "ATX power supplies",

@@ -31,3 +31,11 @@ def test_420mm_aio_gets_its_own_radiator_family():
 def test_brand_only_titles_are_not_guessed():
     assert classify_family("cooling", "Thermalright") is None
     assert classify_family("gpu", "Gigabyte") is None
+
+
+def test_unbranded_ddr_kits_share_a_generic_family_but_ambiguous_titles_do_not():
+    from app.services.component_family_classifier import classify_family
+    assert classify_family("ram", "DDR4 RAM 32GB Kit (2x16GB) 2666MHz CL19 U-DIMM") == "ram_generic"
+    assert classify_family("ram", "Corsair Vengeance DDR5 32GB") == "ram_corsair"
+    assert classify_family("ram", "Corsair or Kingston DDR4 16GB") is None
+    assert classify_family("ram", "Desktop memory upgrade") is None
