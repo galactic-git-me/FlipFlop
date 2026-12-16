@@ -189,7 +189,7 @@ async def _run_locked_playbook_cycle(*, normalized, incoming, event_type, demand
                     run = await heartbeat_db.get(PlaybookRefreshRun, job_id)
                     if run is None or run.status != "running":
                         return
-                    run.heartbeat_at = _utcnow()
+                    run.heartbeat_at = utcnow()
                     await heartbeat_db.commit()
                 last_success = asyncio.get_running_loop().time()
             except asyncio.CancelledError:
@@ -249,7 +249,7 @@ async def _run_locked_playbook_cycle(*, normalized, incoming, event_type, demand
             run.status = "succeeded"
             run.phase = "Playbook policy refresh completed"
             run.heartbeat_at = utcnow()
-            run.completed_at = _utcnow()
+            run.completed_at = utcnow()
             run.result = run_result
             await db.commit()
         return AgentEvent(
