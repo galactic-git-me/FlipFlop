@@ -109,11 +109,11 @@ export default function CataloguePhotoApproval() {
   const categoryOf = (product: Product) => product.range_reason?.bucket || product.category;
   const missing = (product: Product) => !source(product) || broken.has(source(product));
   const scope = products;
-  const visible = scope.filter(product => (category === "all" || categoryOf(product) === category) && `${product.title} ${product.category}`.toLowerCase().includes(search.toLowerCase()) && (filter === "all" || (filter === "approved" ? isApproved(product) : filter === "missing" ? missing(product) : filter === "no_model" ? needsModel(product) : !isApproved(product))));
   // A model can be queued once its photo is approved, and only if none exists or is already being made.
   const needsModel = (product: Product) => isApproved(product) && !hasModelFile(product.asset)
     && product.automatic_media_preparation_enabled !== false
     && !ACTIVE_MODEL_JOBS.has(product.asset_media_review?.generation?.status || "");
+  const visible = scope.filter(product => (category === "all" || categoryOf(product) === category) && `${product.title} ${product.category}`.toLowerCase().includes(search.toLowerCase()) && (filter === "all" || (filter === "approved" ? isApproved(product) : filter === "missing" ? missing(product) : filter === "no_model" ? needsModel(product) : !isApproved(product))));
   const modelMode = filter === "no_model";
   const awaitingPhotoCount = scope.filter(product => !isApproved(product) && !missing(product)).length;
   const needsModelCount = scope.filter(needsModel).length;
