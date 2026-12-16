@@ -706,3 +706,15 @@ def test_amazon_default_destination_estimate_counts_only_when_under_two_working_
     assert not has_explicit_arrival({'delivery_working_days': 2, 'delivery_estimate_source': amazon})
     assert not has_explicit_arrival({'delivery_working_days': None, 'delivery_estimate_source': amazon})
     assert has_explicit_arrival({'delivery_working_days': 4, 'delivery_estimate_source': 'retailer_page_displayed_estimate'})
+
+
+def test_missing_evidence_reason_names_the_actual_gap():
+    from app.services.playbook_service import _missing_evidence_reason as why
+    base = {'active_listing': True, 'stock_status': 'available', 'fresh': True, 'condition': 'new',
+            'delivery_working_days': 2, 'delivery_estimate_source': 'amazon_displayed_default_destination'}
+    assert 'no supplier offer' in why({}, {}, 'standard')
+    assert 'not in stock' in why({}, {**base, 'stock_status': 'out_of_stock'}, 'standard')
+    assert 'older than 24 hours' in why({}, {**base, 'fresh': False}, 'standard')
+    assert 'used offer' in why({}, {**base, 'condition': 'used'}, 'standard')
+    assert 'no delivery estimate' in why({}, {**base, 'delivery_working_days': None}, 'standard')
+    assert 'not trusted for fast track' in why({}, base, 'fast_track')

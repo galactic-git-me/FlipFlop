@@ -1641,6 +1641,26 @@ def publication_delivery_policy(policy, offer):
     return policy.model_copy(update={'enabled_modes':enabled})
 
 
+def _missing_evidence_reason(part, source, mode):
+    """Say exactly which supplier fact is missing instead of a catch-all."""
+    if part.get('pace_source_missing'):
+        return 'no current supplier offer meets this pace'
+    if not source:
+        return 'no supplier offer captured'
+    if not source.get('active_listing'):
+        return 'listing is not active'
+    if source.get('stock_status')!='available':
+        return f"not in stock (status: {source.get('stock_status') or 'unknown'})"
+    if not source.get('fresh'):
+        return f"offer is older than 24 hours (last captured {source.get('observed_at') or 'never'})"
+    if source.get('condition') not in (None,'new'):
+        return f"only a {source.get('condition')} offer is available; a new one is preferred"
+    days=source.get('delivery_working_days')
+    if not isinstance(days,int) or isinstance(days,bool):
+        return 'no delivery estimate on the offer'
+    return f"arrival estimate ({source.get('delivery_estimate_source') or 'unlabelled'}) is not trusted for {mode.replace('_',' ')}"
+
+
 def component_delivery_eligibility(part, policy):
 
     # Use the same fresh, exact new supplier capture that will be promoted into
@@ -1865,7 +1885,7 @@ def estimate_delivery_products(parts, definition, parent, settings, *, pace_sour
                     f"{role} ({days} working-day arrival from {estimate}; the selected delivery option cannot meet its {commitment}-working-day total after build and courier)"
                 )
             else:
-                ineligible_details.append(f'{role} (fresh in-stock offer and arrival estimate required)')
+                ineligible_details.append(f'{role} ({_missing_evidence_reason(mode_parts[role],source,mode)})')
         postage_assumptions=[f"{part.get('role') or role}: £0.00 fallback" for role,part in mode_parts.items()
             if (part.get('supplier_postage_assumption')=='owner-approved-zero-fallback'
                 or (part.get('source_observation') or {}).get('postage_verified') is not True)]

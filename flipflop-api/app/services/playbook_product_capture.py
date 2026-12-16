@@ -1635,3 +1635,19 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             'queue_wait_seconds_max':round(metrics['queue_wait_seconds_max'],3)}
             for host,metrics in sorted(by_host.items())},
         'amazon_catalogue_attributes':amazon_catalogue,'published':False}
+
+
+EVIDENCE_CAPTURE_LIMIT = 250
+
+
+async def run_scheduled_evidence_capture():
+    """Re-capture every listing the Playbook relies on, ahead of the 24-hour freshness limit.
+
+    Independent of the proposal rebuild lock: it only advances captured facts and
+    never publishes or approves anything.
+    """
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as db:
+        result = await refresh_selected_product_facts(db, limit=EVIDENCE_CAPTURE_LIMIT, force=True)
+        await db.commit()
+    return {"ok": True, **{k: result.get(k) for k in ("attempted", "captured", "unresolved", "retained") if k in result}}
