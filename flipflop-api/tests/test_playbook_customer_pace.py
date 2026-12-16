@@ -51,13 +51,27 @@ class CustomerPaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(at_limit['fast_track'][0]['available'])
         self.assertFalse(over_limit['fast_track'][0]['available'])
 
-    async def test_prime_default_is_not_listing_specific_delivery_evidence(self):
-        part = self.part(1)
-        part['source_observation']['delivery_estimate_source'] = 'prime_default'
-        result = await component_pace_sources({'cpu': part}, CellCommercialPolicy.model_validate(policy_data()), self.db())
+    async def test_next_day_fallbacks_qualify_for_fast_track_but_plain_vendor_default_only_standard(self):
+        policy = CellCommercialPolicy.model_validate(policy_data())
+        for label in ('prime_default', 'next_day_retailer_default'):
+            part = self.part(1)
+            part['source_observation']['delivery_estimate_source'] = label
+            result = await component_pace_sources({'cpu': part}, policy, self.db())
+            self.assertTrue(result['fast_track'][0]['available'], label)
+            self.assertTrue(result['standard'][0]['available'], label)
+        part = self.part(3)
+        part['source_observation']['delivery_estimate_source'] = 'vendor_default'
+        result = await component_pace_sources({'cpu': part}, policy, self.db())
         self.assertFalse(result['fast_track'][0]['available'])
-        self.assertFalse(result['standard'][0]['available'])
+        self.assertTrue(result['standard'][0]['available'])
         self.assertTrue(result['flexible'][0]['available'])
+
+    def test_overclockers_scan_ebuyer_and_ccl_default_to_next_day(self):
+        from app.services.commerce_pricing import estimate_delivery_working_days
+        for vendor in ('overclockers', 'Scan', 'ebuyer', 'ccl'):
+            self.assertEqual(estimate_delivery_working_days(vendor, None), (1, 'next_day_retailer_default'))
+        self.assertEqual(estimate_delivery_working_days('newegg_uk', None), (3, 'vendor_default'))
+        self.assertEqual(estimate_delivery_working_days('overclockers', 2), (2, 'listing_estimate'))
 
     async def test_captured_retailer_eta_labels_are_accepted(self):
         policy = CellCommercialPolicy.model_validate(policy_data())

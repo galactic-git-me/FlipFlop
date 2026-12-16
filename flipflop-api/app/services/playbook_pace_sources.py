@@ -20,6 +20,10 @@ AMAZON_DEFAULT_DESTINATION_ESTIMATE='amazon_displayed_default_destination'
 AMAZON_ESTIMATE_MAX_WORKING_DAYS=1
 
 
+_FALLBACK_ARRIVAL_ESTIMATES={'prime_default','next_day_retailer_default'}
+_VENDOR_DEFAULT_ESTIMATES={'vendor_default','saved_vendor_default','configured_vendor_default'}
+
+
 def has_explicit_arrival(source):
     """True when the source carries a trusted arrival estimate for its listing."""
     days=source.get('delivery_working_days')
@@ -28,6 +32,22 @@ def has_explicit_arrival(source):
     estimate=source.get('delivery_estimate_source')
     return estimate in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES or (
         estimate==AMAZON_DEFAULT_DESTINATION_ESTIMATE and days<=AMAZON_ESTIMATE_MAX_WORKING_DAYS)
+
+
+def arrival_qualifies(source,mode):
+    """Is this source's arrival evidence good enough for the pace?
+
+    A listing-specific estimate is always best. Without one, retailers known to
+    offer next-day delivery (Amazon Prime, Overclockers, Scan, ...) may qualify
+    for any pace, and an ordinary vendor default (3 days) qualifies for
+    Standard only.
+    """
+    if mode=='flexible' or has_explicit_arrival(source):
+        return True
+    estimate=source.get('delivery_estimate_source')
+    if estimate in _FALLBACK_ARRIVAL_ESTIMATES:
+        return True
+    return mode=='standard' and estimate in _VENDOR_DEFAULT_ESTIMATES
 
 
 def _arrival_precedence(source):
@@ -190,9 +210,9 @@ async def component_pace_sources(parts,policy,db):
                 # arrival cap or customer promise; the other modes require an
                 # explicit fresh listing ETA rather than a synthesized default.
                 if mode=='standard' and (days is None or days>SUPPLIER_ARRIVAL_WINDOW['standard'] or
-                        not has_explicit_arrival(source)):continue
+                        not arrival_qualifies(source,mode)):continue
                 if mode=='fast_track' and (days is None or days>SUPPLIER_ARRIVAL_WINDOW['fast_track'] or
-                        not has_explicit_arrival(source)):continue
+                        not arrival_qualifies(source,mode)):continue
                 eligible.append({k:source.get(k) for k in ('url','source','item_gbp','delivery_gbp','postage_verified',
                     'postage_assumption','delivery_working_days','delivery_estimate_source','observed_at','observation_id','fingerprint',
                     'listing_ends_at')})

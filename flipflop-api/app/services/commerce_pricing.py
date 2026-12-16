@@ -136,6 +136,13 @@ def supplier_allowed(mode: FulfilmentMode, offer: SupplierOffer) -> bool:
     return True
 
 
+# Retailers that sell a next-working-day delivery option on in-stock parts. When
+# a listing carries no estimate of its own, they qualify for Fast Track on that
+# assumption. Owner rule, 16 Dec 2026; add a retailer here once it is confirmed.
+NEXT_DAY_RETAILERS = ("overclockers", "scan", "ebuyer", "ccl")
+NEXT_DAY_DEFAULT_SOURCE = "next_day_retailer_default"
+
+
 def estimate_delivery_working_days(
     supplier: str, observed_days: int | None, prime_eligible: bool | None = None,
 ) -> tuple[int, str]:
@@ -154,6 +161,8 @@ def estimate_delivery_working_days(
         return 1, "prime_default"
     if vendor.startswith("ebay") or vendor.startswith("vinted"):
         return 7, "vendor_default"
+    if vendor.startswith(NEXT_DAY_RETAILERS):
+        return 1, NEXT_DAY_DEFAULT_SOURCE
     return 3, "vendor_default"
 
 
