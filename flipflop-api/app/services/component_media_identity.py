@@ -52,7 +52,7 @@ def group_media_inventory(rows, family_assets=()):
         owner = next((row for row in members if (row.get("asset_media_review") or {}).get("media_family_key") == key), members[0])
         assets = [a for a in family_assets if a.get("category") == category and a.get("family_key") == key]
         assets.extend(row["asset"] for row in members if row.get("asset"))
-        asset = next((a for a in assets if a.get("is_active") and a.get("status") == "final"), next((a for a in assets if a.get("glb_ref")), assets[0] if assets else None))
+        asset = next((a for a in assets if a.get("is_active") and a.get("status") == "final" and a.get("model_file_available", True)), next((a for a in assets if a.get("model_file_available")), next((a for a in assets if a.get("glb_ref")), assets[0] if assets else None)))
         display_title = owner["title"] if key == f"{category}_product_{owner['listing_id']}" else family_label(key)
         owner_review = owner.get("asset_media_review") or {}
         approval_scope_matches = owner_review.get("media_family_key") == key or (
