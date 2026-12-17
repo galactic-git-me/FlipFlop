@@ -174,6 +174,36 @@ class ScanSubmitRequest(CamelModel):
     listings: list[ExtractedListing]
 
 
+class ScanPairOutcomeIn(CamelModel):
+    search_id: str = Field(min_length=1, max_length=255)
+    search_run_id: str | None = Field(default=None, max_length=255)
+    marketplace: str = Field(min_length=1, max_length=40)
+    condition: Literal["new", "used"] | None = None
+    outcome: Literal["SUCCESS", "PARTIAL", "FAILED", "BLOCKED"]
+    listing_count: int = Field(ge=0)
+    api_accepted_count: int = Field(ge=0)
+    api_rejected_count: int = Field(ge=0)
+    dropped_count: int = Field(ge=0)
+    api_submission_status: Literal["accepted", "not_required", "partial", "failed"]
+    error_message: str | None = Field(default=None, max_length=2000)
+    completed_at: datetime
+
+    @model_validator(mode="after")
+    def api_acceptance_matches_counts(self):
+        if self.api_submission_status == "not_required":
+            if self.listing_count != 0 or self.api_accepted_count != 0 or self.api_rejected_count != 0:
+                raise ValueError("not_required is only valid for a zero-listing scan")
+        elif self.listing_count == 0:
+            raise ValueError("zero-listing scans must use not_required API status")
+        if self.api_submission_status == "accepted" and (
+            self.api_accepted_count != self.listing_count
+            or self.api_rejected_count != 0
+            or self.dropped_count != 0
+        ):
+            raise ValueError("accepted status requires every extracted listing to be accepted")
+        return self
+
+
 class ScanRunHistorySubmitRequest(CamelModel):
     """One row of FlipFlopXtension's local scan-history CSV, mirrored to the
     backend so the admin Sourcing Dashboard can show it without reading a
@@ -184,6 +214,84 @@ class ScanRunHistorySubmitRequest(CamelModel):
     run_by: Literal["Manual", "Automatic"]
     duration_seconds: float
     occurred_at: datetime
+    sweep_id: str | None = Field(default=None, min_length=1, max_length=120)
+    pair_outcome: ScanPairOutcomeIn | None = None
+
+    @model_validator(mode="after")
+    def pair_outcome_requires_sweep(self):
+        if (self.sweep_id is None) != (self.pair_outcome is None):
+            raise ValueError("sweep_id and pair_outcome must be provided together")
+        return self
+
+
+class ScanSweepPlannedPair(CamelModel):
+    search_id: str = Field(min_length=1, max_length=255)
+    label: str = Field(min_length=1, max_length=400)
+    marketplace: str = Field(min_length=1, max_length=40)
+    condition: Literal["new", "used"] | None = None
+
+
+class ScanSweepStartRequest(CamelModel):
+    sweep_id: str = Field(min_length=1, max_length=120)
+    environment: Literal["DEV", "LIVE"]
+    run_by: Literal["Manual", "Automatic"]
+    extension_version: str | None = Field(default=None, max_length=80)
+    started_at: datetime
+    planned_pairs: list[ScanSweepPlannedPair] = Field(min_length=1, max_length=2500)
+
+    @model_validator(mode="after")
+    def planned_pairs_are_unique(self):
+        keys = [
+            (pair.search_id, pair.marketplace, pair.condition or "")
+            for pair in self.planned_pairs
+        ]
+        if len(keys) != len(set(keys)):
+            raise ValueError("planned_pairs must have unique search/marketplace/condition keys")
+        return self
+
+
+class ScanSweepOutcomeBatchIn(CamelModel):
+    outcomes: list[ScanPairOutcomeIn] = Field(min_length=1, max_length=2500)
+
+
+class ScanSweepStartResponse(CamelModel):
+    sweep_id: str
+    planned_pair_count: int
+    already_registered: bool = False
+
+
+class ScanSweepCoveragePair(CamelModel):
+    search_id: str
+    label: str
+    marketplace: str
+    condition: Literal["new", "used"] | None = None
+    outcome: Literal["SUCCESS", "PARTIAL", "FAILED", "BLOCKED"] | None = None
+    listing_count: int = 0
+    api_accepted_count: int = 0
+    api_rejected_count: int = 0
+    dropped_count: int = 0
+    api_submission_status: Literal["accepted", "not_required", "partial", "failed"] | None = None
+    search_run_id: str | None = None
+    error_message: str | None = None
+    completed_at: datetime | None = None
+
+
+class ScanSweepCoverageResponse(CamelModel):
+    sweep_id: str
+    environment: Literal["DEV", "LIVE"]
+    run_by: Literal["Manual", "Automatic"]
+    extension_version: str | None = None
+    started_at: datetime
+    completed_at: datetime | None = None
+    planned_pair_count: int
+    reported_pair_count: int
+    successful_pair_count: int
+    partial_pair_count: int
+    failed_pair_count: int
+    blocked_pair_count: int
+    pending_pair_count: int
+    api_acceptance_complete: bool
+    pairs: list[ScanSweepCoveragePair]
 
 
 class ScanRunHistoryOut(CamelModel):

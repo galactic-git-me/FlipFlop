@@ -63,9 +63,7 @@ must not silently exceed the customer's budget.
 
 #### Case sourcing funnel
 
-Start with the **top 30 cases by catalogue rank**. Freeze a ranked snapshot for
-the campaign so cases do not move between approval batches while marketplace
-rankings change. Preserve rank and all source evidence in the asset record.
+The earlier top-30 campaign is superseded for DEV publication by the 14 December 2026 target in [catalogue and Playbook policy](../../product/catalogues-playbooks-and-fulfilment.md): build a selectable range of at least 100 distinct active, eligible PC cases. Freeze each ranked sourcing snapshot per campaign so cases do not move between approval batches while marketplace rankings change. Preserve rank and all source evidence in the asset record.
 
 For every case, use this order and stop at the first commercially usable source:
 

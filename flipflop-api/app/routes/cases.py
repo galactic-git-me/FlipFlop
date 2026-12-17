@@ -15,6 +15,7 @@ from app.models.case import Case
 from app.models.catalogue import CaseCatalogue
 from app.models.listing import Listing
 from app.services.case_product_key import case_product_key
+from app.services.glb_files import glb_file_available
 from app.models.gem_radar_intelligence import PreferredComponent
 from app.services.media_sync import sync_to_public_media
 
@@ -344,6 +345,37 @@ def _priority_case_filter(source_site: str | None, frozen_exists: bool):
         # sort after frozen campaign rows below.
         return and_(without_model, or_(Case.priority_3d_rank.isnot(None), Case.source_site.ilike("%overclockers%")))
     return without_model
+
+
+async def _cases_with_real_models(db: AsyncSession) -> dict[int, str]:
+    """Map legacy case id -> served GLB for cases whose product has an approved model file.
+
+    ``cases.has_3d_model`` is never written by the current model pipeline, which
+    stores approved models as FINAL ``component_3d_assets`` on catalogue variants.
+    Match them by the shared case product key so this page reflects those models.
+    """
+    from sqlalchemy import text
+
+    rows = (await db.execute(text(
+        "select a.glb_ref, a.is_active, a.id, l.title, l.case_brand, l.case_model "
+        "from component_3d_assets a "
+        "join catalogue_variants v on v.id = a.subject_id and a.subject_type::text = 'VARIANT' "
+        "join listings l on l.id = v.listing_id "
+        "where a.status::text = 'FINAL' and a.glb_ref is not null "
+        "order by a.is_active desc, a.id desc"
+    ))).all()
+    model_by_key: dict[str, str] = {}
+    for row in rows:
+        if glb_file_available(row.glb_ref):
+            model_by_key.setdefault(case_product_key(row.title, row.case_brand, row.case_model), row.glb_ref)
+    if not model_by_key:
+        return {}
+    cases = (await db.execute(select(Case.id, Case.name, Case.brand, Case.model))).all()
+    return {
+        c.id: model_by_key[key]
+        for c in cases
+        if (key := case_product_key(c.name, c.brand, c.model)) in model_by_key
+    }
 
 
 class OverclockersGalleryCapture(BaseModel):
@@ -732,9 +764,10 @@ async def get_cases_priority_for_3d(
         raise HTTPException(status_code=400, detail="Invalid case page")
     frozen_exists = (await db.execute(select(func.count()).select_from(Case).where(Case.priority_3d_rank.isnot(None)))).scalar_one()
     priority_filter = _priority_case_filter(source_site, bool(frozen_exists))
+    modelled_ids = list(await _cases_with_real_models(db))
     result = await db.execute(
         select(Case)
-        .where(priority_filter, ~Case.name.ilike("%raspberry%"))
+        .where(priority_filter, ~Case.name.ilike("%raspberry%"), Case.id.notin_(modelled_ids))
         .order_by(
             Case.priority_3d_rank.asc().nullslast() if frozen_exists and source_site in (None, "Campaign") else Case.bestseller_rank.asc().nullslast(),
             sql_case((Case.source_site == "Amazon", 0), else_=1),  # Amazon prioritized
@@ -765,13 +798,10 @@ async def get_cases_with_3d_models(
     Get cases that have 3D models ready.
     Use for website/builder display.
     """
+    modelled = await _cases_with_real_models(db)
     result = await db.execute(
         select(Case)
-        .where(
-            and_(
-                Case.has_3d_model == True,
-            )
-        )
+        .where(or_(Case.has_3d_model == True, Case.id.in_(list(modelled))))  # noqa: E712
         .order_by(Case.bestseller_rank.asc().nullslast())
         .limit(limit)
     )
@@ -792,7 +822,7 @@ async def get_cases_with_3d_models(
             "sales_velocity": c.sales_velocity,
             "keywords": c.keywords or [],
             "form_factors": c.form_factors or [],
-            "model_3d_url": c.model_3d_url,
+            "model_3d_url": c.model_3d_url or modelled.get(c.id),
             "has_3d_model": True,
             "status": c.status,
             "sourcing_3d_evidence": c.sourcing_3d_evidence or {},

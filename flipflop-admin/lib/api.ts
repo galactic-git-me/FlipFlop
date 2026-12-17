@@ -2495,6 +2495,8 @@ export const api = {
         method: "PATCH",
       }),
     cases: () => request<unknown[]>("/catalogue/cases"),
+    caseProducts: (scope: "available" | "all" = "available") =>
+      request<unknown[]>(`/catalogue/case-products?scope=${scope}`),
     createCase: (data: Record<string, unknown>) =>
       request<unknown>("/catalogue/cases", {
         method: "POST",

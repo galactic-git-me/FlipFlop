@@ -46,12 +46,14 @@ def approved_model_photos(variant) -> list[str]:
 
 
 async def final_assets_by_variant(db, variants: list[CatalogueVariant], *,
-        allow_pending_review: bool = False) -> dict[int, Component3DAsset]:
+        allow_pending_review: bool = False, include_hidden: bool = False) -> dict[int, Component3DAsset]:
     """Return approved family models; cases retain exact listing/photo matching.
 
     Playbook proposal review may inspect a pending catalogue variant so it can
     verify its approved model before proposal approval activates that variant.
     Public catalogue callers keep the default active-only behavior.
+    ``include_hidden`` is for admin inventory views only: it lets a hidden
+    variant show the approved model it already has, without publishing it.
     """
     if not variants:
         return {}
@@ -71,12 +73,12 @@ async def final_assets_by_variant(db, variants: list[CatalogueVariant], *,
         if asset.subject_type == AssetSubjectType.VARIANT and asset.subject_id is not None
     }
     aliases = (await db.execute(select(CatalogueVariant.id, Listing.id, Listing.title,
-        PlaybookSlot.slot_type, Listing.raw_specs['catalogue_deleted'])
+        PlaybookSlot.slot_type, Listing.raw_specs['catalogue_deleted'], Listing.case_catalogue_id)
         .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
         .join(Listing, Listing.id == CatalogueVariant.listing_id)
         .where(CatalogueVariant.id.in_(identity_ids)))).all()
-    keys = {variant_id: media_key(category, title, listing_id)
-        for variant_id, listing_id, title, category, deleted in aliases if not deleted}
+    keys = {variant_id: media_key(category, title, listing_id, case_catalogue_id)
+        for variant_id, listing_id, title, category, deleted, case_catalogue_id in aliases if not deleted}
     by_key: dict[tuple[str, str], list[Component3DAsset]] = {}
     # Explicit family assets take precedence over retained legacy product assets.
     assets.sort(key=lambda a: a.subject_type != AssetSubjectType.CATEGORY_GENERIC)
@@ -87,12 +89,16 @@ async def final_assets_by_variant(db, variants: list[CatalogueVariant], *,
             by_key.setdefault(key, []).append(asset)
     result = {}
     allowed_statuses = {"active", "pending_review"} if allow_pending_review else {"active"}
+    if include_hidden:
+        allowed_statuses = allowed_statuses | {"pending_review", "hidden"}
     for variant in variants:
         key = keys.get(variant.id)
         if variant.status not in allowed_statuses or not key:
             continue
         candidates = by_key.get(key, [])
-        if key[0] == "case":
+        if key[0] == "case" and not key[1].startswith("case_catalogue_"):
+            # A case with no catalogue product keeps exact listing/photo matching.
+            # Listings of one case_catalogue product share that product's model.
             media = variant.asset_media_review or {}
             candidates = [a for a in candidates if media.get("status") in {"approved", "auto_included"}
                 and _model_images(variant) and a.source_image_refs == _model_images(variant)]

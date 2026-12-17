@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Plus, RefreshCw, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { CaseProductsTable } from "@/components/catalogue/CaseProductsTable";
 
 interface CaseItem {
   id: number;
@@ -28,6 +29,11 @@ export default function CaseCataloguePage() {
     is_transparent_panel: true, notes: "", images: "",
   });
   const [saving, setSaving] = useState(false);
+  const [view, setView] = useState<"products" | "manage">("products");
+  const [filter, setFilter] = useState<"all" | "hidden" | "active">("all");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,6 +54,40 @@ export default function CaseCataloguePage() {
     await load();
   };
 
+  const visible = cases.filter(c => filter === "all" || c.status === filter);
+  const hiddenVisible = visible.filter(c => c.status === "hidden");
+  const selectedHidden = cases.filter(c => selected.has(c.id) && c.status === "hidden");
+
+  const toggleSelected = (id: number) =>
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+
+  const selectAllHidden = () => setSelected(new Set(hiddenVisible.map(c => c.id)));
+
+  const showSelected = async () => {
+    if (selectedHidden.length === 0) return;
+    if (!window.confirm(`Show ${selectedHidden.length} hidden case(s)? They become active in the catalogue.`)) return;
+    setBulkBusy(true);
+    setBulkError(null);
+    const failed: number[] = [];
+    try {
+      for (let i = 0; i < selectedHidden.length; i += 8) {
+        const results = await Promise.allSettled(
+          selectedHidden.slice(i, i + 8).map(c => api.catalogue.updateCase(c.id, { status: "active" })),
+        );
+        results.forEach((r, j) => { if (r.status === "rejected") failed.push(selectedHidden[i + j].id); });
+      }
+      setSelected(new Set(failed));
+      if (failed.length) setBulkError(`${failed.length} case(s) failed to update and remain selected.`);
+    } finally {
+      setBulkBusy(false);
+      await load();
+    }
+  };
+
   const submitAdd = async () => {
     setSaving(true);
     try {
@@ -65,9 +105,28 @@ export default function CaseCataloguePage() {
   };
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className={`p-6 mx-auto ${view === "products" ? "max-w-7xl" : "max-w-5xl"}`}>
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-bold">Case Catalogue</h1>
+        <div>
+          <h1 className="text-xl font-bold">Case Catalogue</h1>
+          <p className="text-xs text-muted-foreground mt-1">
+            One record per case. Best sellers come first, every supplier listing of a case shares its photos and 3D model.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button size="sm" variant={view === "products" ? "primary" : "outline"} onClick={() => setView("products")}>
+            Products &amp; 3D
+          </Button>
+          <Button size="sm" variant={view === "manage" ? "primary" : "outline"} onClick={() => setView("manage")}>
+            Manage catalogue
+          </Button>
+        </div>
+      </div>
+
+      {view === "products" && <CaseProductsTable />}
+
+      {view === "manage" && (<>
+      <div className="flex justify-end mb-4">
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={load} disabled={loading}>
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -142,13 +201,42 @@ export default function CaseCataloguePage() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">
+        {(["all", "hidden", "active"] as const).map(f => (
+          <Button key={f} size="sm" variant={filter === f ? "primary" : "outline"} onClick={() => setFilter(f)}>
+            {f === "all" ? `All (${cases.length})` : `${f[0].toUpperCase()}${f.slice(1)} (${cases.filter(c => c.status === f).length})`}
+          </Button>
+        ))}
+        <span className="mx-2 text-muted-foreground">|</span>
+        <Button size="sm" variant="outline" onClick={selectAllHidden} disabled={hiddenVisible.length === 0 || bulkBusy}>
+          Select all hidden ({hiddenVisible.length})
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())} disabled={selected.size === 0 || bulkBusy}>
+          Clear
+        </Button>
+        <Button size="sm" onClick={showSelected} disabled={selectedHidden.length === 0 || bulkBusy}>
+          <Eye className="w-3 h-3 mr-1.5" />
+          {bulkBusy ? "Showing…" : `Show selected (${selectedHidden.length})`}
+        </Button>
+        {bulkError && <span role="alert" className="text-destructive">{bulkError}</span>}
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {cases.map(c => (
+        {visible.map(c => (
           <div key={c.id} className={`border rounded-lg p-3 bg-card ${c.status === "hidden" ? "opacity-50" : ""}`}>
             {c.images[0] && (
                
               <img src={c.images[0]} alt={c.name} className="w-full h-32 object-contain mb-2 rounded" />
             )}
+            <label className="flex items-center gap-2 mb-1 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={selected.has(c.id)}
+                onChange={() => toggleSelected(c.id)}
+                disabled={bulkBusy}
+              />
+              Select
+            </label>
             <p className="font-semibold text-sm truncate">{c.name}</p>
             <p className="text-xs text-muted-foreground">{c.brand} · {c.form_factor.toUpperCase()}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
@@ -173,6 +261,7 @@ export default function CaseCataloguePage() {
           No cases yet — add the first one above.
         </p>
       )}
+      </>)}
     </div>
   );
 }

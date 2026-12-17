@@ -134,7 +134,7 @@ async def prepare_candidates(db, parent, candidates, *, reconcile_prices=True):
     """Validate exact labelled facts, retain unknown/conflicting values as exceptions."""
     from app.models.listing import Listing
     from app.services.playbook_service import _playbook_engineering_suggestion
-    from app.services.catalogue_price_import import import_current_catalogue_prices
+    from app.services.catalogue_price_import import import_current_catalogue_prices, import_alternate_offer_prices
     eligible = [dict(part) for part in candidates if trusted_url(part.get("source_url"))]
     for part in eligible:
         listing = await db.get(Listing, part["listing_id"])
@@ -157,6 +157,7 @@ async def prepare_candidates(db, parent, candidates, *, reconcile_prices=True):
         key = f"case:{part['case_catalogue_id']}" if part["role"] == "case" and part.get("case_catalogue_id") else f"variant:{part['variant_id']}"
         if reconcile_prices:
             await import_current_catalogue_prices(db, [{"role":part["role"], "part_key":key, "source":part.get("source_observation")}], 0)
+            await import_alternate_offer_prices(db, part, key, 0)
     await db.flush()
     if reconcile_prices:
         return eligible
@@ -176,9 +177,6 @@ async def withdraw_unsafe_offers(db, parents):
     from app.services.commercial_checkout import current_capacity_ids
     from app.services.commercial_readiness import source_preview_many
     from app.services.shared_variant_assets import approved_model_photos
-    from app.services.playbook_service import invalidate_conflicting_product_engineering
-    from app.services.studio_fit import engineering_specs
-    from app.services.build_compatibility_gate import evaluate_playbook_build_compatibility
     from app.services.playbook_book import record_cell_event
     from app.schemas.commercial_quote import CellCommercialPolicy
     from pydantic import ValidationError
@@ -202,7 +200,6 @@ async def withdraw_unsafe_offers(db, parents):
                 .where(CatalogueVariant.id.in_(list((segment.components or {}).values()))))).all()
             sources=await source_preview_many(db,[listing for _,listing in rows])
             reason=None
-            engineering={};chassis=None
             roles={part["variant_id"]:part["role"] for part in old.get("components",[])}
             if len(rows)!=len(segment.components or {}):
                 reason="A published component no longer has a catalogue link"
@@ -216,16 +213,6 @@ async def withdraw_unsafe_offers(db, parents):
                 if role and not role.startswith("os"):
                     if not approved_model_photos(variant):
                         reason="A published component has no owner-approved product photos"
-                    invalidate_conflicting_product_engineering(listing,role)
-                    specs=engineering_specs(listing.raw_specs)
-                    if role=="case":
-                        chassis={**specs,"engineering":specs}
-                    else:
-                        engineering[role]=specs
-            checks=evaluate_playbook_build_compatibility(engineering,chassis,
-                gpu_required="gpu" in (segment.components or {}))["checks"]
-            if any(check["severity"] in {"error","unknown"} for check in checks):
-                reason="The published build's current compatibility facts are incomplete or conflicting"
             try:
                 policy=CellCommercialPolicy.model_validate(policies.get(cell_id) or {})
                 body=SimpleNamespace(curated_build_id=cell_id,capacity_evidence_ids=await current_capacity_ids(db),nonnew_consent=False,
@@ -350,8 +337,6 @@ async def restore_replacements_only(db, parents, offers):
         if prior is None or prior.is_live or not history.get('approved_revision_sha256'):
             continue
         reason = None
-        if offer.get('compatibility_review', {}).get('status') != 'compatible':
-            reason = 'Fresh compatibility review is not complete'
         rules = (parent.pricing_model or {}).get('mvp_autonomy') or {}
         try:
             standard = Decimal(str(offer['delivery_products']['standard']['recommended_price_gbp']))

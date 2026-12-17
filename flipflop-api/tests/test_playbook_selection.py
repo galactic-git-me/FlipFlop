@@ -94,7 +94,7 @@ def test_segment_topics_reflect_authored_workload_without_sku_claims():
     assert 'ai_builds' in segment_topics({'segment':'AI Workstation','use':'local LLM inference'})
 
 
-def test_bestseller_admission_requires_exact_asin_and_current_top_twenty_rank():
+def test_bestseller_admission_requires_exact_asin_and_current_range_membership():
     assert bestseller_candidate_allowed(asin='B000000001',linked_asin='b000000001',
         rank=20,rank_current=True,range_reason={'kind':'bestseller','bucket':'cpu','rank':20})
     assert not bestseller_candidate_allowed(asin='B000000001',linked_asin='B000000002',

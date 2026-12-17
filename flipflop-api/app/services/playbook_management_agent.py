@@ -23,6 +23,39 @@ class PlaybookRefreshInProgress(RuntimeError):
     """A duplicate handoff must remain unsettled while its refresh is active."""
 
 
+class _ManagerCycleLock:
+    """Hold a PostgreSQL session lock across one whole manager cycle."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.connection = None
+        self._connection_cm = None
+
+    async def __aenter__(self):
+        # A PostgreSQL session advisory lock belongs to one backend. Pin the
+        # checked-out connection for the entire manager cycle.
+        self._connection_cm = self.engine.connect()
+        self.connection = await self._connection_cm.__aenter__()
+        acquired = (await self.connection.execute(
+            text("SELECT pg_try_advisory_lock(61311, 11)"))).scalar_one()
+        await self.connection.commit()
+        if not acquired:
+            await self._connection_cm.__aexit__(None, None, None)
+            self.connection = None
+            self._connection_cm = None
+            raise PlaybookRefreshInProgress("Another Playbook manager cycle owns the global refresh lock.")
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        try:
+            await self.connection.execute(text("SELECT pg_advisory_unlock(61311, 11)"))
+            await self.connection.commit()
+        finally:
+            await self._connection_cm.__aexit__(exc_type, exc, traceback)
+            self.connection = None
+            self._connection_cm = None
+
+
 def _manager_run_is_fresh(run: Any, now: datetime) -> bool:
     if run.status not in {"queued", "running"}:
         return False
@@ -85,8 +118,32 @@ async def run_playbook_manager_cycle(event: Any):
     demand_fingerprint = _demand_fingerprint(incoming)
     job_id = str(uuid5(NAMESPACE_URL, f"flipflop:playbook-manager:{normalized.idempotency_key}"))
     now = _utcnow()
+    from app.database import engine
+    async with _ManagerCycleLock(engine):
+        return await _run_locked_playbook_cycle(
+            normalized=normalized, incoming=incoming, event_type=event_type,
+            demand_fingerprint=demand_fingerprint, job_id=job_id, now=now,
+            skill_text=skill_text, refresh_playbooks=refresh_playbooks,
+            AsyncSessionLocal=AsyncSessionLocal, PlaybookRefreshRun=PlaybookRefreshRun,
+            utcnow=_utcnow,
+        )
+
+
+async def _run_locked_playbook_cycle(*, normalized, incoming, event_type, demand_fingerprint,
+        job_id, now, skill_text, refresh_playbooks, AsyncSessionLocal, PlaybookRefreshRun, utcnow):
+    from app.schemas.autonomous_agents import AgentEvent
     async with AsyncSessionLocal() as db:
         await db.execute(text("SELECT pg_advisory_xact_lock(61311, 9)"))
+        rebuild_has_priority = (await db.execute(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM playbook_refresh_runs
+                WHERE mode = 'rebuild' AND status IN ('queued', 'running')
+            )
+        """))).scalar_one()
+        if rebuild_has_priority:
+            raise PlaybookRefreshInProgress(
+                "A proposal rebuild has priority; the source event remains unsettled."
+            )
         existing = await db.get(PlaybookRefreshRun, job_id)
         if existing and existing.status == "succeeded":
             prior = existing.result if isinstance(existing.result, dict) else {}
@@ -133,7 +190,7 @@ async def run_playbook_manager_cycle(event: Any):
                     run = await heartbeat_db.get(PlaybookRefreshRun, job_id)
                     if run is None or run.status != "running":
                         return
-                    run.heartbeat_at = _utcnow()
+                    run.heartbeat_at = utcnow()
                     await heartbeat_db.commit()
                 last_success = asyncio.get_running_loop().time()
             except asyncio.CancelledError:
@@ -192,8 +249,8 @@ async def run_playbook_manager_cycle(event: Any):
             run = await db.get(PlaybookRefreshRun, job_id)
             run.status = "succeeded"
             run.phase = "Playbook policy refresh completed"
-            run.heartbeat_at = _utcnow()
-            run.completed_at = _utcnow()
+            run.heartbeat_at = utcnow()
+            run.completed_at = utcnow()
             run.result = run_result
             await db.commit()
         return AgentEvent(
@@ -213,8 +270,8 @@ async def run_playbook_manager_cycle(event: Any):
             if run is not None:
                 run.status = "failed"
                 run.phase = "Playbook policy refresh failed"
-                run.heartbeat_at = _utcnow()
-                run.completed_at = _utcnow()
+                run.heartbeat_at = utcnow()
+                run.completed_at = utcnow()
                 run.error = f"{type(error).__name__}: {error}"
                 await db.commit()
         raise

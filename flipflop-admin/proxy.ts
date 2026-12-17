@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ADMIN_SESSION_COOKIE, verifyAdminToken } from "@/lib/admin-session";
+import {
+  DEV_AUTOLOGIN_COOKIE_OPTIONS,
+  isDevAutologinRequest,
+  mintDevAdminToken,
+  safeNextPath,
+} from "@/lib/dev-autologin";
 
 function clearLegacyAdminCookie(response: NextResponse): NextResponse {
   response.cookies.delete("admin_token");
@@ -28,8 +34,29 @@ export async function proxy(request: NextRequest) {
   // environment setting disable the admin session checks.
   const playwrightTestMode =
     process.env.PLAYWRIGHT_TEST === "1" && process.env.NODE_ENV !== "production";
-  const token = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
-  const session = token ? await verifyAdminToken(token) : null;
+  let token = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+  let session = token ? await verifyAdminToken(token) : null;
+
+  // Development convenience: a server opened directly as localhost, with the
+  // explicit ADMIN_DEV_AUTOLOGIN opt-in, signs itself in. See lib/dev-autologin.ts.
+  const devAutologin = isDevAutologinRequest(request);
+  let devToken: string | null = null;
+  if (devAutologin && !session) {
+    devToken = await mintDevAdminToken();
+    if (devToken) {
+      token = devToken;
+      session = await verifyAdminToken(devToken);
+    }
+  }
+  const finish = (response: NextResponse): NextResponse => {
+    clearLegacyAdminCookie(response);
+    if (devToken) response.cookies.set(ADMIN_SESSION_COOKIE, devToken, DEV_AUTOLOGIN_COOKIE_OPTIONS);
+    return response;
+  };
+  if (devAutologin && session && token && pathname === "/login") {
+    const target = safeNextPath(request.nextUrl.searchParams.get("next"));
+    return finish(NextResponse.redirect(new URL(target, request.url)));
+  }
 
   if (pathname.startsWith("/api/") || pathname.startsWith("/proxy-api/")) {
     const stateChanging = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
@@ -38,22 +65,22 @@ export async function proxy(request: NextRequest) {
       !playwrightTestMode &&
       request.headers.get("origin") !== expectedRequestOrigin(request)
     ) {
-      return clearLegacyAdminCookie(NextResponse.json(
+      return finish(NextResponse.json(
         { detail: "Cross-origin request rejected" },
         { status: 403 },
       ));
     }
 
     if (!session || !token) {
-      if (playwrightTestMode) return clearLegacyAdminCookie(NextResponse.next());
-      return clearLegacyAdminCookie(NextResponse.json(
+      if (playwrightTestMode) return finish(NextResponse.next());
+      return finish(NextResponse.json(
         { detail: "Authentication required" },
         { status: 401 },
       ));
     }
     const headers = new Headers(request.headers);
     headers.set("Authorization", `Bearer ${token}`);
-    return clearLegacyAdminCookie(NextResponse.next({ request: { headers } }));
+    return finish(NextResponse.next({ request: { headers } }));
   }
 
   // Do not render dashboard pages without the session required by their API
@@ -63,10 +90,10 @@ export async function proxy(request: NextRequest) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("reason", token ? "session_invalid" : "session_missing");
     loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
-    return clearLegacyAdminCookie(NextResponse.redirect(loginUrl));
+    return finish(NextResponse.redirect(loginUrl));
   }
 
-  return clearLegacyAdminCookie(NextResponse.next());
+  return finish(NextResponse.next());
 }
 
 export const config = {
