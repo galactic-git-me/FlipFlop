@@ -322,3 +322,16 @@ async def test_ccl_capture_uses_shared_browser_after_http_block(monkeypatch):
     assert result['capture_method']=='playwright_fallback'
     assert result['delivery_working_days']==int((datetime.now(timezone.utc)+timedelta(days=1)).weekday()<5)
     assert page.navigated==url and page.closed
+
+
+def test_capture_targets_include_other_retailers_new_offers_for_the_same_part():
+    from types import SimpleNamespace
+    from app.services.playbook_product_capture import playbook_capture_listing_ids
+    part={'role':'psu','listing_id':1,'supplier_offers':[
+        {'listing_db_id':2,'url':'https://www.scan.co.uk/products/psu-x','condition':'new','listing_type':'buy_it_now'},
+        {'listing_db_id':3,'url':'https://www.ebay.co.uk/itm/123','condition':'new','listing_type':'buy_it_now'},
+        {'listing_db_id':4,'url':'https://www.ebuyer.com/psu-y','condition':'used','listing_type':'buy_it_now'},
+        {'listing_db_id':5,'url':'https://www.ebuyer.com/psu-z','condition':'new','listing_type':'auction'}]}
+    proposal=SimpleNamespace(demand_signals={'source':'catalogue_playbook_service_v1'},
+        proposed_data={'components':[part],'upsells':[]})
+    assert playbook_capture_listing_ids([proposal])=={1,2}

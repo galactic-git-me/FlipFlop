@@ -1277,7 +1277,26 @@ def playbook_capture_listing_ids(proposals,requested_listing_ids=None):
             if role.startswith('os') and not any(host in str(part.get('source_url') or '').casefold() for host in ('gamers-outlet.net',)):
                 continue
             listing_ids.add(listing_id)
+            listing_ids.update(_alternate_offer_listing_ids(part))
     return listing_ids
+
+
+def _alternate_offer_listing_ids(part):
+    """Listing ids of other retailers' new fixed-price offers for the same product.
+
+    Retailers are equal candidates: every linked offer needs its own fresh exact
+    page capture, otherwise only the pinned listing can ever win on price.
+    """
+    ids=set()
+    for offer in part.get('supplier_offers') or []:
+        if not isinstance(offer,dict):continue
+        db_id=offer.get('listing_db_id')
+        if (isinstance(db_id,int) and not isinstance(db_id,bool)
+                and str(offer.get('condition') or 'new').casefold()=='new'
+                and str(offer.get('listing_type') or 'buy_it_now').casefold()=='buy_it_now'
+                and supported_product_url(str(offer.get('url') or ''))):
+            ids.add(db_id)
+    return ids
 
 
 def _benchmark_qualified_missing_alternative(listing, missing_targets, benchmark_index,
