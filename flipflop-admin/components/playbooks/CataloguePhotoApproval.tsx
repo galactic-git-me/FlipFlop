@@ -1,4 +1,5 @@
 "use client";
+import { friendlyQueueFailure } from "@/lib/model-queue-message";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Image as ImageIcon, Loader2, Trash2 } from "lucide-react";
@@ -141,7 +142,7 @@ export default function CataloguePhotoApproval() {
           await read(`/api/assets-3d/variants/${product.variant_id}/auto-prepare`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
           queued += 1;
           setSelected(current => { const next = new Set(current); next.delete(product.variant_id); return next; });
-        } catch (reason) { failures.push(`${product.title}: ${reason instanceof Error ? reason.message : "Could not queue model"}`); }
+        } catch (reason) { failures.push(`${product.title}: ${friendlyQueueFailure(reason instanceof Error ? reason.message : "Could not queue model")}`); }
       }
       await load();
       setNotice(`${queued} model${queued === 1 ? "" : "s"} queued for Meshy generation. Review them in Approve 3D models when they finish.`);

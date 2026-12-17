@@ -27,7 +27,7 @@ from app.models.app_settings import AppSettings
 from app.services.curated_build_policy import definitions
 from app.services.commercial_readiness import fingerprint, source_preview, source_preview_many
 from app.services.commercial_pilot_policy import APPROVED_TIER_FLOORS
-from app.services.commercial_pilot_policy import DELIVERY_CEILINGS
+from app.services.commercial_pilot_policy import DELIVERY_CEILINGS, BUILD_WORKING_DAYS, COURIER_WORKING_DAYS, SUPPLIER_ARRIVAL_WINDOW
 from app.services.studio_fit import engineering_specs, evaluate_playbook_fit as evaluate_fit
 
 from app.services.playbook_mvp import mvp_enabled, mvp_mode, prepare_candidates, publication_limit_reason, commercial_revision_payload
@@ -692,7 +692,7 @@ def _supplier_snapshot_matches_current(proposed, current):
         old.scheme=='https' and new.scheme=='https' and old.hostname==new.hostname
         and old.hostname in {'amazon.co.uk','www.amazon.co.uk'}
         and old.path.rstrip('/')==new.path.rstrip('/'))
-    default_estimates={'vendor_default','prime_default','saved_vendor_default',
+    default_estimates={'vendor_default','prime_default','next_day_retailer_default','saved_vendor_default',
         'configured_vendor_default','owner_fallback'}
     old_default=proposed.get('delivery_estimate_source') in default_estimates
     new_default=current.get('delivery_estimate_source') in default_estimates
@@ -1590,7 +1590,7 @@ def automatic_policy(parts, definition, parent, settings, *, definition_sha256_o
     modes={}
     for mode in MODES:
         configured_days=getattr(settings,{'fast_track':'speedy_curated_custom_days','standard':'standard_curated_custom_days','flexible':'flexible_curated_custom_days'}[mode],None)
-        target_days=(None if mode=='flexible' else min(configured_days,DELIVERY_CEILINGS[mode])
+        target_days=(None if mode=='flexible' else configured_days
             if isinstance(configured_days,int) and not isinstance(configured_days,bool) else None)
         if mode=='flexible':
             # Flexible is explicitly unpromised; its arrival estimate is internal
@@ -1605,7 +1605,7 @@ def automatic_policy(parts, definition, parent, settings, *, definition_sha256_o
             'minimum_margin_fraction':margin,
             'repricing_price_gbp':str((repricing_targets or {}).get(mode)) if (repricing_targets or {}).get(mode) is not None else None,
             'premium_gbp':str(getattr(settings,'speedy_delivery_price_gbp',0) if mode=='fast_track' else 0),
-            'workshop_working_days':1,'courier_working_days':2,
+            'workshop_working_days':BUILD_WORKING_DAYS,'courier_working_days':COURIER_WORKING_DAYS[mode],
             'maximum_delivery_working_days':None if mode=='flexible' else target_days}
     mappings={part['slot_id']:(part['variant_id'],f"variant:{part['variant_id']}") for role,part in parts.items() if role!='case'}
     case=parts.get('case') or {}
@@ -1641,6 +1641,26 @@ def publication_delivery_policy(policy, offer):
     return policy.model_copy(update={'enabled_modes':enabled})
 
 
+def _missing_evidence_reason(part, source, mode):
+    """Say exactly which supplier fact is missing instead of a catch-all."""
+    if part.get('pace_source_missing'):
+        return 'no current supplier offer meets this pace'
+    if not source:
+        return 'no supplier offer captured'
+    if not source.get('active_listing'):
+        return 'listing is not active'
+    if source.get('stock_status')!='available':
+        return f"not in stock (status: {source.get('stock_status') or 'unknown'})"
+    if not source.get('fresh'):
+        return f"offer is older than 24 hours (last captured {source.get('observed_at') or 'never'})"
+    if source.get('condition') not in (None,'new'):
+        return f"only a {source.get('condition')} offer is available; a new one is preferred"
+    days=source.get('delivery_working_days')
+    if not isinstance(days,int) or isinstance(days,bool):
+        return 'no delivery estimate on the offer'
+    return f"arrival estimate ({source.get('delivery_estimate_source') or 'unlabelled'}) is not trusted for {mode.replace('_',' ')}"
+
+
 def component_delivery_eligibility(part, policy):
 
     # Use the same fresh, exact new supplier capture that will be promoted into
@@ -1651,14 +1671,10 @@ def component_delivery_eligibility(part, policy):
     source=_current_suggested_supplier_source(part) or part.get('source_observation') or {}
     current=source.get('fresh') and source.get('active_listing') and source.get('stock_status')=='available'
     days,estimate_source=_supplier_arrival_estimate(part,source)
-    captured_days=source.get('delivery_working_days')
-    from app.services.playbook_pace_sources import _EXPLICIT_LISTING_ARRIVAL_ESTIMATES
-    explicit=(isinstance(captured_days,int) and not isinstance(captured_days,bool)
-        and captured_days>=0
-        and source.get('delivery_estimate_source') in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES)
-    limits={'fast_track':1,'standard':5,'flexible':None}
+    from app.services.playbook_pace_sources import arrival_qualifies
+    limits={**SUPPLIER_ARRIVAL_WINDOW,'flexible':None}
     return {mode:bool(current and mode in limits and (limits[mode] is None
-        or explicit and days is not None and 0<=days<=limits[mode]))
+        or arrival_qualifies(source,mode) and days is not None and 0<=days<=limits[mode]))
         for mode in policy.modes}
 
 
@@ -1869,7 +1885,7 @@ def estimate_delivery_products(parts, definition, parent, settings, *, pace_sour
                     f"{role} ({days} working-day arrival from {estimate}; the selected delivery option cannot meet its {commitment}-working-day total after build and courier)"
                 )
             else:
-                ineligible_details.append(f'{role} (fresh in-stock offer and arrival estimate required)')
+                ineligible_details.append(f'{role} ({_missing_evidence_reason(mode_parts[role],source,mode)})')
         postage_assumptions=[f"{part.get('role') or role}: £0.00 fallback" for role,part in mode_parts.items()
             if (part.get('supplier_postage_assumption')=='owner-approved-zero-fallback'
                 or (part.get('source_observation') or {}).get('postage_verified') is not True)]
