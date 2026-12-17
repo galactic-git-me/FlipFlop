@@ -12,7 +12,8 @@ UK_HOSTS = {'amazon.co.uk', 'www.amazon.co.uk', 'scan.co.uk', 'www.scan.co.uk',
             'overclockers.co.uk', 'www.overclockers.co.uk', 'ebuyer.com', 'www.ebuyer.com',
             'computerorbit.com','www.computerorbit.com','awd-it.co.uk','www.awd-it.co.uk',
             'cclonline.com','www.cclonline.com','corsair.com','www.corsair.com',
-            'hardvance.co.uk','www.hardvance.co.uk','senetic.co.uk','www.senetic.co.uk'}
+            'hardvance.co.uk','www.hardvance.co.uk','senetic.co.uk','www.senetic.co.uk',
+            'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk'}
 
 
 def product_keys(role, title, product_evidence=None):
