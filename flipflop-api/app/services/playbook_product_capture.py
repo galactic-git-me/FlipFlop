@@ -1141,6 +1141,42 @@ async def _collect_gamers_outlet_capture(url, *, browser_runtime=None):
     return capture
 
 
+async def _overlay_amazon_api_offer(captured,url):
+    """Prefer the seller API's offer facts over the anonymous page view.
+
+    The page capture cannot see Prime. The competitive summary lists each new
+    offer's Prime eligibility, so a NATIONAL Prime offer at the captured price
+    takes the Prime default arrival. Any API failure leaves the page capture
+    unchanged.
+    """
+    if not (urlsplit(url).hostname or '').lower().endswith('amazon.co.uk'):
+        return captured
+    asin=re.search(r'/dp/([A-Z0-9]{10})',url,re.I)
+    if not asin or captured.get('item_gbp') in (None,''):
+        return captured
+    try:
+        from app.services.amazon_catalog_search import prime_offer_from_summary
+        from app.services.amazon_sp_api import AmazonSPAPI
+        api=AmazonSPAPI()
+        if not api.configured:
+            return captured
+        responses=(await api.get_competitive_summaries([asin.group(1).upper()])).get('responses') or []
+        offer=prime_offer_from_summary(responses[0],float(captured['item_gbp'])) if responses else None
+        if offer:
+            result={**captured,'prime_eligible':True,'prime_eligible_source':'sp_api_competitive_summary_national',
+                'page_delivery_working_days':captured.get('delivery_working_days'),
+                'delivery_working_days':1,'delivery_estimate_source':'prime_default'}
+            if captured.get('stock_status') not in {'available','in_stock'}:
+                # The page showed no usable stock; a live new Prime offer at this
+                # price is the API's evidence that the product can be bought.
+                result.update(stock_status='available',stock_evidence='sp_api_competitive_summary_new_offer',
+                    merchant_name=captured.get('merchant_name') or str(offer.get('sellerId') or ''))
+            return result
+    except Exception:
+        return captured
+    return captured
+
+
 async def collect_product_capture(url, *, browser_runtime=None):
     if not supported_product_url(url):
         return {'status':'unsupported','reason':'Only known HTTPS retailer product URLs are supported'}
@@ -1171,6 +1207,7 @@ async def collect_product_capture(url, *, browser_runtime=None):
                     if len(payload)<=3_000_000:
                         captured=parse_product_capture(payload.decode('utf-8',errors='replace'),url)
                         if captured.get('status')=='captured':
+                            captured=await _overlay_amazon_api_offer(captured,url)
                             host=(urlsplit(url).hostname or '').casefold()
                             if (host in {'overclockers.co.uk','www.overclockers.co.uk'}
                                     and captured.get('delivery_estimate_source')=='retailer_page_displayed_estimate'):
@@ -1244,7 +1281,7 @@ async def collect_product_capture(url, *, browser_runtime=None):
                         await browser.close()
             if browser_result.get('status')=='captured':
                 browser_result['capture_method']='playwright_fallback'
-                return browser_result
+                return await _overlay_amazon_api_offer(browser_result,url)
             return {**browser_result,'http_capture_reason':http_reason}
         except Exception as error:
             return {'status':'unresolved','reason':f'Browser product capture failed: {type(error).__name__}',

@@ -11,7 +11,7 @@
         "cpu": "AMD Ryzensets 5 5600X Processor",
         "motherboard": "ASUS TUF Gaming B550-PLUS",
         "ram": "32GB (2x16GB) DDR4-3200 CL16",
-        "gpu": "ASUS Dual RTX5060 OC Advanced Graphics Card 8GB GDDR7",
+        "gpu": "Gigabyte GeForce RTX 5060 GAMING OC V2 8G Graphics Card - 8G",
         "storage": "1TB PCIe 4.0 NVMe SSD",
         "case": "MSI MAG FORGE 112R Mid-Tower PC Case",
         "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
@@ -20,13 +20,12 @@
       },
       "pins": {
         "cpu": 14883,
-        "motherboard": 15048,
+        "motherboard": 15038,
         "ram": 21418,
-        "gpu": 15025,
+        "gpu": 20826,
         "storage": 20817,
         "cooling": 15714,
-        "psu": 15128,
-        "case": 19883
+        "psu": 15128
       }
     },
     {
