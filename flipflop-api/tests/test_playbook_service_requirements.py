@@ -241,14 +241,14 @@ def test_draft_delivery_exposes_proposed_workshop_allowance_and_failed_fast_dead
     modes=estimate_delivery_products(parts,{'id':'TEST','tier':'Budget','components':{'gpu':'Integrated'}},
         SimpleNamespace(profit_strategy={}, pricing_model={}),settings)
     assert modes['fast_track']['recommended_price_gbp'] is None
-    assert modes['fast_track']['expected_delivery_working_days']==10
-    assert modes['fast_track']['maximum_delivery_working_days']==3
+    assert modes['fast_track']['expected_delivery_working_days']==9
+    assert modes['fast_track']['maximum_delivery_working_days']==7
     standard=modes['standard']
     assert standard['supplier_arrival_working_days']==7
     assert standard['workshop_working_days']==1
     assert standard['courier_working_days']==2
     assert standard['expected_delivery_working_days']==10
-    assert standard['maximum_delivery_working_days']==5
+    assert standard['maximum_delivery_working_days']==14
     assert standard['workshop_wait_working_days'] is None
     assert standard['timing_basis']=='proposed_from_delivery_target'
 
@@ -681,8 +681,84 @@ def test_authored_pin_selects_the_exact_listing_over_a_cheaper_better_matching_c
     assert assemble_components({**definition,'pins':{'ram':20}},stale)[0]['ram']['listing_id']==10
 
 
+def test_authored_pin_with_only_a_used_offer_falls_back_to_a_new_alternative():
+    from datetime import datetime, timezone
+    from app.services.playbook_selection import _has_current_supplier
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def psu(variant_id,listing_id,title,price,condition):
+        return {'role':'psu','variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,
+            'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':condition,'observed_at':observed}}
+    pinned_used=psu(1,10,'Gigabyte UD750GM 750W 80 Plus Gold Fully Modular PSU','65','used')
+    alternative=psu(2,20,'Corsair RM750e 750W 80 Plus Gold Fully Modular PSU','95','new')
+    assert not _has_current_supplier(pinned_used)
+    assert _has_current_supplier(alternative)
+    definition={'components':{'psu':'Gigabyte UD750GM 750W','ram':'','cpu':'','motherboard':'','gpu':'integrated',
+        'storage':'1TB NVMe SSD','cooling':'CPU air cooler','case':'ATX PC case','os':''},'pins':{'psu':10}}
+    chosen=assemble_components(definition,[pinned_used,alternative])[0]['psu']
+    assert chosen['listing_id']==20
+    # A new-condition pin keeps its owner-selected place.
+    pinned_new={**pinned_used,'source_observation':{**pinned_used['source_observation'],'condition':'new'}}
+    assert assemble_components(definition,[pinned_new,alternative])[0]['psu']['listing_id']==10
+
+
 def test_every_authored_pin_names_a_known_role():
     from app.services.curated_build_policy import definitions
     roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','cooling','psu','case'}
     for build in definitions()['builds']:
         assert set(build.get('pins',{}))<=roles, build['id']
+
+
+def test_fast_track_eligibility_accepts_a_two_day_explicit_arrival_estimate():
+    from types import SimpleNamespace
+    from app.services.playbook_service import component_delivery_eligibility
+    part = {'source_observation': {'fresh': True, 'active_listing': True, 'stock_status': 'available',
+        'delivery_working_days': 2, 'delivery_estimate_source': 'retailer_page_displayed_estimate'}}
+    policy = SimpleNamespace(modes={'fast_track': None, 'standard': None, 'flexible': None})
+    result = component_delivery_eligibility(part, policy)
+    assert result['fast_track'] and result['standard'] and result['flexible']
+
+
+def test_amazon_default_destination_estimate_counts_up_to_the_fast_track_window():
+    from app.services.playbook_pace_sources import has_explicit_arrival
+    amazon = 'amazon_displayed_default_destination'
+    assert has_explicit_arrival({'delivery_working_days': 1, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 0, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 2, 'delivery_estimate_source': amazon})
+    assert not has_explicit_arrival({'delivery_working_days': 3, 'delivery_estimate_source': amazon})
+    assert not has_explicit_arrival({'delivery_working_days': None, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 4, 'delivery_estimate_source': 'retailer_page_displayed_estimate'})
+
+
+def test_missing_evidence_reason_names_the_actual_gap():
+    from app.services.playbook_service import _missing_evidence_reason as why
+    base = {'active_listing': True, 'stock_status': 'available', 'fresh': True, 'condition': 'new',
+            'delivery_working_days': 2, 'delivery_estimate_source': 'amazon_displayed_default_destination'}
+    assert 'no supplier offer' in why({}, {}, 'standard')
+    assert 'not in stock' in why({}, {**base, 'stock_status': 'out_of_stock'}, 'standard')
+    assert 'older than 24 hours' in why({}, {**base, 'fresh': False}, 'standard')
+    assert 'used offer' in why({}, {**base, 'condition': 'used'}, 'standard')
+    assert 'no delivery estimate' in why({}, {**base, 'delivery_working_days': None}, 'standard')
+    assert 'not trusted for fast track' in why({}, base, 'fast_track')
+
+
+def test_asus_wifi_boards_carry_manufacturer_verified_bluetooth_but_others_do_not():
+    from app.services.playbook_component_facts import manufacturer_facts
+    for title in ('ASUS TUF Gaming B550-PLUS (WI-FI), AMD B550 (Ryzen AM4) ATX',
+                  'ASUS PRIME X870-P WIFI AMD ATX motherboard',
+                  'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) mic-ATX'):
+        facts = manufacturer_facts('motherboard', title)
+        assert facts['wifi'] is True and facts['bluetooth'] is True
+        assert facts['source_url'].startswith('https://www.asus.com/')
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'ASUS PRIME X870-P AMD ATX motherboard') or {})
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'GIGABYTE X870E AORUS ELITE WIFI7') or {})
+
+
+def test_ugreen_pcie_card_is_registered_as_wifi_and_bluetooth_adapter():
+    from app.services.playbook_component_facts import manufacturer_facts
+    facts = manufacturer_facts('wireless_adapter', 'UGREEN PCIe WiFi Card for PC, AX1800 Wi-Fi 6 with Bluetooth 5.4')
+    assert facts['wifi'] is True and facts['bluetooth'] is True
+    assert manufacturer_facts('wireless_adapter', 'Generic USB WiFi dongle Bluetooth 5.0') == {}

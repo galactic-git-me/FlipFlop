@@ -81,7 +81,7 @@ class PaceQuoteChecks(unittest.TestCase):
 
     def test_pilot_delivery_ceilings_match_customer_promises(self):
         self.assertEqual(DELIVERY_CEILINGS, {
-            "fast_track": 3, "standard": 5, "flexible": None})
+            "fast_track": 4, "standard": 8, "flexible": None})
 
     def test_automatic_policy_allows_unpromised_flexible_delivery(self):
         from app.services.playbook_service import automatic_policy
@@ -94,8 +94,8 @@ class PaceQuoteChecks(unittest.TestCase):
             {"id": "TEST", "tier": "Budget", "components": {"cpu": "Test CPU"}},
             SimpleNamespace(profit_strategy={}), settings, include_market=False)
         self.assertIsNotNone(policy)
-        self.assertEqual(policy.modes["fast_track"].maximum_delivery_working_days, 3)
-        self.assertEqual(policy.modes["standard"].maximum_delivery_working_days, 5)
+        self.assertEqual(policy.modes["fast_track"].maximum_delivery_working_days, 5)
+        self.assertEqual(policy.modes["standard"].maximum_delivery_working_days, 9)
         self.assertIsNone(policy.modes["flexible"].maximum_delivery_working_days)
 
     def test_flexible_remains_offerable_without_a_standard_price_saving(self):
