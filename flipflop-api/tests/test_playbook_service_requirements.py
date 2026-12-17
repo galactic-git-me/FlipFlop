@@ -705,6 +705,68 @@ def test_authored_pin_with_only_a_used_offer_falls_back_to_a_new_alternative():
     assert assemble_components(definition,[pinned_new,alternative])[0]['psu']['listing_id']==10
 
 
+def test_pinned_motherboard_never_overrides_the_selected_cpu_socket():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role,variant_id,listing_id,title,price):
+        return {'role':role,'variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':'new','observed_at':observed}}
+    cpu=part('cpu',1,1,'AMD Ryzen 7 9800X3D AM5 Processor','400')
+    intel_board=part('motherboard',2,2,'ASUS TUF Z890-PLUS WIFI LGA1851 ATX Motherboard','250')
+    am5_board=part('motherboard',3,3,'ASUS TUF GAMING B650-PLUS AM5 ATX Motherboard','180')
+    definition={'components':{'cpu':'AMD Ryzen 7 9800X3D','motherboard':'ASUS TUF Z890-PLUS WIFI','ram':'','gpu':'',
+        'storage':'1TB NVMe SSD','cooling':'','psu':'','case':'','os':''},'pins':{'motherboard':2}}
+    chosen=assemble_components(definition,[cpu,intel_board,am5_board])[0]
+    assert chosen['cpu']['listing_id']==1
+    assert chosen['motherboard']['listing_id']==3
+
+
+def test_board_socket_is_read_from_the_chipset_when_the_title_names_none():
+    from app.services.playbook_service import _planning_socket
+    def board(title):
+        return {'role':'motherboard','title':title}
+    assert _planning_socket(board('ASUS ProArt Z890-CREATOR WIFI, Intel ATX Motherboard'))=='lga1851'
+    assert _planning_socket(board('MSI PRO B760-P WIFI DDR5 ATX Motherboard'))=='lga1700'
+    assert _planning_socket(board('GIGABYTE B650 AORUS ELITE AX ATX Motherboard'))=='am5'
+    assert _planning_socket(board('ASUS TUF GAMING X870-PLUS WIFI'))=='am5'
+
+
+def test_pins_follow_the_selected_board_and_case_fit():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import _planning_socket, assemble_components, only_small_atx
+    assert only_small_atx('CiT Level 5 Gaming PC Case, Micro ATX PC Case with 3 ARGB Fans')
+    assert not only_small_atx('Fractal Design Pop Air ATX High Airflow Mid Tower PC Gaming Case')
+    assert _planning_socket({'role':'cpu','title':'AMD Ryzen 9 9950X3D2 Dual Edition'})=='am5'
+    assert _planning_socket({'role':'cpu','title':'AMD Ryzen 5 5600X Processor'})=='am4'
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role,vid,lid,title,price):
+        return {'role':role,'variant_id':vid,'listing_id':lid,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{lid}','source_price_verified':True,'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':'new','observed_at':observed}}
+    cpu=part('cpu',1,1,'Intel Core i7-14700K LGA1700 Processor','330')
+    board=part('motherboard',2,2,'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) ATX Motherboard','80')
+    ddr5=part('ram',3,3,'32GB (2x16GB) DDR5 6000MHz Kit','200')
+    ddr4=part('ram',4,4,'32GB (2x16GB) DDR4 3200MHz Kit','120')
+    compact_case = part('case', 5, 5, 'Compact Gaming Case', '45')
+    compact_case['engineering'] = {'form_factor': 'micro_atx'}
+    atx_case = part('case', 6, 6, 'ATX Mid Tower Gaming Case', '60')
+    definition={'components':{'cpu':'Intel Core i7-14700K','motherboard':'','ram':'32GB DDR5','gpu':'','storage':'1TB NVMe SSD',
+        'cooling':'','psu':'','case':'','os':''},'pins':{'ram':3,'case':5}}
+    chosen=assemble_components(definition,[cpu,board,ddr5,ddr4,compact_case,atx_case])[0]
+    assert (chosen.get('ram') or {}).get('listing_id')!=3
+    assert chosen['case']['listing_id'] == 6
+
+    chosen, _ = assemble_components(
+        definition, [cpu, board, ddr5, ddr4, compact_case, atx_case],
+        case_fit_check=lambda _, case: case['listing_id'] != 5,
+    )
+    assert chosen['case']['listing_id'] == 6
+
+
 def test_every_authored_pin_names_a_known_role():
     from app.services.curated_build_policy import definitions
     roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','cooling','psu','case'}
