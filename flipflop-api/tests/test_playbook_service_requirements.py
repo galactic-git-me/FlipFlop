@@ -681,6 +681,30 @@ def test_authored_pin_selects_the_exact_listing_over_a_cheaper_better_matching_c
     assert assemble_components({**definition,'pins':{'ram':20}},stale)[0]['ram']['listing_id']==10
 
 
+def test_authored_pin_with_only_a_used_offer_falls_back_to_a_new_alternative():
+    from datetime import datetime, timezone
+    from app.services.playbook_selection import _has_current_supplier
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def psu(variant_id,listing_id,title,price,condition):
+        return {'role':'psu','variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,
+            'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':condition,'observed_at':observed}}
+    pinned_used=psu(1,10,'Gigabyte UD750GM 750W 80 Plus Gold Fully Modular PSU','65','used')
+    alternative=psu(2,20,'Corsair RM750e 750W 80 Plus Gold Fully Modular PSU','95','new')
+    assert not _has_current_supplier(pinned_used)
+    assert _has_current_supplier(alternative)
+    definition={'components':{'psu':'Gigabyte UD750GM 750W','ram':'','cpu':'','motherboard':'','gpu':'integrated',
+        'storage':'1TB NVMe SSD','cooling':'CPU air cooler','case':'ATX PC case','os':''},'pins':{'psu':10}}
+    chosen=assemble_components(definition,[pinned_used,alternative])[0]['psu']
+    assert chosen['listing_id']==20
+    # A new-condition pin keeps its owner-selected place.
+    pinned_new={**pinned_used,'source_observation':{**pinned_used['source_observation'],'condition':'new'}}
+    assert assemble_components(definition,[pinned_new,alternative])[0]['psu']['listing_id']==10
+
+
 def test_every_authored_pin_names_a_known_role():
     from app.services.curated_build_policy import definitions
     roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','cooling','psu','case'}
