@@ -1138,7 +1138,21 @@ def _planning_socket(candidate):
     properties = (candidate.get('source_observation') or {}).get('product_properties') or {}
     labelled = ' '.join(str(value) for key,value in properties.items()
         if re.sub(r'[^a-z]', '', key.casefold()) in {'cpusocket','cpusockettype','sockettype','processorsocket'})
-    return _infer_cpu_socket(labelled) or _infer_cpu_socket(candidate.get('title') or '')
+    inferred=_infer_cpu_socket(labelled) or _infer_cpu_socket(candidate.get('title') or '')
+    if not inferred and candidate.get('role')=='cpu':
+        # Desktop Ryzen model numbers fix the socket: 5000-series is AM4, 7000/8000/9000 are AM5.
+        ryzen=re.search(r'ryzen\W*(?:\w+\W+)?(?:ai\W+)?(?:[3579]\W+)?(?:pro\W+)?([5789])\d{3}',candidate.get('title') or '',re.I)
+        if ryzen:
+            return 'am4' if ryzen.group(1)=='5' else 'am5'
+    if inferred or candidate.get('role')!='motherboard':
+        return inferred
+    # Board listings often name only the chipset, which fixes the socket.
+    chipset=re.search(r'\b(z890|b860|h810|z790|h770|b760|z690|h670|b660|h610|x870e?|b850|b840|x670e?|b650e?|a620)\b',
+        candidate.get('title') or '',re.I)
+    if not chipset:
+        return None
+    name=chipset.group(1).casefold()
+    return 'lga1851' if name in {'z890','b860','h810'} else 'am5' if re.match(r'(?:x[68]70|b8[45]0|b650|a620)',name) else 'lga1700'
 
 
 def _candidate_capacity(candidate):
@@ -1241,6 +1255,19 @@ def _pending_requirement_candidate_matches(candidate, definition):
     return matches_requirement(role,candidate.get('title') or '',str(specification))
 
 
+def _is_full_atx_board(board):
+    board_text=board['title'].casefold()
+    board_factor=str((board.get('engineering') or {}).get('form_factor') or '')
+    return (board_factor.upper()=='ATX' or bool(re.search(r'\batx\b',board_text)
+        and not re.search(r'micro[ -]?atx|\bmatx\b|mini[ -]?itx',board_text)))
+
+
+def only_small_atx(title):
+    """A "Micro ATX" case is not a full-ATX case even though its title says ATX."""
+    rest=re.sub(r'micro[ -]?atx|\bm-?atx\b|\bmini[ -]?itx\b','',title,flags=re.I)
+    return bool(re.search(r'micro[ -]?atx|\bm-?atx\b',title,re.I)) and not re.search(r'\batx\b',rest,re.I)
+
+
 def assemble_components(definition, candidates, *, delivery_mode=None, performance_baselines=None,
         fit_check=None, case_fit_check=None, preferred_case_variant_id=None, search_limit=100000, tier=None):
     """Assemble a draft, searching reviewed alternatives when a fit predicate is supplied."""
@@ -1270,6 +1297,19 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 continue
         if role in pools:
             pools[role].append(candidate)
+    def case_is_compatible(chosen, row):
+        board = chosen.get('motherboard')
+        if board and _is_full_atx_board(board):
+            if only_small_atx(row['title']):
+                return False
+            if case_fit_check is None:
+                form_factor = (row.get('engineering') or {}).get('form_factor')
+                if form_factor in {'micro_atx', 'mini_itx'} or re.search(
+                    r'\ba3\b|\bmini[ -]?itx\b', row['title'], re.I
+                ):
+                    return False
+        return case_fit_check is None or case_fit_check(chosen, row)
+
     def choices(role,chosen):
         preferred=(storage_items[1] if role=='storage_secondary' and len(storage_items)>1 else
             str(definition.get('components',{}).get('os') or '').split('+',1)[0].strip()
@@ -1452,7 +1492,7 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                     for factor in facts.get('supported_form_factors',[]))
             values=[row for row in values if matches_requirement('case',row['title'],preferred) or verified_eeb_case(row)]
         if role=='motherboard' and chosen.get('cpu'):
-            socket=_infer_cpu_socket(chosen['cpu']['title'])
+            socket=_planning_socket(chosen['cpu'])
             if socket:
                 values=[row for row in values if _planning_socket(row)==socket.casefold()
                     or (_planning_socket(row) is None and _model_tokens(preferred)
@@ -1466,18 +1506,8 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 values=[row for row in values if _extract_ram_type(row['title'])==generation]
         if role=='case':
             values.sort(key=lambda row:(not bool(row.get('manufacturer_facts')),*_candidate_key(row,preferred)))
-        if role=='case' and chosen.get('motherboard') and case_fit_check is None:
-            board=chosen['motherboard']
-            board_text=board['title'].casefold()
-            board_factor=str((board.get('engineering') or {}).get('form_factor') or '')
-            full_atx=(board_factor.upper()=='ATX' or bool(re.search(r'\batx\b',board_text)
-                and not re.search(r'micro[ -]?atx|\bmatx\b|mini[ -]?itx',board_text)))
-            if full_atx:
-                values=[row for row in values if not re.search(r'\ba3\b|\bmini[ -]?itx\b',row['title'],re.I)
-                    and not ((row.get('engineering') or {}).get('form_factor') in {'micro_atx','mini_itx'})]
         if role=='case':
-            if case_fit_check:
-                values=[row for row in values if case_fit_check(chosen,row)]
+            values = [row for row in values if case_is_compatible(chosen, row)]
             values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
             saved=next((row for row in values if row.get('variant_id')==preferred_case_variant_id),None)
             if saved is not None:
@@ -1512,6 +1542,21 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
             from app.services.playbook_selection import _has_current_supplier,_landed_cost
             pinned=[row for row in pools[role] if str(row.get('listing_id'))==str(pin)
                 and _has_current_supplier(row) and _landed_cost(row) is not None]
+            if role=='motherboard' and chosen.get('cpu'):
+                # A pinned board never overrides the socket of the CPU that
+                # was actually selected; otherwise a substituted CPU would
+                # be priced on an incompatible board.
+                cpu_socket=_planning_socket(chosen['cpu'])
+                pinned=[row for row in pinned if not cpu_socket
+                    or _planning_socket(row)==cpu_socket]
+            if role=='ram' and chosen.get('motherboard'):
+                board_title=chosen['motherboard']['title']
+                family=_extract_ram_type(board_title) or ('ddr4' if re.search(r'\bD4\b',board_title) else
+                    'ddr5' if re.search(r'\bD5\b',board_title) else None)
+                if family:
+                    pinned=[row for row in pinned if _extract_ram_type(row['title']) in (None,family)]
+            if role=='case':
+                pinned = [row for row in pinned if case_is_compatible(chosen, row)]
             if pinned:
                 row=deepcopy(sorted(pinned,key=lambda row:_candidate_key(row,''))[0])
                 row['_selection_trace']={'status':'authored_pin','role':role,'tier':tier or definition.get('tier'),
