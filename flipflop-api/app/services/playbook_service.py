@@ -2780,7 +2780,7 @@ async def approve_proposal(db,proposal_id,revision,actor_id):
     # before comparing revisions; using raw candidates selected a different
     # motherboard/adapter set from the proposal and made every review appear
     # stale. Supplier prices and stock are still rebuilt and checked below.
-    candidates=await prepare_candidates(db,parent,candidates,reconcile_prices=False)
+    candidates=await prepare_candidates(db,parent,candidates,reconcile_prices=True)
     current=await build_cell_offer(db,definition,parent,await db.get(AppSettings,1),
         candidates,benchmark_index,
         await paid_component_sales(db))

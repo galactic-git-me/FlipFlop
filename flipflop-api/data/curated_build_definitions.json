@@ -20,13 +20,12 @@
       },
       "pins": {
         "cpu": 14883,
-        "motherboard": 15048,
+        "motherboard": 15038,
         "ram": 21418,
         "gpu": 20826,
         "storage": 20817,
         "cooling": 15714,
-        "psu": 15128,
-        "case": 19883
+        "psu": 15128
       }
     },
     {
