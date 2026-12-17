@@ -1297,6 +1297,19 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 continue
         if role in pools:
             pools[role].append(candidate)
+    def case_is_compatible(chosen, row):
+        board = chosen.get('motherboard')
+        if board and _is_full_atx_board(board):
+            if only_small_atx(row['title']):
+                return False
+            if case_fit_check is None:
+                form_factor = (row.get('engineering') or {}).get('form_factor')
+                if form_factor in {'micro_atx', 'mini_itx'} or re.search(
+                    r'\ba3\b|\bmini[ -]?itx\b', row['title'], re.I
+                ):
+                    return False
+        return case_fit_check is None or case_fit_check(chosen, row)
+
     def choices(role,chosen):
         preferred=(storage_items[1] if role=='storage_secondary' and len(storage_items)>1 else
             str(definition.get('components',{}).get('os') or '').split('+',1)[0].strip()
@@ -1493,21 +1506,8 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 values=[row for row in values if _extract_ram_type(row['title'])==generation]
         if role=='case':
             values.sort(key=lambda row:(not bool(row.get('manufacturer_facts')),*_candidate_key(row,preferred)))
-        if role=='case' and chosen.get('motherboard') and case_fit_check is None:
-            board=chosen['motherboard']
-            board_text=board['title'].casefold()
-            board_factor=str((board.get('engineering') or {}).get('form_factor') or '')
-            full_atx=(board_factor.upper()=='ATX' or bool(re.search(r'\batx\b',board_text)
-                and not re.search(r'micro[ -]?atx|\bmatx\b|mini[ -]?itx',board_text)))
-            if full_atx:
-                values=[row for row in values if not only_small_atx(row['title'])]
-                values=[row for row in values if not re.search(r'\ba3\b|\bmini[ -]?itx\b',row['title'],re.I)
-                    and not ((row.get('engineering') or {}).get('form_factor') in {'micro_atx','mini_itx'})]
-        if role=='case' and chosen.get('motherboard') and _is_full_atx_board(chosen['motherboard']):
-            values=[row for row in values if not only_small_atx(row['title'])]
         if role=='case':
-            if case_fit_check:
-                values=[row for row in values if case_fit_check(chosen,row)]
+            values = [row for row in values if case_is_compatible(chosen, row)]
             values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
             saved=next((row for row in values if row.get('variant_id')==preferred_case_variant_id),None)
             if saved is not None:
@@ -1555,8 +1555,8 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                     'ddr5' if re.search(r'\bD5\b',board_title) else None)
                 if family:
                     pinned=[row for row in pinned if _extract_ram_type(row['title']) in (None,family)]
-            if role=='case' and chosen.get('motherboard') and _is_full_atx_board(chosen['motherboard']):
-                pinned=[row for row in pinned if not only_small_atx(row['title'])]
+            if role=='case':
+                pinned = [row for row in pinned if case_is_compatible(chosen, row)]
             if pinned:
                 row=deepcopy(sorted(pinned,key=lambda row:_candidate_key(row,''))[0])
                 row['_selection_trace']={'status':'authored_pin','role':role,'tier':tier or definition.get('tier'),

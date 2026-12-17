@@ -748,13 +748,23 @@ def test_pins_follow_the_selected_board_and_case_fit():
             'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
                 'condition':'new','observed_at':observed}}
     cpu=part('cpu',1,1,'Intel Core i7-14700K LGA1700 Processor','330')
-    board=part('motherboard',2,2,'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) mATX Motherboard','80')
+    board=part('motherboard',2,2,'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) ATX Motherboard','80')
     ddr5=part('ram',3,3,'32GB (2x16GB) DDR5 6000MHz Kit','200')
     ddr4=part('ram',4,4,'32GB (2x16GB) DDR4 3200MHz Kit','120')
+    compact_case = part('case', 5, 5, 'Compact Gaming Case', '45')
+    compact_case['engineering'] = {'form_factor': 'micro_atx'}
+    atx_case = part('case', 6, 6, 'ATX Mid Tower Gaming Case', '60')
     definition={'components':{'cpu':'Intel Core i7-14700K','motherboard':'','ram':'32GB DDR5','gpu':'','storage':'1TB NVMe SSD',
-        'cooling':'','psu':'','case':'','os':''},'pins':{'ram':3}}
-    chosen=assemble_components(definition,[cpu,board,ddr5,ddr4])[0]
+        'cooling':'','psu':'','case':'','os':''},'pins':{'ram':3,'case':5}}
+    chosen=assemble_components(definition,[cpu,board,ddr5,ddr4,compact_case,atx_case])[0]
     assert (chosen.get('ram') or {}).get('listing_id')!=3
+    assert chosen['case']['listing_id'] == 6
+
+    chosen, _ = assemble_components(
+        definition, [cpu, board, ddr5, ddr4, compact_case, atx_case],
+        case_fit_check=lambda _, case: case['listing_id'] != 5,
+    )
+    assert chosen['case']['listing_id'] == 6
 
 
 def test_every_authored_pin_names_a_known_role():
