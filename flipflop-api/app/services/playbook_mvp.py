@@ -134,7 +134,7 @@ async def prepare_candidates(db, parent, candidates, *, reconcile_prices=True):
     """Validate exact labelled facts, retain unknown/conflicting values as exceptions."""
     from app.models.listing import Listing
     from app.services.playbook_service import _playbook_engineering_suggestion
-    from app.services.catalogue_price_import import import_current_catalogue_prices
+    from app.services.catalogue_price_import import import_current_catalogue_prices, import_alternate_offer_prices
     eligible = [dict(part) for part in candidates if trusted_url(part.get("source_url"))]
     for part in eligible:
         listing = await db.get(Listing, part["listing_id"])
@@ -157,6 +157,7 @@ async def prepare_candidates(db, parent, candidates, *, reconcile_prices=True):
         key = f"case:{part['case_catalogue_id']}" if part["role"] == "case" and part.get("case_catalogue_id") else f"variant:{part['variant_id']}"
         if reconcile_prices:
             await import_current_catalogue_prices(db, [{"role":part["role"], "part_key":key, "source":part.get("source_observation")}], 0)
+            await import_alternate_offer_prices(db, part, key, 0)
     await db.flush()
     if reconcile_prices:
         return eligible
