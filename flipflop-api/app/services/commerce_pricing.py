@@ -139,7 +139,7 @@ def supplier_allowed(mode: FulfilmentMode, offer: SupplierOffer) -> bool:
 # Retailers that sell a next-working-day delivery option on in-stock parts. When
 # a listing carries no estimate of its own, they qualify for Fast Track on that
 # assumption. Owner rule, 16 Dec 2026; add a retailer here once it is confirmed.
-NEXT_DAY_RETAILERS = ("overclockers", "scan", "ebuyer", "ccl")
+NEXT_DAY_RETAILERS = ("overclockers", "scan", "ebuyer", "ccl", "awd_it")
 NEXT_DAY_DEFAULT_SOURCE = "next_day_retailer_default"
 
 

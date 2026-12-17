@@ -91,3 +91,27 @@ def test_the_amazon_capture_takes_the_prime_default_from_the_seller_api(monkeypa
     FakeApi.tier = 'NONE'
     assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), url)) == page
     assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), 'https://www.overclockers.co.uk/x')) == page
+
+
+def test_awd_it_counts_as_a_next_day_retailer():
+    assert resolved_arrival('awd_it', {'delivery_working_days': None}) == (1, 'next_day_retailer_default')
+
+
+def test_a_live_prime_offer_supplies_stock_when_the_page_shows_none(monkeypatch):
+    import asyncio
+    from app.services import amazon_sp_api, playbook_product_capture as capture
+
+    class FakeApi:
+        configured = True
+        async def get_competitive_summaries(self, asins):
+            return {'responses': [{'body': {'lowestPricedOffers': [{'offers': [
+                {'listingPrice': {'amount': 479.99, 'currencyCode': 'GBP'}, 'sellerId': 'SELLER1',
+                 'primeDetails': {'eligibility': 'NATIONAL'}}]}]}}]}
+
+    monkeypatch.setattr(amazon_sp_api, 'AmazonSPAPI', FakeApi)
+    url = 'https://www.amazon.co.uk/dp/B0TESTASIN1'
+    page = {'status': 'captured', 'item_gbp': '479.99', 'stock_status': 'unknown', 'stock_evidence': None}
+    result = asyncio.run(capture._overlay_amazon_api_offer(dict(page), url))
+    assert (result['stock_status'], result['merchant_name']) == ('available', 'SELLER1')
+    in_stock = {**page, 'stock_status': 'available', 'stock_evidence': 'page'}
+    assert asyncio.run(capture._overlay_amazon_api_offer(dict(in_stock), url))['stock_evidence'] == 'page'
