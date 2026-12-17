@@ -75,13 +75,13 @@ async def import_current_catalogue_prices(db, parts, admin_id):
         if not entry.stock_confirmed and source.get('lifecycle_updated_at'):
             lifecycle_time = datetime.fromisoformat(source['lifecycle_updated_at'].replace('Z', '+00:00'))
             observed = max(observed, lifecycle_time)
-        delivery_source=delivery_estimate_source_label(source.get('delivery_estimate_source'))
+        arrival_days,delivery_source=resolved_arrival(supplier,source)
         pending.append({'part_key': key, 'supplier': supplier,
             'channel': 'software' if software or identity == 'gamers_outlet' else 'marketplace' if identity in {'ebay', 'vinted'} else 'retail',
             'condition': source['condition'], 'item_gbp': item, 'delivery_gbp': delivery,
             'fees_gbp': entry.fees_gbp, 'risk_gbp': entry.risk_gbp,
             'supplier_confidence': entry.supplier_confidence, 'stock_confirmed': entry.stock_confirmed,
-            'observed_at': observed, 'delivery_working_days': source.get('delivery_working_days'),
+            'observed_at': observed, 'delivery_working_days': arrival_days,
             'delivery_estimate_source': delivery_source,
             'prime_eligible': source.get('prime_eligible'), 'evidence_ref': evidence_ref,
             'evidence_source': f"catalogue_import:{source['observation_id']}:{source['fingerprint'][:16]}"})
@@ -120,3 +120,88 @@ async def import_current_catalogue_prices(db, parts, admin_id):
                 'price_published':False},created_by_admin_id=admin_id))
         await db.flush()
     return {'imported': len(imported), 'reused': len(reused), 'blocked': blocked}
+
+
+def resolved_arrival(supplier, source):
+    """Captured arrival days, else the agreed vendor default (next-day retailers, Prime).
+
+    The evidence gate needs a stored estimate; without one a fresh, verified
+    next-day retailer page could never qualify for any delivery pace.
+    """
+    from app.services.commerce_pricing import estimate_delivery_working_days
+    from app.services.commercial_source_validation import delivery_estimate_source_label
+    days = source.get('delivery_working_days')
+    if isinstance(days, int) and not isinstance(days, bool) and days >= 0:
+        return days, delivery_estimate_source_label(source.get('delivery_estimate_source'))
+    estimated, label = estimate_delivery_working_days(str(supplier or ''), None, source.get('prime_eligible'))
+    return estimated, delivery_estimate_source_label(label)
+
+
+MAX_ALTERNATES_PER_PART = 3
+_OFFER_SOURCE_KEYS = ('source', 'url', 'item_gbp', 'delivery_gbp', 'postage_verified', 'condition', 'listing_type',
+    'stock_status', 'stock_evidence', 'commercial_capture_verified', 'delivery_working_days',
+    'delivery_estimate_source', 'prime_eligible', 'observed_at', 'observation_id')
+
+
+def alternate_offers(part):
+    """Other retailers' new fixed-price offers on a part, on supported exact pages.
+
+    Each retailer's exact page is its own piece of evidence for the same part, so
+    the cheapest few are recorded alongside the part's primary listing.
+    """
+    from app.services.playbook_product_capture import supported_product_url
+    offers = []
+    for offer in part.get('supplier_offers') or []:
+        url = str(offer.get('url') or '') if isinstance(offer, dict) else ''
+        if (url and str(offer.get('condition') or 'new').casefold() == 'new'
+                and str(offer.get('listing_type') or 'buy_it_now').casefold() == 'buy_it_now'
+                and supported_product_url(url) and url != part.get('source_url')):
+            offers.append(offer)
+        if len(offers) >= MAX_ALTERNATES_PER_PART:
+            break
+    return offers
+
+
+def source_from_offer(offer, now=None):
+    """Evidence source for an offer that has no catalogue listing row behind it.
+
+    The offer already carries the exact page capture the planner relied on, so it
+    is held to the same checks: verified capture, 24-hour freshness, stated stock.
+    """
+    import hashlib
+    import json
+    from datetime import datetime, timedelta, timezone
+    try:
+        observed = datetime.fromisoformat(str(offer['observed_at']).replace('Z', '+00:00'))
+    except (KeyError, ValueError):
+        return None
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    digest = hashlib.sha256(json.dumps({key: str(offer.get(key)) for key in (
+        'url', 'observation_id', 'item_gbp', 'observed_at')}, sort_keys=True).encode()).hexdigest()
+    available = offer.get('stock_status') in {'available', 'in_stock'}
+    return {**{key: offer.get(key) for key in _OFFER_SOURCE_KEYS},
+            'fresh': timedelta(0) <= now - observed <= timedelta(hours=24),
+            'active_listing': available, 'fingerprint': offer.get('fingerprint') or digest}
+
+
+async def import_alternate_offer_prices(db, part, part_key, admin_id):
+    """Record evidence rows for a part's alternate retailers from their exact-page captures."""
+    from app.models.listing import Listing
+    from app.services.commercial_readiness import source_preview
+    imported = {'imported': 0, 'reused': 0, 'blocked': []}
+    for offer in alternate_offers(part):
+        db_id = offer.get('listing_db_id')
+        query = select(Listing).where(Listing.status == 'active')
+        query = query.where(Listing.id == db_id) if isinstance(db_id, int) else query.where(Listing.url == str(offer['url']))
+        listing = (await db.execute(query.order_by(Listing.last_seen_at.desc(), Listing.id.desc()).limit(1))).scalar_one_or_none()
+        source = await source_preview(db, listing) if listing is not None else source_from_offer(offer)
+        if not source:
+            continue
+        result = await import_current_catalogue_prices(
+            db, [{'role': part.get('role'), 'part_key': part_key, 'source': source}], admin_id)
+        for key in ('imported', 'reused'):
+            imported[key] += result[key]
+        imported['blocked'].extend(result['blocked'])
+    return imported
