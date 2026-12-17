@@ -165,9 +165,21 @@ def _landed_cost(candidate):
     return (item + postage) * quantity
 
 
+def _is_second_hand(candidate):
+    """The live offer is explicitly used or refurbished; the build quotes new stock only."""
+    offer = candidate.get('suggested_supplier_offer') or {}
+    source = candidate.get('source_observation') or {}
+    condition = offer.get('condition') or source.get('condition')
+    return bool(condition) and str(condition).casefold() != 'new'
+
+
 def _has_current_supplier(candidate):
     offer = candidate.get('suggested_supplier_offer') or {}
     source = candidate.get('source_observation') or {}
+    # A used/refurbished offer is not a supplier for a build quoted as new, so
+    # it cannot keep an authored pin in place over a current new alternative.
+    if _is_second_hand(candidate):
+        return False
     return bool(candidate.get('source_url') and candidate.get('listing_id')
         and ((offer.get('fresh') and offer.get('active_listing')
              and offer.get('stock_status') in {'available', 'in_stock'})
