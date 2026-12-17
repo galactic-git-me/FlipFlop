@@ -337,6 +337,26 @@ def test_capture_targets_include_other_retailers_new_offers_for_the_same_part():
     assert playbook_capture_listing_ids([proposal])=={1,2}
 
 
+def test_uncaptured_alternate_offers_are_resolved_to_listings_by_url():
+    import asyncio
+    from types import SimpleNamespace
+    from app.services import playbook_product_capture as capture
+    part={'role':'psu','listing_id':1,'supplier_offers':[
+        {'url':'https://www.scan.co.uk/products/psu-x','condition':'new','listing_type':'buy_it_now'},
+        {'listing_db_id':7,'url':'https://www.ebuyer.com/psu-y','condition':'new','listing_type':'buy_it_now'},
+        {'url':'https://www.ebay.co.uk/itm/123','condition':'new','listing_type':'buy_it_now'},
+        {'url':'https://www.ebuyer.com/psu-used','condition':'used','listing_type':'buy_it_now'}]}
+    proposal=SimpleNamespace(demand_signals={'source':'catalogue_playbook_service_v1'},
+        proposed_data={'components':[part],'upsells':[]})
+    assert capture.playbook_alternate_offer_urls([proposal])=={'https://www.scan.co.uk/products/psu-x'}
+
+    class Db:
+        async def execute(self,statement):
+            return [(42,)]
+    assert asyncio.run(capture.resolve_alternate_listing_ids(Db(),[proposal]))=={42}
+    assert asyncio.run(capture.resolve_alternate_listing_ids(Db(),[]))==set()
+
+
 def _shopify_page(host, slug, condition=None):
     import json
     offer={'@type':'Offer','priceCurrency':'GBP','price':'79.99','availability':'http://schema.org/InStock',

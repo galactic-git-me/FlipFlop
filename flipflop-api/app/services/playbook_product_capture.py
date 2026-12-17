@@ -1290,22 +1290,55 @@ def playbook_capture_listing_ids(proposals,requested_listing_ids=None):
     return listing_ids
 
 
-def _alternate_offer_listing_ids(part):
-    """Listing ids of other retailers' new fixed-price offers for the same product.
+def _eligible_alternate_offers(part):
+    """Other retailers' new fixed-price offers on a supported exact product page.
 
     Retailers are equal candidates: every linked offer needs its own fresh exact
     page capture, otherwise only the pinned listing can ever win on price.
     """
-    ids=set()
     for offer in part.get('supplier_offers') or []:
-        if not isinstance(offer,dict):continue
-        db_id=offer.get('listing_db_id')
-        if (isinstance(db_id,int) and not isinstance(db_id,bool)
+        if (isinstance(offer,dict)
                 and str(offer.get('condition') or 'new').casefold()=='new'
                 and str(offer.get('listing_type') or 'buy_it_now').casefold()=='buy_it_now'
                 and supported_product_url(str(offer.get('url') or ''))):
+            yield offer
+
+
+def _alternate_offer_listing_ids(part):
+    ids=set()
+    for offer in _eligible_alternate_offers(part):
+        db_id=offer.get('listing_db_id')
+        if isinstance(db_id,int) and not isinstance(db_id,bool):
             ids.add(db_id)
     return ids
+
+
+def playbook_alternate_offer_urls(proposals):
+    """URLs of eligible alternates whose offer carries no listing id yet.
+
+    A never-captured offer is exactly the one that most needs a capture, and it
+    has no ``listing_db_id`` until then, so it is resolved from its URL.
+    """
+    urls=set()
+    for proposal in proposals:
+        if (getattr(proposal,'demand_signals',None) or {}).get('source')!='catalogue_playbook_service_v1':
+            continue
+        data=getattr(proposal,'proposed_data',None) or {}
+        for part in [*data.get('components',[]),*(item.get('component') or {} for item in data.get('upsells',[]))]:
+            for offer in _eligible_alternate_offers(part):
+                if not isinstance(offer.get('listing_db_id'),int):
+                    urls.add(str(offer['url']))
+    return urls
+
+
+async def resolve_alternate_listing_ids(db,proposals):
+    """Active catalogue listings whose exact URL matches an uncaptured alternate offer."""
+    urls=playbook_alternate_offer_urls(proposals)
+    if not urls:
+        return set()
+    from app.models.listing import Listing
+    rows=await db.execute(select(Listing.id).where(Listing.url.in_(urls),Listing.status=='active'))
+    return {row[0] for row in rows}
 
 
 def _benchmark_qualified_missing_alternative(listing, missing_targets, benchmark_index,
@@ -1480,6 +1513,7 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             *(item.get('component') or {} for item in (proposal.proposed_data or {}).get('upsells',[]))]
         if part.get('listing_id')}
     ids=playbook_capture_listing_ids(proposals,requested_listing_ids=listing_ids)
+    ids|=await resolve_alternate_listing_ids(db,proposals)
     # Software offers are captured from the explicitly selected provider's
     # exact product pages. Include selected Gamers Outlet Windows and Office
     # offers even when a proposal does not currently select them.

@@ -14,7 +14,8 @@ from sqlalchemy import select
 
 from app.services.playbook_product_capture import (
     PARSER_VERSION, parse_product_capture, persist_product_source_capture,
-    playbook_capture_listing_ids, product_capture_refresh_due, supported_product_url)
+    playbook_capture_listing_ids, product_capture_refresh_due, resolve_alternate_listing_ids,
+    supported_product_url)
 
 MAX_HTML_BYTES = 3_000_000
 DEFAULT_TARGET_LIMIT = 60
@@ -67,7 +68,7 @@ async def capture_targets(db, limit: int = DEFAULT_TARGET_LIMIT, *, force: bool 
     limit = max(1, min(int(limit), MAX_TARGET_LIMIT))
     proposals = (await db.execute(select(PlaybookProposal).where(
         PlaybookProposal.status == 'pending'))).scalars().all()
-    ids = playbook_capture_listing_ids(proposals)
+    ids = playbook_capture_listing_ids(proposals) | await resolve_alternate_listing_ids(db, proposals)
     if not ids:
         return []
     rows = (await db.execute(select(Listing).where(
