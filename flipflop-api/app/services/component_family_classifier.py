@@ -73,7 +73,11 @@ def _classify_ram(title: str) -> str | None:
     # Multiple brand mentions are ambiguous; never guess from a chip supplier.
     matches = [key for key, (_, pattern) in RAM_MANUFACTURERS.items()
         if re.search(pattern, _norm(title))]
-    return f"ram_{matches[0]}" if len(matches) == 1 else None
+    if len(matches) == 1:
+        return f"ram_{matches[0]}"
+    # No brand at all: unbranded DDR kits look alike, so they share one family.
+    # Several brands in one title stay unclassified (ambiguous).
+    return "ram_generic" if not matches and re.search(r"\bddr[2-5]\b", _norm(title)) else None
 
 
 MOTHERBOARD_MANUFACTURERS = {
@@ -201,6 +205,7 @@ KNOWN_FAMILY_BUCKETS: list[tuple[str, str]] = [
     ("cpu", "cpu_amd"), ("cpu", "cpu_amd_threadripper"), ("cpu", "cpu_intel"),
     *(("motherboard", f"motherboard_{brand}") for brand in MOTHERBOARD_MANUFACTURERS),
     *(("ram", f"ram_{brand}") for brand in RAM_MANUFACTURERS),
+    ("ram", "ram_generic"),
     ("gpu", "gpu_nvidia"), ("gpu", "gpu_amd"), ("gpu", "gpu_intel"),
     ("cooling", "cooling_air_tower"),
     ("cooling", "cooling_aio_240"),

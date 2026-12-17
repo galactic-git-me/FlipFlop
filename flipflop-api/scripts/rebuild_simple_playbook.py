@@ -144,6 +144,7 @@ async def main(args):
                 backup_path.write_text(json.dumps(backup, default=str), encoding='utf-8')
         sync = await sync_bestseller_catalogues(db, check_free_software=False)
         result = await refresh_playbooks(db, catalogue_sync=sync, maintain_live_offers=False,
+                                        import_verified_prices=True,
                                         defer_compatibility=args.defer_compatibility,
                                         resolve_missing=not args.stored_only, cell_ids=args.cells,
                                         progress=lambda message: print(message, flush=True))

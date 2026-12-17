@@ -711,7 +711,7 @@ def same_listing_product(left, right):
     if hosts[0] == hosts[1] and hosts[0].removeprefix('www.') in {
             'overclockers.co.uk','scan.co.uk','ebuyer.com','computerorbit.com',
             'awd-it.co.uk','cclonline.com','corsair.com','alphacomponents.co.uk',
-            'senetic.co.uk'}:
+            'senetic.co.uk','pcpowerup.co.uk','xinixworld.co.uk'}:
         paths=[url.path.rstrip('/').casefold() or '/' for url in urls]
         if paths[0] != paths[1]:
             return False

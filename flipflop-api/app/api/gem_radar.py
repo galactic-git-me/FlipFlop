@@ -255,6 +255,33 @@ async def playbook_market_capture(body:PlaybookMarketCapture,db:AsyncSession=Dep
     from app.services.playbook_extension import ingest
     return await ingest(db,body)
 
+
+class PlaybookProductCapture(StrictModel):
+    listing_id: int = Field(gt=0)
+    url: str = Field(max_length=4000)
+    html: str = Field(min_length=1,max_length=3_000_000)
+
+
+@router.get('/playbook-capture-targets')
+async def playbook_capture_targets(limit:int=60,force:bool=False,db:AsyncSession=Depends(get_db),
+        _:None=Depends(require_operator)):
+    from app.services.playbook_extension_capture import capture_targets
+    return {'targets':await capture_targets(db,limit,force=force)}
+
+
+@router.post('/playbook-product-captures')
+async def playbook_product_capture(body:PlaybookProductCapture,db:AsyncSession=Depends(get_db),
+        _:None=Depends(require_operator)):
+    from app.models.listing import Listing
+    from app.services.playbook_extension_capture import CaptureRejected,store_submission
+    listing=await db.get(Listing,body.listing_id)
+    try:
+        result=await store_submission(db,listing,body.url,body.html)
+    except CaptureRejected as error:
+        raise HTTPException(status_code=422,detail=str(error))
+    await db.commit()
+    return result
+
 # Phase 2 can persist temporary/non-actionable classifications while identity
 # resolution is still running (for example ``IDENTITY_PENDING``).  Those
 # statuses are useful to pipeline monitoring, but are deliberately not part of

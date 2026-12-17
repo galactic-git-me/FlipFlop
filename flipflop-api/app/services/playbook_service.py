@@ -350,7 +350,7 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
             result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,
                 catalogue_sync=catalogue_sync,maintain_live_offers=False,defer_compatibility=True,
                 allow_model_identity_extraction=False,reconcile_catalogue_cpks=not cpk_reconciled,
-                cell_ids=[cell_id]),timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
+                import_verified_prices=True,cell_ids=[cell_id]),timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
             await db.commit()
         cpk_reconciled=True
         offers.extend(result['offers'])
@@ -3272,7 +3272,7 @@ def component_price_change_review(previous_offer, current_offer, *, threshold=De
 
 async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, maintain_live_offers=True,
         resolve_missing=True, cell_ids=None, defer_compatibility=True, allow_model_identity_extraction=True,
-        reconcile_catalogue_cpks=True):
+        reconcile_catalogue_cpks=True, import_verified_prices=False):
     import asyncio
     if cell_ids is not None and (not cell_ids or set(cell_ids)-{row['id'] for row in definitions()['builds']}):
         raise HTTPException(422,'Choose existing Playbook cell IDs to rebuild')
@@ -3313,9 +3313,12 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
             pools[parent.id]=await _catalogue_candidates(db,parent.id,'curated',source_cache)
         if parent.id not in prepared:
             # Exact-source validation is preparation, not publication authority.
-            # Keep commercial evidence imports behind the existing live policy.
+            # Live offers keep commercial evidence imports behind the live policy.
+            # A proposal rebuild may also record fresh, exact, new retail captures
+            # (import_current_catalogue_prices enforces that); approval still
+            # needs the operator, and nothing here publishes a price.
             pools[parent.id]=await prepare_candidates(db,parent,pools[parent.id],
-                reconcile_prices=maintain_live_offers and mvp_enabled(parent))
+                reconcile_prices=(maintain_live_offers and mvp_enabled(parent)) or import_verified_prices)
             prepared.add(parent.id)
         if progress: progress(f"Rechecking {definition['id']} compatibility and delivery prices")
         offer=await build_cell_offer(db,definition,parent,settings,pools[parent.id],benchmark_index,paid_sales)

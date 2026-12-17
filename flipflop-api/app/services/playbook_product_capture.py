@@ -22,6 +22,7 @@ CAPTURED_SUPPLIER_HOSTS={
     'pcupgrade.co.uk','www.pcupgrade.co.uk',
     'hardvance.co.uk','www.hardvance.co.uk',
     'senetic.co.uk','www.senetic.co.uk',
+    'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk',
 }
 PARSER_VERSION=19
 
@@ -857,6 +858,13 @@ def parse_product_capture(html,url):
     from app.services.commercial_readiness import same_listing_product
     if not identity or not same_listing_product(identity,url):
         return {'status':'unresolved','reason':'Product identity does not match the requested listing'}
+    # Shopify stores put the sold variant on the offer URL, not the product URL.
+    if (urlsplit(url).hostname or '').casefold().removeprefix('www.') in {'pcpowerup.co.uk','xinixworld.co.uk'}:
+        from urllib.parse import parse_qs as _query_values
+        offer_variant=_query_values(urlsplit(offer.get('url') or '').query).get('variant')
+        requested_variant=_query_values(urlsplit(url).query).get('variant')
+        if not requested_variant or not offer_variant or offer_variant!=requested_variant:
+            return {'status':'unresolved','reason':'Shopify variant does not match the requested listing'}
     stock=(offer.get('availability') or '').rsplit('/',1)[-1]
     shipping=offer.get('shippingDetails',[])
     shipping=shipping if isinstance(shipping,list) else [shipping]
@@ -893,7 +901,8 @@ def parse_product_capture(html,url):
     if condition=='unknown' and (urlsplit(url).hostname or '').casefold() in {
             'overclockers.co.uk','www.overclockers.co.uk','awd-it.co.uk','www.awd-it.co.uk',
             'alphacomponents.co.uk','www.alphacomponents.co.uk',
-            'pcupgrade.co.uk','www.pcupgrade.co.uk'}:
+            'pcupgrade.co.uk','www.pcupgrade.co.uk',
+            'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk'}:
         # These allowlisted first-party retail product pages sell ordinary
         # retail stock by default; second-hand/B-grade/refurbished stock is
         # separately labelled. Preserve the basis so source review can audit
@@ -1277,7 +1286,59 @@ def playbook_capture_listing_ids(proposals,requested_listing_ids=None):
             if role.startswith('os') and not any(host in str(part.get('source_url') or '').casefold() for host in ('gamers-outlet.net',)):
                 continue
             listing_ids.add(listing_id)
+            listing_ids.update(_alternate_offer_listing_ids(part))
     return listing_ids
+
+
+def _eligible_alternate_offers(part):
+    """Other retailers' new fixed-price offers on a supported exact product page.
+
+    Retailers are equal candidates: every linked offer needs its own fresh exact
+    page capture, otherwise only the pinned listing can ever win on price.
+    """
+    for offer in part.get('supplier_offers') or []:
+        if (isinstance(offer,dict)
+                and str(offer.get('condition') or 'new').casefold()=='new'
+                and str(offer.get('listing_type') or 'buy_it_now').casefold()=='buy_it_now'
+                and supported_product_url(str(offer.get('url') or ''))):
+            yield offer
+
+
+def _alternate_offer_listing_ids(part):
+    ids=set()
+    for offer in _eligible_alternate_offers(part):
+        db_id=offer.get('listing_db_id')
+        if isinstance(db_id,int) and not isinstance(db_id,bool):
+            ids.add(db_id)
+    return ids
+
+
+def playbook_alternate_offer_urls(proposals):
+    """URLs of eligible alternates whose offer carries no listing id yet.
+
+    A never-captured offer is exactly the one that most needs a capture, and it
+    has no ``listing_db_id`` until then, so it is resolved from its URL.
+    """
+    urls=set()
+    for proposal in proposals:
+        if (getattr(proposal,'demand_signals',None) or {}).get('source')!='catalogue_playbook_service_v1':
+            continue
+        data=getattr(proposal,'proposed_data',None) or {}
+        for part in [*data.get('components',[]),*(item.get('component') or {} for item in data.get('upsells',[]))]:
+            for offer in _eligible_alternate_offers(part):
+                if not isinstance(offer.get('listing_db_id'),int):
+                    urls.add(str(offer['url']))
+    return urls
+
+
+async def resolve_alternate_listing_ids(db,proposals):
+    """Active catalogue listings whose exact URL matches an uncaptured alternate offer."""
+    urls=playbook_alternate_offer_urls(proposals)
+    if not urls:
+        return set()
+    from app.models.listing import Listing
+    rows=await db.execute(select(Listing.id).where(Listing.url.in_(urls),Listing.status=='active'))
+    return {row[0] for row in rows}
 
 
 def _benchmark_qualified_missing_alternative(listing, missing_targets, benchmark_index,
@@ -1452,6 +1513,7 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             *(item.get('component') or {} for item in (proposal.proposed_data or {}).get('upsells',[]))]
         if part.get('listing_id')}
     ids=playbook_capture_listing_ids(proposals,requested_listing_ids=listing_ids)
+    ids|=await resolve_alternate_listing_ids(db,proposals)
     # Software offers are captured from the explicitly selected provider's
     # exact product pages. Include selected Gamers Outlet Windows and Office
     # offers even when a proposal does not currently select them.
