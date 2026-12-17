@@ -42,10 +42,18 @@ def publication_snapshot(definition, segment, catalogue_slots, cases, *, require
     present = {slot['slot_type'] for slot in slots}
     if required - present:
         raise PublicationError('The Playbook is missing required component slots')
+    def is_unselected_extra(slot):
+        # Optional upsell slots (case fans, ...) need no default: a cell is
+        # complete without them, so they stay out of the baseline.
+        return (slot['slot_type'] not in required and slot['slot_type'] != 'case'
+                and not slot.get('default_variant_id'))
+
     components = {}
     selections = {}
     for slot in slots:
         if slot['slot_type'] == 'case':
+            continue
+        if is_unselected_extra(slot):
             continue
         default = next((part for values in slot['variants_by_tier'].values() for part in values
                         if part['id'] == slot.get('default_variant_id')), None)
@@ -62,7 +70,7 @@ def publication_snapshot(definition, segment, catalogue_slots, cases, *, require
         raise PublicationError('Select an available case with a matching priced case-catalogue identity')
     components['case'] = case['name']
     baseline = sum(next(part['display_price'] for values in slot['variants_by_tier'].values() for part in values
-                        if part['id'] == slot['default_variant_id']) for slot in slots if slot['slot_type'] != 'case') + case['rrp_gbp']
+                        if part['id'] == slot['default_variant_id']) for slot in slots if slot['slot_type'] != 'case' and not is_unselected_extra(slot)) + case['rrp_gbp']
     for slot in slots:
         slot['approved_build_price'] = float(segment.selling_price)
         slot['baseline_parts_total'] = float(baseline)

@@ -44,3 +44,18 @@ def test_non_multidrive_cell_omits_an_unneeded_segment_alias_slot():
     snapshot=publication_snapshot(definition,segment,slots,[{'id':301,'name':'Corsair 4000D','rrp_gbp':100}])
 
     assert not any(slot['slot_type']=='storage_secondary' for slot in snapshot['slots'])
+
+
+def test_optional_upsell_slot_without_a_default_does_not_block_publication():
+    definition=base_definition('4TB PCIe 4.0 NVMe SSD')
+    roles=['cpu','motherboard','ram','gpu','storage','cooling','psu','case','fan']
+    variants={role:300+index for index,role in enumerate(roles) if role!='fan'}
+    slots=[make_slot(index+1,role,variants.get(role,999),
+        'Corsair 4000D' if role=='case' else definition['components'].get(role,role)) for index,role in enumerate(roles)]
+    slots[-1]['variants_by_tier']['mid']=[]
+    segment=SimpleNamespace(is_live=True,selling_price=2000,components=variants)
+
+    snapshot=publication_snapshot(definition,segment,slots,[{'id':301,'name':'Corsair 4000D','rrp_gbp':100}])
+
+    assert 'fan' not in snapshot['components']
+    assert {slot['baseline_parts_total'] for slot in snapshot['slots']}=={170}
