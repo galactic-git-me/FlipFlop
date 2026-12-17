@@ -46,3 +46,48 @@ def test_a_next_day_retailer_without_an_estimate_gets_the_agreed_default():
     assert resolved_arrival('overclockers', {'delivery_working_days': 2, 'delivery_estimate_source': 'scraped'})[0] == 2
     assert resolved_arrival('amazon', {'prime_eligible': True})[0] == 1
     assert resolved_arrival('alibaba', {})[0] is None
+
+
+def test_prime_flagged_amazon_offers_assume_a_prime_member_not_the_anonymous_estimate():
+    # The captured estimate is what an anonymous visitor sees; the owner is a Prime member.
+    slow = {'delivery_working_days': 8, 'delivery_estimate_source': 'amazon_displayed_default_destination'}
+    assert resolved_arrival('amazon', {**slow, 'prime_eligible': True}) == (1, 'prime_default')
+    assert resolved_arrival('amazon', slow)[0] == 8
+    assert resolved_arrival('amazon', {**slow, 'prime_eligible': None})[0] == 8
+    assert resolved_arrival('overclockers', {**slow, 'prime_eligible': True})[0] == 8
+
+
+def test_only_national_prime_offers_at_the_captured_price_set_the_prime_flag():
+    from app.services.amazon_catalog_search import prime_eligibility_from_summary
+    offers = lambda *rows: {'body': {'lowestPricedOffers': [{'offers': [
+        {'listingPrice': {'amount': price, 'currencyCode': 'GBP'}, 'primeDetails': {'eligibility': tier}}
+        for price, tier in rows]}]}}
+    assert prime_eligibility_from_summary(offers((231.99, 'NATIONAL')), 231.99) is True
+    assert prime_eligibility_from_summary(offers((231.99, 'REGIONAL')), 231.99) is None
+    assert prime_eligibility_from_summary(offers((231.99, 'NONE')), 231.99) is None
+    assert prime_eligibility_from_summary(offers((199.00, 'NATIONAL')), 231.99) is None
+    assert prime_eligibility_from_summary({}, 231.99) is None
+
+
+def test_the_amazon_capture_takes_the_prime_default_from_the_seller_api(monkeypatch):
+    import asyncio
+    from app.services import amazon_sp_api, playbook_product_capture as capture
+
+    class FakeApi:
+        configured = True
+        tier = 'NATIONAL'
+        async def get_competitive_summaries(self, asins):
+            return {'responses': [{'body': {'lowestPricedOffers': [{'offers': [
+                {'listingPrice': {'amount': 231.99, 'currencyCode': 'GBP'}, 'primeDetails': {'eligibility': self.tier}}]}]}}]}
+
+    monkeypatch.setattr(amazon_sp_api, 'AmazonSPAPI', FakeApi)
+    page = {'status': 'captured', 'item_gbp': '231.99', 'delivery_working_days': 8,
+            'delivery_estimate_source': 'amazon_displayed_default_destination', 'prime_eligible': None}
+    url = 'https://www.amazon.co.uk/dp/B0CTD76W9C'
+    result = asyncio.run(capture._overlay_amazon_api_offer(dict(page), url))
+    assert result['prime_eligible'] is True
+    assert (result['delivery_working_days'], result['delivery_estimate_source']) == (1, 'prime_default')
+    assert result['page_delivery_working_days'] == 8
+    FakeApi.tier = 'NONE'
+    assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), url)) == page
+    assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), 'https://www.overclockers.co.uk/x')) == page
