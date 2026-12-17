@@ -124,7 +124,7 @@
       "description": "Beautiful machines, built to be admired.",
       "use": "Premium 1440p/4K gaming and showcase build",
       "components": {
-        "cpu": "AMD Ryzensets 7 7800X3D Processor with 3D V Cache",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
         "motherboard": "ASUS PRIME X870-P WIFI AMD ATX motherboard",
         "ram": "32GB (2x16GB) DDR5-6000 CL38",
         "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
@@ -135,7 +135,7 @@
         "os": "Windows 11 Home"
       },
       "pins": {
-        "cpu": 14898,
+        "cpu": 14926,
         "motherboard": 15078,
         "ram": 20765,
         "gpu": 13950,
@@ -239,25 +239,25 @@
       "description": "For design courses, code and serious downtime.",
       "use": "Design, engineering coursework, Adobe and 1440p gaming",
       "components": {
-        "cpu": "Intel Core Ultra 7 Processor 270K Plus",
-        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
         "ram": "64GB (2x32GB) DDR5-6000 CL40",
         "gpu": "MSI GeForce RTX 5070 12G VENTUS 2X OC Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Lian Li Lancool 207",
+        "case": "Fractal Design Pop Air Black",
         "psu": "CORSAIR RM850e 850W",
-        "cooling": "ARCTIC Liquid Freezer III Pro 240",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
       },
       "pins": {
-        "cpu": 14938,
-        "motherboard": 17153,
+        "cpu": 14926,
+        "motherboard": 15080,
         "ram": 19831,
         "gpu": 13451,
         "storage": 21394,
-        "cooling": 14855,
+        "cooling": 14845,
         "psu": 15143,
-        "case": 20551
+        "case": 20760
       }
     },
     {
@@ -412,7 +412,7 @@
       "components": {
         "cpu": "AMD Ryzensets 9 9950X Processor",
         "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
-        "ram": "96GB (2x48GB) DDR5-5200",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
         "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
         "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
@@ -423,7 +423,7 @@
       "pins": {
         "cpu": 14922,
         "motherboard": 15046,
-        "ram": 21506,
+        "ram": 19831,
         "gpu": 19690,
         "storage": 15951,
         "cooling": 21537,
@@ -500,7 +500,7 @@
       "components": {
         "cpu": "AMD Ryzensets 9 9950X Processor",
         "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
-        "ram": "96GB (2x48GB) DDR5-5200",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
         "gpu": "Asrock Radeon AI Pro R9700 Creator 32GB GDDR6 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
         "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
@@ -511,7 +511,7 @@
       "pins": {
         "cpu": 14922,
         "motherboard": 15046,
-        "ram": 21506,
+        "ram": 19831,
         "gpu": 20964,
         "storage": 15951,
         "cooling": 21537,
@@ -588,7 +588,7 @@
       "components": {
         "cpu": "AMD Ryzensets 9 9950X Processor",
         "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
-        "ram": "96GB (2x48GB) DDR5-5200",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
         "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
         "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
@@ -599,7 +599,7 @@
       "pins": {
         "cpu": 14922,
         "motherboard": 15046,
-        "ram": 21506,
+        "ram": 19831,
         "gpu": 19690,
         "storage": 15951,
         "cooling": 14856,
