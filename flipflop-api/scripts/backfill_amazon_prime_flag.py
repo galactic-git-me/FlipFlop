@@ -15,7 +15,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.database import AsyncSessionLocal
 from app.models.listing import Listing
 from app.services.amazon_catalog_search import prime_eligibility_from_summary
-from app.services.amazon_sp_api import AmazonSPAPI
+from app.services.amazon_sp_api import AmazonSPAPI, AmazonSPAPIError
 
 BATCH = 20
 CAPTURE_KEY = "playbook_product_capture"
@@ -43,7 +43,14 @@ async def main(apply: bool) -> None:
         for start in range(0, len(targets), BATCH):
             chunk = targets[start:start + BATCH]
             asins = [asin for _, asin, _ in chunk]
-            responses = (await api.get_competitive_summaries(asins)).get("responses") or []
+            for attempt in range(8):
+                try:
+                    responses = (await api.get_competitive_summaries(asins)).get("responses") or []
+                    break
+                except AmazonSPAPIError as error:
+                    if error.status_code != 429 or attempt == 7:
+                        raise
+                    await asyncio.sleep(60)
             for (listing, asin, price), response in zip(chunk, responses):
                 if prime_eligibility_from_summary(response, price) is True:
                     flagged += 1
