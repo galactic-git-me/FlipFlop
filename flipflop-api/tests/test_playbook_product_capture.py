@@ -335,3 +335,26 @@ def test_capture_targets_include_other_retailers_new_offers_for_the_same_part():
     proposal=SimpleNamespace(demand_signals={'source':'catalogue_playbook_service_v1'},
         proposed_data={'components':[part],'upsells':[]})
     assert playbook_capture_listing_ids([proposal])=={1,2}
+
+
+def _shopify_page(host, slug, condition=None):
+    import json
+    offer={'@type':'Offer','priceCurrency':'GBP','price':'79.99','availability':'http://schema.org/InStock',
+        'url':f'https://{host}/products/{slug}?variant=123'}
+    if condition:offer['itemCondition']=condition
+    product={'@type':'Product','name':'AMD Ryzen 5 8500G','sku':'X','url':f'https://{host}/products/{slug}','offers':offer}
+    return '<script type="application/ld+json">'+json.dumps(product)+'</script>'
+
+
+def test_shopify_retailers_capture_the_variant_page_and_default_to_new():
+    from app.services.playbook_product_capture import parse_product_capture, supported_product_url
+    for host in ('pcpowerup.co.uk','www.xinixworld.co.uk'):
+        url=f'https://{host}/products/ryzen_5_8500g?variant=123&utm_source=google'
+        assert supported_product_url(url)
+        result=parse_product_capture(_shopify_page(host,'ryzen_5_8500g'),url)
+        assert result['status']=='captured' and result['condition']=='new' and result['stock_status']=='available'
+    other=parse_product_capture(_shopify_page('pcpowerup.co.uk','ryzen_5_8500g'),
+        'https://pcpowerup.co.uk/products/ryzen_5_8500g?variant=999')
+    assert other['status']=='unresolved'
+    refurb=_shopify_page('pcpowerup.co.uk','ryzen_5_8500g').replace('AMD Ryzen 5 8500G','AMD Ryzen 5 8500G Refurbished')
+    assert parse_product_capture(refurb,'https://pcpowerup.co.uk/products/ryzen_5_8500g?variant=123')['condition']=='unknown'

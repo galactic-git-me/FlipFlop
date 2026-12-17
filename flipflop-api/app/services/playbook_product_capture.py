@@ -22,6 +22,7 @@ CAPTURED_SUPPLIER_HOSTS={
     'pcupgrade.co.uk','www.pcupgrade.co.uk',
     'hardvance.co.uk','www.hardvance.co.uk',
     'senetic.co.uk','www.senetic.co.uk',
+    'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk',
 }
 PARSER_VERSION=19
 
@@ -857,6 +858,13 @@ def parse_product_capture(html,url):
     from app.services.commercial_readiness import same_listing_product
     if not identity or not same_listing_product(identity,url):
         return {'status':'unresolved','reason':'Product identity does not match the requested listing'}
+    # Shopify stores put the sold variant on the offer URL, not the product URL.
+    if (urlsplit(url).hostname or '').casefold().removeprefix('www.') in {'pcpowerup.co.uk','xinixworld.co.uk'}:
+        from urllib.parse import parse_qs as _query_values
+        offer_variant=_query_values(urlsplit(offer.get('url') or '').query).get('variant')
+        requested_variant=_query_values(urlsplit(url).query).get('variant')
+        if not requested_variant or not offer_variant or offer_variant!=requested_variant:
+            return {'status':'unresolved','reason':'Shopify variant does not match the requested listing'}
     stock=(offer.get('availability') or '').rsplit('/',1)[-1]
     shipping=offer.get('shippingDetails',[])
     shipping=shipping if isinstance(shipping,list) else [shipping]
@@ -893,7 +901,8 @@ def parse_product_capture(html,url):
     if condition=='unknown' and (urlsplit(url).hostname or '').casefold() in {
             'overclockers.co.uk','www.overclockers.co.uk','awd-it.co.uk','www.awd-it.co.uk',
             'alphacomponents.co.uk','www.alphacomponents.co.uk',
-            'pcupgrade.co.uk','www.pcupgrade.co.uk'}:
+            'pcupgrade.co.uk','www.pcupgrade.co.uk',
+            'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk'}:
         # These allowlisted first-party retail product pages sell ordinary
         # retail stock by default; second-hand/B-grade/refurbished stock is
         # separately labelled. Preserve the basis so source review can audit
