@@ -26,6 +26,9 @@ def publication_snapshot(definition, segment, catalogue_slots, cases, *, require
     slots = curated_slots(catalogue_slots, definition, chosen_ids)
     required = {'cpu', 'motherboard', 'ram', 'storage', 'cooling', 'psu'}
     required.update(set(definition.get('components', {})) - {'case'})
+    if 'integrated' in str(definition.get('components', {}).get('gpu') or '').casefold():
+        # Integrated graphics are the CPU/board, not a separate purchasable part.
+        required.discard('gpu')
     storage_items=[item.strip() for item in str(definition.get('components',{}).get('storage') or '').split('+') if item.strip()]
     if len(storage_items)>1:
         required.add('storage_secondary')
@@ -57,7 +60,8 @@ def publication_snapshot(definition, segment, catalogue_slots, cases, *, require
             continue
         default = next((part for values in slot['variants_by_tier'].values() for part in values
                         if part['id'] == slot.get('default_variant_id')), None)
-        if not default or default.get('availability') != 'active' or not positive_price(default.get('display_price')):
+        if not default or default.get('availability') != 'active' or not (positive_price(default.get('display_price'))
+                                  or (slot['slot_type'] == 'os_secondary' and default.get('display_price') == 0)):
             raise PublicationError(f"Select an available, priced {slot['slot_type']} in this Playbook cell")
         selections[int(slot['slot_id'])] = int(default['id'])
         components[slot['slot_type']] = default['title']

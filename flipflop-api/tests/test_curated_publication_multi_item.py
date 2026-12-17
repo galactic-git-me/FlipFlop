@@ -59,3 +59,33 @@ def test_optional_upsell_slot_without_a_default_does_not_block_publication():
 
     assert 'fan' not in snapshot['components']
     assert {slot['baseline_parts_total'] for slot in snapshot['slots']}=={170}
+
+
+def test_integrated_graphics_cell_publishes_without_a_discrete_gpu():
+    definition=base_definition('1TB NVMe SSD')
+    definition['components']['gpu']='Radeon Vega integrated'
+    roles=['cpu','motherboard','ram','gpu','storage','cooling','psu','case']
+    variants={role:400+index for index,role in enumerate(roles) if role!='gpu'}
+    slots=[make_slot(index+1,role,variants.get(role,999),
+        'Corsair 4000D' if role=='case' else definition['components'].get(role,role)) for index,role in enumerate(roles)]
+    slots[3]['variants_by_tier']['mid']=[]
+    segment=SimpleNamespace(is_live=True,selling_price=1000,components=variants)
+
+    snapshot=publication_snapshot(definition,segment,slots,[{'id':301,'name':'Corsair 4000D','rrp_gbp':100}])
+
+    assert 'gpu' not in snapshot['components']
+
+
+def test_free_secondary_os_is_publishable_at_zero_price():
+    definition=base_definition('1TB NVMe SSD')
+    definition['components']['os']='Ubuntu 24.04 LTS + Windows 11 Pro dual-boot'
+    roles=['cpu','motherboard','ram','gpu','storage','cooling','psu','os','os_secondary','case']
+    variants={role:500+index for index,role in enumerate(roles)}
+    slots=[make_slot(index+1,role,variants[role],
+        'Corsair 4000D' if role=='case' else definition['components'].get(role,role),
+        price=0 if role=='os_secondary' else 10) for index,role in enumerate(roles)]
+    segment=SimpleNamespace(is_live=True,selling_price=1000,components=variants)
+
+    snapshot=publication_snapshot(definition,segment,slots,[{'id':301,'name':'Corsair 4000D','rrp_gbp':100}])
+
+    assert 'os_secondary' in snapshot['components']
