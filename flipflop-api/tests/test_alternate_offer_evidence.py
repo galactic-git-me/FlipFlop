@@ -91,3 +91,7 @@ def test_the_amazon_capture_takes_the_prime_default_from_the_seller_api(monkeypa
     FakeApi.tier = 'NONE'
     assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), url)) == page
     assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), 'https://www.overclockers.co.uk/x')) == page
+
+
+def test_awd_it_counts_as_a_next_day_retailer():
+    assert resolved_arrival('awd_it', {'delivery_working_days': None}) == (1, 'next_day_retailer_default')
