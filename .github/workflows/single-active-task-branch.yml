@@ -11,8 +11,12 @@ permissions:
 jobs:
   enforce-one-task-pr:
     if: >-
-      contains(fromJSON('["feat/","feature/","fix/","chore/","docs/","codex/"]'),
-      format('{0}/', github.event.pull_request.head.ref))
+      startsWith(github.event.pull_request.head.ref, 'feat/') ||
+      startsWith(github.event.pull_request.head.ref, 'feature/') ||
+      startsWith(github.event.pull_request.head.ref, 'fix/') ||
+      startsWith(github.event.pull_request.head.ref, 'chore/') ||
+      startsWith(github.event.pull_request.head.ref, 'docs/') ||
+      startsWith(github.event.pull_request.head.ref, 'codex/')
     runs-on: ubuntu-latest
     steps:
       - name: Check for another open task pull request

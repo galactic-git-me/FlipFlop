@@ -135,3 +135,17 @@ async def test_competitive_summary_retries_transient_server_errors():
 
     assert result == {"responses": []}
     assert request.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_candidate_limit_caps_the_asins_priced():
+    items = [{"asin": f"B00000000{i}", "summaries": [{"itemName": f"Item {i}"}]} for i in range(5)]
+    client = SimpleNamespace(
+        configured=True,
+        search_catalog_items_by_keywords=AsyncMock(return_value={"items": items, "pagination": {}}),
+        get_competitive_summaries=AsyncMock(return_value={"responses": []}),
+    )
+
+    await search_amazon_catalog_with_offers(client, "example", candidate_limit=2)
+
+    assert client.get_competitive_summaries.await_args.args[0] == ["B000000000", "B000000001"]
