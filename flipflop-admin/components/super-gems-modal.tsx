@@ -123,19 +123,19 @@ async function fetchCategoryGems(category: ComponentCategory): Promise<GroupedPa
     .map(item => ({
       name: item.listing?.title ?? item.title,
       category: category === "cooler" ? "cooling" : category,
-      image_url: item.listing?.image_url ?? item.image_url ?? null,
-      cheapest_price: item.delivered_price ?? item.listing?.current_delivered_price ?? item.price ?? null,
+      image_url: item.listing?.imageUrl ?? item.listing?.image_url ?? item.image_url ?? null,
+      cheapest_price: item.listing?.currentDeliveredPrice ?? item.delivered_price ?? item.listing?.current_delivered_price ?? item.price ?? null,
       cheapest_source: item.source ?? item.source_name ?? item.listing?.source ?? null,
       cheapest_url: item.listing?.url ?? item.url ?? null,
-      cheapest_good_price: item.delivered_price ?? item.listing?.current_delivered_price ?? item.price ?? null,
+      cheapest_good_price: item.listing?.currentDeliveredPrice ?? item.delivered_price ?? item.listing?.current_delivered_price ?? item.price ?? null,
       cheapest_good_source: item.source ?? item.source_name ?? item.listing?.source ?? null,
       cheapest_good_url: item.listing?.url ?? item.url ?? null,
       price_used: null, price_refurb: null, price_new: null, last_price_update: null,
       all_sources: [],
       gem_classification: item.classification === "SUPER_GEM" ? "super_gem" : "gem",
-      gem_score: item.deal_score ?? null,
+      gem_score: item.dealScore ?? item.deal_score ?? null,
       claude_verdict: item.classification === "SUPER_GEM" ? "GEM" : "GOOD",
-      claude_reasoning: item.reasoning_summary ?? null,
+      claude_reasoning: item.reasoningSummary ?? item.reasoning_summary ?? null,
     }));
 
   const byName = new Map<string, GroupedPart>();
