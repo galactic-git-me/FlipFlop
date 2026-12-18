@@ -162,6 +162,12 @@ def api_socket_ready(host: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+# A running listener that disappears is restarted quickly; a cold start (imports,
+# schema initialisation) gets a longer allowance before its first listener appears.
+LISTENER_LOST_SECONDS = 15
+LISTENER_STARTUP_SECONDS = 180
+
+
 def supervise(host: str, port: int) -> None:
     from watchfiles import PythonFilter, watch
 
@@ -197,6 +203,7 @@ def supervise(host: str, port: int) -> None:
 
             restart_for_change = False
             listener_failed_since = None
+            listener_was_ready = False
             for changes in watch(
                 *watch_roots,
                 watch_filter=PythonFilter(),
@@ -213,10 +220,11 @@ def supervise(host: str, port: int) -> None:
                     break
                 if api_socket_ready(host, port):
                     listener_failed_since = None
+                    listener_was_ready = True
                 elif listener_failed_since is None:
                     listener_failed_since = time.monotonic()
-                elif time.monotonic() - listener_failed_since >= 15:
-                    print("[WARN] API listener unavailable for 15 seconds while serving process remained alive; restarting it.", flush=True)
+                elif time.monotonic() - listener_failed_since >= (LISTENER_LOST_SECONDS if listener_was_ready else LISTENER_STARTUP_SECONDS):
+                    print("[WARN] API listener unavailable too long while serving process remained alive; restarting it.", flush=True)
                     changed_paths = []
                     break
                 if changes:
