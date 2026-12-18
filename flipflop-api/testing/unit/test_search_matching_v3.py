@@ -67,6 +67,11 @@ class SearchV3Checks(unittest.TestCase):
         compact=last_resort_title_key('Fractal Design Define 7 Compact Black Mid Tower Chassis','case')
         self.assertIsNotNone(full);self.assertIsNotNone(compact);self.assertNotEqual(full,compact)
 
+    def test_airflow_edition_is_not_the_base_case_model(self):
+        base=last_resort_title_key('Corsair 4000D Black Tempered Glass PC Case','case')
+        airflow=last_resort_title_key('Corsair 4000D Airflow Black Tempered Glass PC Case','case')
+        self.assertIsNotNone(base);self.assertNotEqual(base,airflow)
+
     def test_known_mpn_source_alias_reuses_validated_cpu_identity(self):
         from app.gem_radar.cpk_pipeline import _valid_existing_cpk
         data=search_result_identity('AMD Ryzen 7 9800X3D 100-100001084WOF','cpu')['data']

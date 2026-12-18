@@ -361,8 +361,8 @@ async def _cases_with_real_models(db: AsyncSession) -> dict[int, str]:
         "from component_3d_assets a "
         "join catalogue_variants v on v.id = a.subject_id and a.subject_type::text = 'VARIANT' "
         "join listings l on l.id = v.listing_id "
-        "where a.status::text = 'FINAL' and a.glb_ref is not null "
-        "order by a.is_active desc, a.id desc"
+        "where a.status::text = 'FINAL' and a.is_active and a.glb_ref is not null "
+        "order by a.id desc"
     ))).all()
     model_by_key: dict[str, str] = {}
     for row in rows:
