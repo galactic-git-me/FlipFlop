@@ -3,7 +3,10 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{40}$')]
     [string]$ExpectedCommit,
 
-    [string]$RepositoryRoot = $env:FLIPFLOP_WORKTREE_REPO
+    [string]$RepositoryRoot = $env:FLIPFLOP_WORKTREE_REPO,
+
+    [ValidateSet('dev', 'main')]
+    [string]$SourceBranch = 'dev'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,7 +55,7 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
 $repo = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\')
 $runtime = Join-Path (Split-Path -Parent $repo) 'FlipFlop-dev-runtime'
 if (-not (Test-Path -LiteralPath $repo -PathType Container)) { throw "DEV repository does not exist: $repo" }
-Write-Host "[DEV] Push received for commit $ExpectedCommit; validating exact origin/dev source."
+Write-Host "[DEV] Push received for commit $ExpectedCommit; validating exact origin/$SourceBranch source."
 
 function Invoke-Git([string[]]$Arguments, [string]$WorkingDirectory = $repo) {
     $output = & git -C $WorkingDirectory @Arguments 2>&1
@@ -65,11 +68,11 @@ function Invoke-Git([string[]]$Arguments, [string]$WorkingDirectory = $repo) {
 if ([System.IO.Path]::GetFullPath((Invoke-Git @('rev-parse', '--show-toplevel'))).TrimEnd('\') -ine $repo) {
     throw "Configured path is not the FlipFlop repository root: $repo"
 }
-Invoke-Git @('fetch', '--quiet', 'origin', 'dev:refs/remotes/origin/dev') | Out-Null
-$remoteDev = Invoke-Git @('rev-parse', 'origin/dev')
-if ($remoteDev -cne $ExpectedCommit) { throw "Validated commit $ExpectedCommit is no longer origin/dev ($remoteDev); refusing stale deployment." }
+Invoke-Git @('fetch', '--quiet', 'origin', "${SourceBranch}:refs/remotes/origin/${SourceBranch}") | Out-Null
+$remoteTip = Invoke-Git @('rev-parse', "origin/$SourceBranch")
+if ($remoteTip -cne $ExpectedCommit) { throw "Validated commit $ExpectedCommit is no longer origin/$SourceBranch ($remoteTip); refusing stale deployment." }
 Invoke-Git @('cat-file', '-e', "$ExpectedCommit^{commit}") | Out-Null
-Write-Host "[DEV] Commit $ExpectedCommit is present at origin/dev. Preparing the isolated runtime checkout."
+Write-Host "[DEV] Commit $ExpectedCommit is present at origin/$SourceBranch. Preparing the isolated runtime checkout."
 
 # Use one reusable detached worktree so deployments never touch the developer's
 # primary checkout or create a new branch for every deployment.
