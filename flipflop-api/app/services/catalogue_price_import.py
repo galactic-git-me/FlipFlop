@@ -1,4 +1,5 @@
 """Capture catalogue listing costs automatically, without inventing availability."""
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from sqlalchemy import select
 from app.models.commerce_evidence import SupplierOfferEvidence
 
@@ -187,7 +188,7 @@ def source_from_offer(offer, now=None):
         'url', 'observation_id', 'item_gbp', 'observed_at')}, sort_keys=True).encode()).hexdigest()
     available = offer.get('stock_status') in {'available', 'in_stock'}
     return {**{key: offer.get(key) for key in _OFFER_SOURCE_KEYS},
-            'fresh': timedelta(0) <= now - observed <= timedelta(hours=24),
+            'fresh': timedelta(0) <= now - observed <= EVIDENCE_FRESHNESS,
             'active_listing': available, 'fingerprint': offer.get('fingerprint') or digest}
 
 

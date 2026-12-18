@@ -1,4 +1,5 @@
 """Per-component exact supplier choices for the customer's delivery pace."""
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from sqlalchemy import select
@@ -97,7 +98,7 @@ async def component_pace_sources(parts,policy,db):
         stored=(await db.execute(select(SupplierOfferEvidence).where(
             SupplierOfferEvidence.part_key.in_(list(evidence_keys))
         ))).scalars().all()
-        cutoff=datetime.now(timezone.utc)-timedelta(hours=24)
+        cutoff=datetime.now(timezone.utc)-EVIDENCE_FRESHNESS
         rows=[row for row in latest_listing_observations(stored)
               if row.observed_at.replace(tzinfo=row.observed_at.tzinfo or timezone.utc)>=cutoff
               and row.stock_confirmed and row.condition=='new'

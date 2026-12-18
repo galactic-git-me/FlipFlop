@@ -233,7 +233,7 @@ class CommercialQuoteTests(unittest.TestCase):
         self.assertLess(D(flexible["difference_from_standard_gbp"]), 0)
 
     def test_expiry_never_outlives_supplier_evidence(self):
-        offers = [replace(part, offer=replace(part.offer, observed_at=(NOW - timedelta(hours=23, minutes=59)).isoformat()))
+        offers = [replace(part, offer=replace(part.offer, observed_at=(NOW - timedelta(hours=47, minutes=59)).isoformat()))
                   for part in parts()]
         quote = self.quote(offers=offers)["modes"]["standard"]
         self.assertEqual(datetime.fromisoformat(quote["expires_at"]), NOW + timedelta(minutes=1))

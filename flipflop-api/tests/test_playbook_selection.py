@@ -206,7 +206,7 @@ def test_stored_offer_freshness_requires_current_timestamp_and_stock_evidence():
     assert _has_current_supplier(row)
 
     for update in (
-        {'observed_at':(now-timedelta(hours=25)).isoformat()},
+        {'observed_at':(now-timedelta(hours=49)).isoformat()},
         {'observed_at':now.replace(tzinfo=None).isoformat()},
         {'stock_evidence':None},
         {'match_basis':'title_similarity'},
