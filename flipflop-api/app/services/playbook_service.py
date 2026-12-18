@@ -2741,7 +2741,9 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         'summary':'CPU socket, memory generation, graphics interface and motherboard form factor.',
         'checks':[{'pair':check['code'], 'verdict':{
             'pass':'compatible','error':'incompatible','unknown':'insufficient_evidence',
-        }[check['severity']], 'message':check['message']} for check in fit_checks],
+        }[check['severity']], 'message':check['message'],
+        # Keep the fields the Playbook book reads for each check.
+        'explanation':check['message'],'evidence':[]} for check in fit_checks],
     }
 
     if missing_radios:
