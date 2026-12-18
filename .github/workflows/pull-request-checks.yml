@@ -50,7 +50,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: echo "::notice title=LIVE promotion merged::[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] GitHub pushed main commit $GITHUB_SHA; release tagging waits for successful source parity and repository checks."
       - name: Wait for exact DEV runtime deployment before LIVE promotion
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && (github.event.pull_request.head.ref == 'dev' || startsWith(github.event.pull_request.head.ref, 'promote/'))
         uses: actions/github-script@v7
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
