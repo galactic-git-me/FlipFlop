@@ -493,9 +493,24 @@ _extension_status_by_environment: dict[str, "ExtensionStatusResponse"] = {}
 
 @router.get("/health")
 async def health() -> dict[str, object]:
+    from app.config import get_settings
     from app.services.runtime_heartbeats import worker_heartbeat_status
 
-    return worker_heartbeat_status("gem-radar-queue")
+    local = worker_heartbeat_status("gem-radar-queue")
+    settings = get_settings()
+    if not settings.external_gem_radar_worker_enabled:
+        return local
+    # External-worker mode: this process runs no queue workers, so its own
+    # heartbeat table is always empty. Report the process that does.
+    url = f"{settings.gem_radar_standalone_url.rstrip('/')}/api/gem-radar/health"
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            response = await client.get(url)
+        response.raise_for_status()
+        remote = response.json()
+    except (httpx.HTTPError, ValueError):
+        return {**local, "ok": False, "state": "degraded", "source": "standalone_unreachable"}
+    return {**remote, "source": "standalone"}
 
 
 @router.get("/pipeline-status")

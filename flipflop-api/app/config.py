@@ -296,6 +296,9 @@ class Settings(BaseSettings):
     # Allow the web tier to persist scan submissions for a separate
     # Gem Radar worker to consume. This does not start any background work.
     external_gem_radar_worker_enabled: bool = False
+    # Where the external Gem Radar queue workers run; the API's health asks it
+    # because those workers heartbeat in that process, not in this one.
+    gem_radar_standalone_url: str = "http://127.0.0.1:18000"
 
     class Config:
         env_file = (".env", ".env.local")
