@@ -123,3 +123,16 @@ def test_single_name_match_with_conflicting_rgb_or_panel_is_left_unresolved():
 
     assert plan.links == {2: 9}
     assert plan.unmatched == [1]
+
+
+def test_sibling_link_is_not_inherited_across_rgb_or_panel_editions():
+    from app.services.case_product_linking import ListingRef, plan_links
+
+    linked = ListingRef(1, "Fractal Design Pop Air Black - Solid side panel", "Fractal Design", None, 9)
+    clash = ListingRef(2, "Fractal Design Pop Air RGB Black - Tempered Glass Clear Tint", "Fractal Design", None, None)
+    same = ListingRef(3, "Fractal Design Pop Air Black - Solid side panel", "Fractal Design", None, None)
+
+    plan = plan_links([linked, clash, same], [])
+
+    assert plan.links == {3: 9}
+    assert plan.unmatched == [2]

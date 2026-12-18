@@ -85,9 +85,12 @@ def plan_links(listings: Iterable[ListingRef], catalogue: Sequence[CatalogueRef]
 
     # 1. Keys already proven by listings that are linked today.
     key_to_ids: dict[str, set[int]] = defaultdict(set)
+    sibling_titles: dict[tuple[str, int], list[str]] = defaultdict(list)
     for item in listings:
         if item.case_catalogue_id is not None and _is_specific(item.title, item.brand, item.model):
-            key_to_ids[case_product_key(item.title, item.brand, item.model)].add(item.case_catalogue_id)
+            sibling_key = case_product_key(item.title, item.brand, item.model)
+            key_to_ids[sibling_key].add(item.case_catalogue_id)
+            sibling_titles[(sibling_key, item.case_catalogue_id)].append(item.title)
 
     # 2. Keys implied by catalogue names, kept apart so sibling evidence wins.
     name_to_ids: dict[str, set[int]] = defaultdict(set)
@@ -107,13 +110,16 @@ def plan_links(listings: Iterable[ListingRef], catalogue: Sequence[CatalogueRef]
         sibling = key_to_ids.get(key, set())
         named = name_to_ids.get(key, set())
         candidates, source = (sibling, "sibling") if sibling else (named, "name")
+        # Same normalized key is not enough: RGB and side-panel editions are
+        # different products, so a clash is left unresolved for review.
         if source == "name":
-            # Same normalized key is not enough: RGB and side-panel editions are
-            # different products, so a clash is left unresolved for review.
             candidates = {cid for cid in candidates if not variants_conflict(item.title, catalogue_names.get(cid, ""))}
-            if not candidates and named:
-                plan.unmatched.append(item.listing_id)
-                continue
+        else:
+            candidates = {cid for cid in candidates
+                          if any(not variants_conflict(item.title, t) for t in sibling_titles[(key, cid)])}
+        if not candidates and (sibling or named):
+            plan.unmatched.append(item.listing_id)
+            continue
         if len(candidates) == 1:
             plan.links[item.listing_id] = next(iter(candidates))
             if source == "sibling":
