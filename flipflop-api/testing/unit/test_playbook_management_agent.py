@@ -188,7 +188,9 @@ async def test_dispatcher_coalesces_only_fresh_source_events(monkeypatch):
 
     await autonomous_agent_handoffs.run_pending_agent_handoffs()
 
-    assert pending.await_args_list[0].kwargs["statuses"] == ("pending",)
+    # Failed source batches stay retryable: no statuses override, so the
+    # default (pending + failed) applies.
+    assert "statuses" not in pending.await_args_list[0].kwargs
     assert pending.await_args_list[1].kwargs["event_types"] == ("playbook_refresh_requested",)
 
 
