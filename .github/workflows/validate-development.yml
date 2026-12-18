@@ -105,7 +105,7 @@ jobs:
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffK')] [DEV] Deploying validated commit $env:EXPECTED_COMMIT to the Prometheus DEV host."
-          & ./scripts/deploy-development.ps1 -ExpectedCommit $env:EXPECTED_COMMIT -RepositoryRoot $env:FLIPFLOP_WORKTREE_REPO
+          & ./scripts/deploy-development.ps1 -ExpectedCommit $env:EXPECTED_COMMIT -RepositoryRoot $env:FLIPFLOP_WORKTREE_REPO -SourceBranch '${{ github.ref_name }}'
           if ($LASTEXITCODE -ne 0) { throw "DEV deployment failed with exit code $LASTEXITCODE." }
       - name: Verify DEV remains live after runner cleanup
         id: runtime-persistence
