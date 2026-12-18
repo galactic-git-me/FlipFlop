@@ -26,6 +26,10 @@ from app.services.commerce_pricing import _recent
 from app.services.curated_build_policy import definitions, matches_spec
 
 
+# Supplier evidence stays usable this long after capture. Capture runs about every
+# 12 hours, so 48 hours tolerates several missed or failed refresh cycles.
+EVIDENCE_FRESHNESS = timedelta(hours=48)
+
 def utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
@@ -342,7 +346,7 @@ def observation_data(listing, observation, score, lifecycle):
             and review.get('licence_review_fingerprint')==software['licence_review_fingerprint'])
         data['licence_source_reviewed_at']=review.get('reviewed_at') if data['licence_source_reviewed'] else None
     data["fingerprint"] = supplier_capture_fingerprint(data)
-    data["fresh"] = _recent(data["observed_at"], datetime.now(timezone.utc), timedelta(hours=24))
+    data["fresh"] = _recent(data["observed_at"], datetime.now(timezone.utc), EVIDENCE_FRESHNESS)
     return data
 
 
@@ -606,7 +610,7 @@ def official_free_software_preview(listing, source):
         'capture_refresh_warning':None,'prime_eligible':None,'active_listing':listing.status=='active',
         'lifecycle_status':None,'lifecycle_updated_at':None,'identity_source':'official_free_software',
         'postage_verified':True,'evidence_kind':'official_free_software',
-        'fresh':_recent(timestamp.isoformat(),datetime.now(timezone.utc),timedelta(hours=24))}
+        'fresh':_recent(timestamp.isoformat(),datetime.now(timezone.utc),EVIDENCE_FRESHNESS)}
     data['fingerprint']=supplier_capture_fingerprint(data)
     return data
 
@@ -686,7 +690,7 @@ async def _product_page_source_preview(db, listing, archived=None):
     }
     _apply_unknown_supplier_postage_fallback(data)
     data['fingerprint'] = supplier_capture_fingerprint(data)
-    data['fresh'] = _recent(data['observed_at'], datetime.now(timezone.utc), timedelta(hours=24))
+    data['fresh'] = _recent(data['observed_at'], datetime.now(timezone.utc), EVIDENCE_FRESHNESS)
     review=(listing.raw_specs or {}).get('playbook_licence_source_review') or {}
     data['licence_review_fingerprint']=capture.get('licence_review_fingerprint')
     data['licence_source_reviewed']=bool(review.get('reviewed') is True
