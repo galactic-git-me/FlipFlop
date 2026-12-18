@@ -110,3 +110,16 @@ def test_brand_is_read_from_the_title_and_junk_prefixes_are_removed():
     assert brand_from_title("LIAN LI LANCOOL 207 BLACK") == "Lian Li"
     assert brand_from_title("NZXT H5 FLOW 2024 BLACK") == "NZXT"
     assert brand_from_title("CORSAIR 3500X White") == "Corsair"
+
+
+def test_single_name_match_with_conflicting_rgb_or_panel_is_left_unresolved():
+    from app.services.case_product_linking import CatalogueRef, ListingRef, plan_links
+
+    catalogue = [CatalogueRef(9, "Fractal Design Pop Air Black - Solid side panel", "Fractal Design")]
+    clash = ListingRef(1, "Fractal Design Pop Air RGB Black - Tempered Glass Clear Tint", "Fractal Design", None, None)
+    exact = ListingRef(2, "Fractal Design Pop Air Black - Solid side panel", "Fractal Design", None, None)
+
+    plan = plan_links([clash, exact], catalogue)
+
+    assert plan.links == {2: 9}
+    assert plan.unmatched == [1]
