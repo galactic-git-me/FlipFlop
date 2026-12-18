@@ -163,7 +163,16 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         }
     }
     & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
-    if ($LASTEXITCODE -ne 0) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
+    if ($LASTEXITCODE -ne 0) {
+        # The runtime is a detached, clean deploy checkout. It may legitimately sit on a
+        # validated tip of the other release branch (dev <-> main), which is not an ancestor.
+        $knownTip = $false
+        foreach ($branch in @('dev', 'main')) {
+            & git -C $runtime merge-base --is-ancestor $runtimeHead "origin/$branch" 2>$null
+            if ($LASTEXITCODE -eq 0) { $knownTip = $true; break }
+        }
+        if (-not $knownTip) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
+    }
 
     if ($needsRuntimeStateMigration) {
         $env:FLIPFLOP_WORKTREE_REPO = $runtime
