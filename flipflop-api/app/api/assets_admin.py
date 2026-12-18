@@ -1379,8 +1379,15 @@ async def delete_catalogue_component(variant_id: int, background_tasks: Backgrou
         raise HTTPException(404, "Component not found")
     listing = (await db.execute(select(Listing).where(Listing.id == variant.listing_id).with_for_update())).scalar_one()
     now = datetime.utcnow().isoformat()
-    listing.raw_specs = {**(listing.raw_specs or {}), "catalogue_deleted": {"at": now, "by": str(getattr(admin, "id", "admin"))}}
-    siblings = (await db.execute(select(CatalogueVariant).where(CatalogueVariant.listing_id == listing.id).with_for_update())).scalars().all()
+    # A grouped case product is one inventory card backed by every supplier
+    # listing sharing its case catalogue row; deleting the card deletes them all.
+    group = [listing]
+    if listing.case_catalogue_id is not None:
+        group += (await db.execute(select(Listing).where(
+            Listing.case_catalogue_id == listing.case_catalogue_id, Listing.id != listing.id).with_for_update())).scalars().all()
+    for member in group:
+        member.raw_specs = {**(member.raw_specs or {}), "catalogue_deleted": {"at": now, "by": str(getattr(admin, "id", "admin"))}}
+    siblings = (await db.execute(select(CatalogueVariant).where(CatalogueVariant.listing_id.in_([m.id for m in group])).with_for_update())).scalars().all()
     for sibling in siblings:
         sibling.status = "rejected"
         sibling.curated_for_builds = False
