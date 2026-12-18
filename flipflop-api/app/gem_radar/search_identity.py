@@ -198,9 +198,10 @@ def last_resort_title_key(title, category, identity=None):
         if brand == 'nzxt':
             year = re.search(r'\b(20\d{2})\b', title)
             return ('title_product', 'case', brand, model, facts.get('colour', 'unknown_colour'),
-                    facts.get('rgb', False), year[1] if year else 'unknown_year')
+                    facts.get('rgb', False), year[1] if year else 'unknown_year',
+                    facts.get('panel', 'unspecified'))
         return ('title_product', 'case', brand, model, facts.get('colour', 'unknown_colour'),
-                facts.get('rgb', False))
+                facts.get('rgb', False), facts.get('panel', 'unspecified'))
     return None
 
 

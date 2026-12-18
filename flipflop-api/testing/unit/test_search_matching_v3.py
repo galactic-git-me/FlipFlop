@@ -49,6 +49,11 @@ class SearchV3Checks(unittest.TestCase):
         self.assertNotEqual(black,last_resort_title_key('NZXT H6 Flow White Compact Chassis','case'))
         self.assertNotEqual(black,last_resort_title_key('NZXT H6 Flow RGB Black Compact Chassis','case'))
 
+    def test_case_panel_editions_do_not_share_a_title_key(self):
+        mesh=last_resort_title_key('Fractal Design North Black Mesh PC Case','case')
+        glass=last_resort_title_key('Fractal Design North Black Tempered Glass PC Case','case')
+        self.assertIsNotNone(mesh);self.assertNotEqual(mesh,glass)
+
     def test_known_mpn_source_alias_reuses_validated_cpu_identity(self):
         from app.gem_radar.cpk_pipeline import _valid_existing_cpk
         data=search_result_identity('AMD Ryzen 7 9800X3D 100-100001084WOF','cpu')['data']
