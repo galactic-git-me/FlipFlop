@@ -21,7 +21,13 @@ async def catalogue_photo_inventory(db: AsyncSession, selected_ids: list[int] | 
         CatalogueVariant.status.in_(("active", "pending_review")),
     )
     if selected_ids is not None:
-        query = query.where(CatalogueVariant.listing_id.in_(select(CatalogueVariant.listing_id).where(CatalogueVariant.id.in_(selected_ids))))
+        selected_listings = select(CatalogueVariant.listing_id).where(CatalogueVariant.id.in_(selected_ids))
+        # Listings sharing a case product show one merged gallery, so approval must
+        # validate against every sibling listing, not only the selected owner.
+        selected_cases = select(Listing.case_catalogue_id).where(
+            Listing.id.in_(selected_listings), Listing.case_catalogue_id.is_not(None))
+        query = query.where(CatalogueVariant.listing_id.in_(
+            selected_listings.union(select(Listing.id).where(Listing.case_catalogue_id.in_(selected_cases)))))
     variants = (await db.execute(query.order_by(CatalogueVariant.id))).all()
     if not variants:
         return []
