@@ -2,7 +2,7 @@ name: Validate development
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, main]
   workflow_dispatch:
 
 permissions:
@@ -61,7 +61,7 @@ jobs:
 
   deploy-dev:
     needs: build-and-test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
     runs-on: [self-hosted, Windows, flipflop-coding-cleanup]
     timeout-minutes: 30
     permissions:

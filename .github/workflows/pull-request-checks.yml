@@ -86,8 +86,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          if [[ "$EVENT_NAME" == "pull_request" && "$BASE_REF" == "main" ]]; then
+          # DEV parity applies to promotion PRs; ordinary task PRs to main land first and are
+          # then deployed to DEV from main.
+          if [[ "$EVENT_NAME" == "pull_request" && "$BASE_REF" == "main" && ( "$PR_HEAD_REF" == "dev" || "$PR_HEAD_REF" == promote/* ) ]]; then
             git fetch --quiet origin dev:refs/remotes/origin/dev main:refs/remotes/origin/main
             bash scripts/verify-dev-source-parity.sh origin/dev "$PR_HEAD_SHA"
             python scripts/verify-dev-schema-attestation.py \
