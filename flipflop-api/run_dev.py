@@ -153,7 +153,7 @@ def relay_output(stream, changed_paths: list[str], started_at: float) -> None:
         print(line, end="", flush=True)
 
 
-def api_socket_ready(host: str, port: int, timeout: float = 1.0) -> bool:
+def api_socket_ready(host: str, port: int, timeout: float = 3.0) -> bool:
     """Check whether the supervised API has a live TCP listener."""
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -164,8 +164,8 @@ def api_socket_ready(host: str, port: int, timeout: float = 1.0) -> bool:
 
 # A running listener that disappears is restarted quickly; a cold start (imports,
 # schema initialisation) gets a longer allowance before its first listener appears.
-LISTENER_LOST_SECONDS = 15
-LISTENER_STARTUP_SECONDS = 180
+LISTENER_LOST_SECONDS = 60
+LISTENER_STARTUP_SECONDS = 600
 
 
 def supervise(host: str, port: int) -> None:
