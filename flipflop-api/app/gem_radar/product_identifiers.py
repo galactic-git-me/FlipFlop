@@ -163,7 +163,7 @@ def case_variant_facts(title: str, colour: str | None = None) -> dict:
                 colour_key = normalized
                 break
     noise = {
-        "airflow", "argb", "atx", "black", "blue", "case", "charcoal", "chassis",
+        "argb", "atx", "black", "blue", "case", "charcoal", "chassis",
         "chamber", "computer", "dual", "fans", "fan", "full", "gaming", "glass",
         "gray", "green", "grey", "high", "itx", "matx", "mesh", "mid",
         "panoramic", "panel", "pc", "pink", "pre", "performance", "rgb", "silver", "modular",
