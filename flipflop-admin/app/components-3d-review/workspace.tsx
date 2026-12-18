@@ -1132,9 +1132,13 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     }
   };
 
-  const queueApproval = (asset: Component3DAsset, batchId: string, notes: string) => {
-    if (approvalLocks.current.has(asset.id)) return;
+  // Resolves true once the backend saved the approval, false when it failed or was
+  // skipped. Failures stay visible with a retry button; callers that need the
+  // outcome (the swipe deck) await the result.
+  const queueApproval = (asset: Component3DAsset, batchId: string, notes: string): Promise<boolean> => {
+    if (approvalLocks.current.has(asset.id)) return Promise.resolve(false);
     approvalLocks.current.add(asset.id);
+    let saved = false;
     setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "queued" } }));
     approvalChain.current = approvalChain.current.then(async () => {
       setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "saving" } }));
@@ -1155,10 +1159,12 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
           return { ...current, assets: updated, decided, complete: decided === current.size };
         });
         setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "saved" } }));
+        saved = true;
       } catch (error) {
         setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "failed", error: error instanceof Error ? error.message : "Could not save approval" } }));
       } finally { approvalLocks.current.delete(asset.id); }
     });
+    return approvalChain.current.then(() => saved);
   };
 
   // Bulk approval works across review batches: every "Review model" click
@@ -1496,7 +1502,10 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
         approveLabel="Approve"
         rejectLabel="Reject"
         onClose={() => setSwipeDeck(null)}
-        onDecide={(asset, decision) => decision === "approve" ? queueApproval(asset, asset.review_batch_id!, "") : rejectModel(asset)}
+        onDecide={async (asset, decision) => {
+          if (decision !== "approve") return rejectModel(asset);
+          if (!(await queueApproval(asset, asset.review_batch_id!, ""))) throw new Error(`Could not save approval for ${asset.subject_name || asset.family_key}`);
+        }}
         renderCard={asset => asset.glb_ref ? <div className="h-full overflow-y-auto p-3"><Build3DViewer url={asset.glb_ref} /></div> : <p className="p-6 text-slate-400">No model file</p>}
         caption={asset => <div><p className="font-semibold text-white">{asset.subject_name || asset.family_key}</p><p className="text-xs text-slate-400">{asset.category} · {asset.status.replace("_", " ")}{asset.file_size_kb ? ` · ${(asset.file_size_kb / 1024).toFixed(0)} MB` : ""}</p></div>}
       />}
