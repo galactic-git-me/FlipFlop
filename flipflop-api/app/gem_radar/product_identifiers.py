@@ -302,7 +302,10 @@ def identity_conflicts(title: str, data: dict | None, category: str | None = Non
         if (actual_panel in {'glass', 'mesh'} and expected_panel in {'glass', 'mesh'}
                 and actual_panel != expected_panel):
             conflicts.append('panel')
+    is_case = (category or data.get('category')) == 'case'
     for key in actual.keys() & expected.keys():
+        # Case model/colour/panel were compared above with unknown values excluded.
+        if is_case and key in {'case_model', 'colour', 'panel'}: continue
         if key == 'family' and title_part_numbers(title) & title_part_numbers(str(data.get('model') or '')):
             continue  # A shortened marketing family is not a different exact MPN.
         # Old SSD metadata uses both decimal GB and binary GiB for a marketed TB.

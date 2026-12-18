@@ -54,6 +54,14 @@ class SearchV3Checks(unittest.TestCase):
         glass=last_resort_title_key('Fractal Design North Black Tempered Glass PC Case','case')
         self.assertIsNotNone(mesh);self.assertNotEqual(mesh,glass)
 
+    def test_unknown_case_colour_or_panel_is_not_a_conflict(self):
+        from app.gem_radar.product_identifiers import identity_conflicts
+        title='Corsair 4000D Airflow ATX PC Case'
+        a=search_result_identity(title,'case',brand='Corsair',mpn='CC-9011200-WW')
+        self.assertIsNotNone(a)
+        self.assertNotIn('colour',identity_conflicts(title,a['data'],'case'))
+        self.assertNotIn('panel',identity_conflicts(title,a['data'],'case'))
+
     def test_known_mpn_source_alias_reuses_validated_cpu_identity(self):
         from app.gem_radar.cpk_pipeline import _valid_existing_cpk
         data=search_result_identity('AMD Ryzen 7 9800X3D 100-100001084WOF','cpu')['data']
