@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 MEDIA_ROOT = Path(__file__).resolve().parents[2] / "data" / "3d-media"
+UPLOADS_ROOT = Path(__file__).resolve().parents[2] / "data" / "uploads"
 
 
 def glb_file_available(glb_ref: str | None, media_root: Path = MEDIA_ROOT) -> bool:
@@ -14,9 +15,17 @@ def glb_file_available(glb_ref: str | None, media_root: Path = MEDIA_ROOT) -> bo
     if not glb_ref:
         return False
     parsed = urlparse(glb_ref)
-    if parsed.scheme not in {"http", "https"}:
+    is_remote = parsed.scheme in {"http", "https"}
+    if not is_remote and not (parsed.scheme == "" and parsed.path.startswith("/")):
         return False
-    if parsed.path.startswith("/api/3d-media/"):
-        name = Path(parsed.path).name
+    path = parsed.path
+    if path.startswith("/api/3d-media/"):
+        name = Path(path).name
         return bool(name) and name.lower().endswith(".glb") and (media_root / name).is_file()
-    return True
+    if path.startswith("/api/uploads/"):
+        # Served from data/uploads (e.g. /api/uploads/3d-assets/<category>/<file>.glb).
+        root = UPLOADS_ROOT.resolve()
+        target = (root / path[len("/api/uploads/"):]).resolve()
+        return root in target.parents and target.suffix.lower() == ".glb" and target.is_file()
+    # Other relative paths are not served locally; remote http(s) refs are trusted.
+    return is_remote
