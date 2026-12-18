@@ -62,6 +62,11 @@ class SearchV3Checks(unittest.TestCase):
         self.assertNotIn('colour',identity_conflicts(title,a['data'],'case'))
         self.assertNotIn('panel',identity_conflicts(title,a['data'],'case'))
 
+    def test_compact_chassis_is_not_the_full_size_model(self):
+        full=last_resort_title_key('Fractal Design Define 7 Black Solid Mid Tower Chassis','case')
+        compact=last_resort_title_key('Fractal Design Define 7 Compact Black Mid Tower Chassis','case')
+        self.assertIsNotNone(full);self.assertIsNotNone(compact);self.assertNotEqual(full,compact)
+
     def test_known_mpn_source_alias_reuses_validated_cpu_identity(self):
         from app.gem_radar.cpk_pipeline import _valid_existing_cpk
         data=search_result_identity('AMD Ryzen 7 9800X3D 100-100001084WOF','cpu')['data']
