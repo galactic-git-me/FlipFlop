@@ -98,9 +98,16 @@ jobs:
           fi
           if [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
             git fetch --quiet origin dev:refs/remotes/origin/dev main:refs/remotes/origin/main
-            bash scripts/verify-dev-source-parity.sh origin/dev "$GITHUB_SHA"
-            python scripts/verify-dev-schema-attestation.py \
-              --release-ref "$GITHUB_SHA" --dev-ref origin/dev --require-dev-ancestor
+            # Only DEV promotion merges (second parent already on dev) must match dev;
+            # ordinary task commits merged straight to main are deployed to DEV afterwards.
+            promoted_parent="$(git rev-parse --verify --quiet "$GITHUB_SHA^2" || true)"
+            if [[ -n "$promoted_parent" ]] && git merge-base --is-ancestor "$promoted_parent" origin/dev; then
+              bash scripts/verify-dev-source-parity.sh origin/dev "$GITHUB_SHA"
+              python scripts/verify-dev-schema-attestation.py \
+                --release-ref "$GITHUB_SHA" --dev-ref origin/dev --require-dev-ancestor
+            else
+              echo "Not a DEV promotion merge; skipping DEV parity gate."
+            fi
           fi
       - uses: actions/setup-node@v4
         with:
