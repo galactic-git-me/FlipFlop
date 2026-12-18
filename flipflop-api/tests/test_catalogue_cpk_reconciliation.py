@@ -44,6 +44,9 @@ async def test_observation_cpk_metadata_comes_from_listing_identity_table(monkey
     class Database:
         info = {}
 
+        async def commit(self):
+            return None
+
         async def execute(self, statement, _params=None):
             if not isinstance(statement, TextClause):
                 return Result(scalars=[observation])
@@ -90,7 +93,8 @@ async def test_observation_cpk_metadata_comes_from_listing_identity_table(monkey
 
     assert result["asin_matched"] == 1
     assert result["updated"] == 1
-    assert any("FROM amazon_bestseller_observations observation" in sql for sql in statements)
+    assert any("SELECT DISTINCT ON (asin) asin, cpk" in sql for sql in statements)
+    assert not any("observation.cpk_data" in sql for sql in statements)
 
 
 @pytest.mark.asyncio
@@ -116,6 +120,9 @@ async def test_proposed_new_strong_identifier_is_persisted_before_matching(monke
 
     class Database:
         info = {}
+
+        async def commit(self):
+            return None
 
         async def execute(self, statement, _params=None):
             if not isinstance(statement, TextClause):
@@ -162,6 +169,9 @@ async def test_persistent_identifier_deferred_does_not_abort_reconciliation(monk
 
     class Database:
         info = {}
+
+        async def commit(self):
+            return None
 
         async def execute(self, statement, _params=None):
             if not isinstance(statement, TextClause):
