@@ -169,7 +169,7 @@ jobs:
               ...context.repo,
               commit_sha: process.env.RELEASE_SHA,
             });
-            const promotion = prs.find((pr) => pr.merged_at && pr.base.ref === 'main' && pr.head.ref === 'dev');
+            const promotion = prs.find((pr) => pr.merged_at && pr.base.ref === 'main' && (pr.head.ref === 'dev' || pr.head.ref.startsWith('promote/')));
             if (!promotion) {
               notice(`No merged DEV-to-main promotion PR is associated with ${process.env.RELEASE_SHA}; no release tag created.`);
               return;
