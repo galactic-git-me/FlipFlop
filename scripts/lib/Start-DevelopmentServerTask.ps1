@@ -22,6 +22,8 @@ function Start-DevelopmentServerTask {
         $taskScript, $repositoryRoot, $storefrontRepository, $AdminPort, $StorefrontPort
     $legacyArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository "C:\CodexWorktrees\FlipFlopRelease\FlipFlop.shop-dev-branch-runtime"' -f `
         $taskScript, $repositoryRoot
+    $legacyArgumentPrefix = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository ' -f `
+        $taskScript, $repositoryRoot
     $action = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $runtimePath
     $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) `
         -LogonType Interactive -RunLevel Limited
@@ -51,7 +53,10 @@ function Start-DevelopmentServerTask {
             throw "Scheduled task '$taskName' exists with a different action or user; refusing to overwrite it."
         }
         if ($actualAction.Arguments -cne $arguments) {
-            if ($actualAction.Arguments -cne $legacyArguments) {
+            $knownLegacyArguments = $actualAction.Arguments -ceq $legacyArguments
+            $sameVerifiedTaskCommand = $actualAction.Arguments.StartsWith($legacyArgumentPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+                $actualAction.Arguments -notmatch '[\r\n]'
+            if (-not ($knownLegacyArguments -or $sameVerifiedTaskCommand)) {
                 throw "Scheduled task '$taskName' has unexpected arguments; refusing to overwrite it."
             }
             Set-ScheduledTask -TaskName $taskName -Action $action | Out-Null

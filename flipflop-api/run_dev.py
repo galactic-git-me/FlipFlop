@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import socket
 
 
 def configure_windows_event_loop() -> None:
@@ -152,6 +153,21 @@ def relay_output(stream, changed_paths: list[str], started_at: float) -> None:
         print(line, end="", flush=True)
 
 
+def api_socket_ready(host: str, port: int, timeout: float = 3.0) -> bool:
+    """Check whether the supervised API has a live TCP listener."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+# A running listener that disappears is restarted quickly; a cold start (imports,
+# schema initialisation) gets a longer allowance before its first listener appears.
+LISTENER_LOST_SECONDS = 60
+LISTENER_STARTUP_SECONDS = 600
+
+
 def supervise(host: str, port: int) -> None:
     from watchfiles import PythonFilter, watch
 
@@ -174,7 +190,9 @@ def supervise(host: str, port: int) -> None:
     try:
         while True:
             started_at = time.monotonic()
-            child = subprocess.Popen(child_command, cwd=api_root, env=os.environ.copy(),
+            child_env = os.environ.copy()
+            child_env["FLIPFLOP_RUN_DEV_SUPERVISOR"] = "0"
+            child = subprocess.Popen(child_command, cwd=api_root, env=child_env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, encoding="utf-8", errors="replace")
             output = threading.Thread(target=relay_output,
@@ -184,6 +202,8 @@ def supervise(host: str, port: int) -> None:
                 print(f"[*] API process started (pid {child.pid})", flush=True)
 
             restart_for_change = False
+            listener_failed_since = None
+            listener_was_ready = False
             for changes in watch(
                 *watch_roots,
                 watch_filter=PythonFilter(),
@@ -197,6 +217,15 @@ def supervise(host: str, port: int) -> None:
                     print(f"[WARN] API process exited ({child.returncode}); restarting in 1 second.", flush=True)
                     changed_paths = []
                     time.sleep(1)
+                    break
+                if api_socket_ready(host, port):
+                    listener_failed_since = None
+                    listener_was_ready = True
+                elif listener_failed_since is None:
+                    listener_failed_since = time.monotonic()
+                elif time.monotonic() - listener_failed_since >= (LISTENER_LOST_SECONDS if listener_was_ready else LISTENER_STARTUP_SECONDS):
+                    print("[WARN] API listener unavailable too long while serving process remained alive; restarting it.", flush=True)
+                    changed_paths = []
                     break
                 if changes:
                     changed_paths = sorted({path for _, path in changes})

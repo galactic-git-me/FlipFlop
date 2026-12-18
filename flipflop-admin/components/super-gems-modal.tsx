@@ -96,11 +96,56 @@ async function fetchGems(superOnly: boolean): Promise<Listing[]> {
 }
 
 async function fetchCategoryGems(category: ComponentCategory): Promise<GroupedPart[]> {
-  const res = await fetch(`${API_BASE_URL}/parts/grouped?category=${category}`);
-  const data: GroupedPart[] = await res.json();
-  return (Array.isArray(data) ? data : [])
-    .filter(p => p.gem_classification !== null && p.claude_verdict !== "REJECT")
-    .sort((a, b) => {
+  const apiCategory = category === "cooler" ? "cooler" : category;
+  const [partsResponse, listingsResponse] = await Promise.all([
+    fetch(`${API_BASE_URL}/parts/grouped?category=${apiCategory}`),
+    fetch(`${API_BASE_URL}/gem-radar/scored-listings`),
+  ]);
+  if (!partsResponse.ok || !listingsResponse.ok) {
+    throw new Error(`Could not load ${category} Gems.`);
+  }
+
+  const [partsData, listingsData] = await Promise.all([
+    partsResponse.json() as Promise<GroupedPart[]>,
+    listingsResponse.json() as Promise<Record<string, any>[]>,
+  ]);
+  const catalogueGems = (Array.isArray(partsData) ? partsData : [])
+    .filter(p => p.gem_classification !== null && p.claude_verdict !== "REJECT");
+
+  // The parts catalogue and Gem Radar are separate feeds. Merge both for all
+  // component tabs so catalogue scoring gaps do not hide active deal gems.
+  const radarCategories: Record<ComponentCategory, string[]> = {
+    gpu: ["gpu"], cpu: ["cpu"], ram: ["ram"], ssd: ["ssd", "storage"],
+    psu: ["psu"], motherboard: ["motherboard"], cooler: ["cooler", "cooling"],
+  };
+  const radarGems: GroupedPart[] = (Array.isArray(listingsData) ? listingsData : [])
+    .filter(item => radarCategories[category].includes(String(item.identity?.category ?? item.category).toLowerCase()) && ["GEM", "SUPER_GEM"].includes(item.classification))
+    .map(item => ({
+      name: item.listing?.title ?? item.title,
+      category: category === "cooler" ? "cooling" : category,
+      image_url: item.listing?.imageUrl ?? item.listing?.image_url ?? item.image_url ?? null,
+      cheapest_price: item.listing?.currentDeliveredPrice ?? item.delivered_price ?? item.listing?.current_delivered_price ?? item.price ?? null,
+      cheapest_source: item.source ?? item.source_name ?? item.listing?.source ?? null,
+      cheapest_url: item.listing?.url ?? item.url ?? null,
+      cheapest_good_price: item.listing?.currentDeliveredPrice ?? item.delivered_price ?? item.listing?.current_delivered_price ?? item.price ?? null,
+      cheapest_good_source: item.source ?? item.source_name ?? item.listing?.source ?? null,
+      cheapest_good_url: item.listing?.url ?? item.url ?? null,
+      price_used: null, price_refurb: null, price_new: null, last_price_update: null,
+      all_sources: [],
+      gem_classification: item.classification === "SUPER_GEM" ? "super_gem" : "gem",
+      gem_score: item.dealScore ?? item.deal_score ?? null,
+      claude_verdict: item.classification === "SUPER_GEM" ? "GEM" : "GOOD",
+      claude_reasoning: item.reasoningSummary ?? item.reasoning_summary ?? null,
+    }));
+
+  const byName = new Map<string, GroupedPart>();
+  for (const part of [...catalogueGems, ...radarGems]) {
+    const key = part.name.trim().toLocaleLowerCase();
+    const existing = byName.get(key);
+    if (!existing || (part.gem_score ?? 0) > (existing.gem_score ?? 0)) byName.set(key, part);
+  }
+
+  return [...byName.values()].sort((a, b) => {
       if (a.gem_classification === "super_gem" && b.gem_classification !== "super_gem") return -1;
       if (b.gem_classification === "super_gem" && a.gem_classification !== "super_gem") return 1;
       return (b.gem_score ?? 0) - (a.gem_score ?? 0);
@@ -123,6 +168,7 @@ export function SuperGemsModal({
   const [loading, setLoading] = useState(false);
   const [parts, setParts] = useState<Partial<Record<ComponentCategory, GroupedPart[]>>>({});
   const [partsLoading, setPartsLoading] = useState<Partial<Record<ComponentCategory, boolean>>>({});
+  const [partsErrors, setPartsErrors] = useState<Partial<Record<ComponentCategory, string>>>({});
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -136,10 +182,14 @@ export function SuperGemsModal({
   const loadCategory = useCallback(async (cat: ComponentCategory) => {
     if (parts[cat] !== undefined) return;
     setPartsLoading(p => ({ ...p, [cat]: true }));
-    try { setParts(p => ({ ...p, [cat]: [] })); // mark as started
+    setPartsErrors(p => ({ ...p, [cat]: undefined }));
+    try {
           const gems = await fetchCategoryGems(cat);
           setParts(p => ({ ...p, [cat]: gems }));
-    } catch { setParts(p => ({ ...p, [cat]: [] })); }
+    } catch (error) {
+      setPartsErrors(p => ({ ...p, [cat]: error instanceof Error ? error.message : `Could not load ${cat} Gems.` }));
+      setParts(p => ({ ...p, [cat]: [] }));
+    }
     finally { setPartsLoading(p => ({ ...p, [cat]: false })); }
   }, [parts]);
 
@@ -250,10 +300,17 @@ export function SuperGemsModal({
               <RefreshCw className="w-4 h-4 animate-spin" /> Loading…
             </div>
           );
+          if (partsErrors[cat]) return (
+            <div role="alert" className="flex h-64 flex-col items-center justify-center gap-3 text-red-300">
+              <Package className="w-12 h-12 opacity-40" />
+              <p className="text-sm">{partsErrors[cat]}</p>
+              <button type="button" onClick={() => { setParts(p => { const next = { ...p }; delete next[cat]; return next; }); setPartsErrors(p => ({ ...p, [cat]: undefined })); }} className="rounded-md border border-red-300/30 px-3 py-1.5 text-xs hover:bg-red-300/10">Retry</button>
+            </div>
+          );
           if (catParts.length === 0) return (
             <div className="flex flex-col items-center justify-center h-64 gap-3 text-slate-600">
               <Package className="w-12 h-12 opacity-20" />
-              <p className="text-sm">No {catCfg?.label ?? cat} gems found yet.</p>
+              <p className="text-sm">No {catCfg?.label ?? cat} gems found in the current catalogue or active Gem Radar snapshot.</p>
             </div>
           );
           return (

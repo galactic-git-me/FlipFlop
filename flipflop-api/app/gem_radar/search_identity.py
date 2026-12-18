@@ -176,9 +176,10 @@ def last_resort_title_key(title, category, identity=None):
         part = manufacturer_part(title)
         return ('title_product','gpu',part['manufacturer'],part['mpn']) if part and part['status']=='identified' else None
     facts = variant_facts(title, category)
-    if identity and identity.get('identity_claims'):
+    if identity:
         for key,value in (identity.get('variant_facts') or {}).items():
-            facts.setdefault(key,value)
+            if value is not None and facts.get(key) in (None, 'unknown_colour'):
+                facts[key] = value
     if category == 'ram':
         required = {'family','capacity_gb','modules','ddr','speed','cl'}
         if required <= facts.keys():
@@ -193,14 +194,14 @@ def last_resort_title_key(title, category, identity=None):
                         else 'with' if re.search(r'\bheat\s*sink\b',title,re.I) else 'unspecified')
             return ('title_product','ssd',brand,re.sub(r'\s+','',family[0].casefold()),
                     facts['capacity_gb'],facts['form_factor'],heatsink)
-    if category == 'case' and brand == 'nzxt':
-        model = re.search(r'\bH\d{1,3}i?\s*Flow\b',title,re.I)
-        colour = re.search(r'\b(black|white)\b',title,re.I)
-        colour = colour[1].casefold() if colour else facts.get('colour')
-        if model and colour:
-            year = re.search(r'\b(20\d{2})\b',title)
-            return ('title_product','case',brand,re.sub(r'\s+','',model[0].casefold()),colour,
-                    facts.get('rgb',bool(re.search(r'\brgb\b',title,re.I))),year[1] if year else 'unknown_year')
+    if category == 'case' and (model := facts.get('case_model')):
+        if brand == 'nzxt':
+            year = re.search(r'\b(20\d{2})\b', title)
+            return ('title_product', 'case', brand, model, facts.get('colour', 'unknown_colour'),
+                    facts.get('rgb', False), year[1] if year else 'unknown_year',
+                    facts.get('panel', 'unspecified'))
+        return ('title_product', 'case', brand, model, facts.get('colour', 'unknown_colour'),
+                facts.get('rgb', False), facts.get('panel', 'unspecified'))
     return None
 
 

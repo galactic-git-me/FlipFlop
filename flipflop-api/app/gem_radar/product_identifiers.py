@@ -107,10 +107,82 @@ def title_brand(title: str) -> str | None:
               'lexar', 'silicon power', 'fractal design', 'be quiet', 'nzxt', 'fsp',
               'g.skill', 'zotac', 'pny', 'western digital', 'wd black', 'adata',
               'intel', 'amd', 'lenovo', 'micron', 'sk hynix', 'hp', 'hpe',
-              'arctic', 'asustek computer', 'micro-star international', 'micro star', 'deepcool')
+              'arctic', 'asustek computer', 'micro-star international', 'micro star', 'deepcool',
+              'apnx', 'montech', 'phanteks', 'hyte', 'cit', 'hyxn', 'foifkin',
+              'ansaite', 'pczzoi', 'pc cooler', 'gamemax', 'thermaltake',
+              'antec', 'silverstone', 'azza', 'cooler master', 'zalman', 'cougar',
+              'inwin', 'jonsbo', 'raijintek', 'sharkoon')
     matches = [(match.start(), normalise_brand(brand)) for brand in brands
                if (match := re.search(r'\b' + re.escape(brand).replace(r'\ ', r'[\s_-]+') + r'\b', title, re.I))]
     return min(matches)[1] if matches else None
+
+
+def case_variant_facts(title: str, colour: str | None = None) -> dict:
+    """Extract a conservative, retailer-stable PC case model and finish key.
+
+    Case titles often omit MPNs. Keep a model alias only when a recognized
+    manufacturer is followed by a specific model name; remove case type and
+    marketing feature words, and retain color/RGB as separate variant facts.
+    """
+    value = str(title or "")
+    brand = title_brand(value)
+    if not brand:
+        return {}
+    words = list(re.finditer(r"[A-Za-z0-9]+", value))
+    brand_match = None
+    for start in range(len(words)):
+        for end in range(start + 1, min(len(words), start + 4) + 1):
+            candidate = value[words[start].start():words[end - 1].end()]
+            if normalise_brand(candidate) == brand:
+                brand_match = words[start].start(), words[end - 1].end()
+                break
+        if brand_match:
+            break
+    if not brand_match:
+        return {}
+
+    tail = value[brand_match[1]:]
+    tail = re.split(r"[,|;\u2013\u2014]|\s+-\s+", tail, maxsplit=1)[0]
+    tail = re.split(
+        r"\b(?:tempered\s+glass|mid[-\s]?tower|full[-\s]?tower|mini[-\s]?tower|"
+        r"micro[-\s]?atx|m[-\s]?atx|e[-\s]?atx|mini[-\s]?itx|atx|"
+        r"pc\s+case|computer\s+case|gaming\s+pc\s+case|case|chassis)\b",
+        tail, maxsplit=1, flags=re.I,
+    )[0]
+    colours = {
+        "black": "black", "charcoal": "black", "white": "white", "snow": "white",
+        "grey": "grey", "gray": "grey", "silver": "silver", "red": "red",
+        "blue": "blue", "green": "green", "pink": "pink", "schwarz": "black",
+        "weiss": "white", "weiß": "white",
+    }
+    explicit_colour = str(colour or "").strip().casefold()
+    colour_key = colours.get(explicit_colour)
+    if colour_key is None:
+        for token, normalized in colours.items():
+            if re.search(rf"\b{token}\b", value, re.I):
+                colour_key = normalized
+                break
+    noise = {
+        "argb", "atx", "black", "blue", "case", "charcoal", "chassis",
+        "chamber", "computer", "dual", "fans", "fan", "full", "gaming", "glass",
+        "gray", "green", "grey", "high", "itx", "matx", "mesh", "mid",
+        "panoramic", "panel", "pc", "pink", "pre", "performance", "rgb", "silver", "modular",
+        "snow", "tempered", "tower", "white", "wood", "installed",
+    }
+    tokens = re.findall(r"[A-Za-z0-9]+", tail.casefold())
+    model_tokens = [token for token in tokens if token not in noise]
+    model = "".join(model_tokens)
+    if not model or len(model) < 3 or model in {"gaming", "computer", "desktop"}:
+        return {}
+    return {
+        "case_model": model,
+        "colour": colour_key or "unknown_colour",
+        "rgb": bool(re.search(r"\b(?:a?rgb)\b", value, re.I)),
+        # Mesh and tempered-glass editions are different products; "unspecified"
+        # keeps a title that omits the panel from being merged with either.
+        "panel": ("glass" if re.search(r"\bglass\b", value, re.I)
+                  else "mesh" if re.search(r"\bmesh\b", value, re.I) else "unspecified"),
+    }
 
 
 def canonical_cpu_model(title: str, brand: str | None = None) -> str | None:
@@ -139,7 +211,7 @@ def canonical_cpu_model(title: str, brand: str | None = None) -> str | None:
     return None
 
 
-def variant_facts(title: str, category: str | None) -> dict:
+def variant_facts(title: str, category: str | None, *, colour: str | None = None) -> dict:
     """Only explicit identity fields. Unknown fields remain absent."""
     value = title.casefold()
     category = {'storage': 'ssd', 'storage_secondary': 'ssd', 'cooling': 'cooler'}.get(category, category)
@@ -168,6 +240,8 @@ def variant_facts(title: str, category: str | None) -> dict:
                 facts['family']=re.sub(r'\s+','',match[0]); break
     if category == 'ssd':
         if match := re.search(r'\b(2230|2242|2260|2280|22110)\b',value): facts['form_factor']=match[1]
+    if category == 'case':
+        facts.update(case_variant_facts(title, colour))
     return facts
 
 
@@ -181,7 +255,9 @@ def identity_conflicts(title: str, data: dict | None, category: str | None = Non
     if actual_brand and data.get('brand') and actual_brand != normalise_brand(data['brand']): conflicts.append('brand')
     actual = variant_facts(title, category or data.get('category'))
     specs = data.get('specs') or {}
-    expected = variant_facts(str(data.get('model') or '').replace('-', ' '), category or data.get('category'))
+    identity_title = (data.get('identity_source_title') or data.get('source_title')
+                      or str(data.get('model') or '').replace('-', ' '))
+    expected = variant_facts(str(identity_title), category or data.get('category'))
     expected.update(data.get('variant_facts') or {})
     if (category or data.get('category')) == 'cpu':
         from app.services.benchmark_normaliser import normalise_cpu
@@ -211,7 +287,25 @@ def identity_conflicts(title: str, data: dict | None, category: str | None = Non
                 except (ValueError, TypeError): pass
                 break
     if str(specs.get('type') or '').lower() in {'ddr3','ddr4','ddr5'}: expected['ddr']=int(specs['type'][-1])
+    if (category or data.get('category')) == 'case':
+        actual_case_model = actual.get('case_model')
+        expected_case_model = expected.get('case_model')
+        if actual_case_model and expected_case_model and actual_case_model != expected_case_model:
+            conflicts.append('case_model')
+        actual_colour = actual.get('colour')
+        expected_colour = expected.get('colour')
+        if (actual_colour and actual_colour != 'unknown_colour' and expected_colour
+                and expected_colour != 'unknown_colour' and actual_colour != expected_colour):
+            conflicts.append('colour')
+        actual_panel = actual.get('panel')
+        expected_panel = expected.get('panel')
+        if (actual_panel in {'glass', 'mesh'} and expected_panel in {'glass', 'mesh'}
+                and actual_panel != expected_panel):
+            conflicts.append('panel')
+    is_case = (category or data.get('category')) == 'case'
     for key in actual.keys() & expected.keys():
+        # Case model/colour/panel were compared above with unknown values excluded.
+        if is_case and key in {'case_model', 'colour', 'panel'}: continue
         if key == 'family' and title_part_numbers(title) & title_part_numbers(str(data.get('model') or '')):
             continue  # A shortened marketing family is not a different exact MPN.
         # Old SSD metadata uses both decimal GB and binary GiB for a marketed TB.

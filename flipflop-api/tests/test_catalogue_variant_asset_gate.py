@@ -43,6 +43,23 @@ def test_unpublished_or_differently_sourced_model_is_not_publishable():
     assert not _variant_asset_is_publishable(_variant(), _asset(source_image_refs=["https://media.test/other.jpg"]))
 
 
+def test_linked_case_listing_accepts_its_products_model_despite_different_photos():
+    other_photos = _asset(source_image_refs=["https://media.test/sibling.jpg"])
+
+    assert not _variant_asset_is_publishable(_variant(), other_photos)
+    assert _variant_asset_is_publishable(_variant(), other_photos, shared_case_product=True)
+
+
+def test_linked_case_listing_still_needs_approved_photos_and_a_final_model():
+    assert not _variant_asset_is_publishable(
+        _variant(asset_media_review={"status": "pending", "image_urls": ["https://media.test/a.jpg"]}),
+        _asset(), shared_case_product=True,
+    )
+    assert not _variant_asset_is_publishable(
+        _variant(), _asset(status=Component3DAssetStatus.MESHY_DRAFT), shared_case_product=True,
+    )
+
+
 @pytest.mark.asyncio
 async def test_generation_api_rejects_unapproved_photos_before_meshy(monkeypatch):
     variant = SimpleNamespace(asset_media_review=None)

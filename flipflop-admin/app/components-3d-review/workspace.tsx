@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyQueueFailure } from "@/lib/model-queue-message";
 import { useEffect, useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, CirclePlay, Images, RefreshCw, ScanSearch, Plus, Trash2, Save, Loader2 } from "lucide-react";
@@ -8,6 +9,8 @@ import MeshyGenerationQueue from "@/components/playbooks/MeshyGenerationQueue";
 import { readJsonResponse } from "@/lib/read-json-response";
 import { detectRgbFans } from "./fan-detection";
 import { originalImageUrl } from "@/lib/model-reference-images";
+import SwipeReview from "@/components/swipe-review/SwipeReview";
+import { Build3DViewer } from "@/components/builds/Build3DViewer";
 
 interface Star {
   x: number;
@@ -148,6 +151,7 @@ interface Component3DAsset {
   status: "missing" | "meshy_draft" | "cleaned" | "validated" | "final" | "rejected";
   version: number;
   glb_ref: string | null;
+  model_file_available?: boolean;
   preview_image_ref: string | null;
   file_size_kb: number | null;
   poly_count: number | null;
@@ -792,6 +796,8 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   const searchQuery = searchParams.toString();
   const router = useRouter();
   const [generationSelection, setGenerationSelection] = useState<Set<number>>(new Set());
+  const [approvalSelection, setApprovalSelection] = useState<Set<number>>(new Set());
+  const [swipeDeck, setSwipeDeck] = useState<Component3DAsset[] | null>(null);
   const [queueProgress, setQueueProgress] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [assets, setAssets] = useState<Component3DAsset[]>([]);
@@ -805,7 +811,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
   const [fanDetectionBusy, setFanDetectionBusy] = useState(false);
   const [fanSaveBusy, setFanSaveBusy] = useState(false);
   const [fanEditorMessage, setFanEditorMessage] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"meshy_draft" | "all">("all");
+  const [filter, setFilter] = useState<"meshy_draft" | "no_model" | "all">("all");
   const [batch, setBatch] = useState<ReviewBatch | null>(null);
   const [reviewNotes, setReviewNotes] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1031,7 +1037,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
           setAssets(current => current.map(item => item.id === asset.id ? { ...item, generation_status: "PREPARING", generation_progress: 0, generation_error: null } : item));
           setSelectedAsset(current => current?.id === asset.id ? { ...current, generation_status: "PREPARING", generation_progress: 0, generation_error: null } : current);
         } catch (error) {
-          failures.push(`${asset.subject_name}: ${error instanceof Error ? error.message : "Could not queue model"}`);
+          failures.push(`${asset.subject_name}: ${friendlyQueueFailure(error instanceof Error ? error.message : "Could not queue model")}`);
         }
       }
       setActionNotice(`${accepted} model${accepted === 1 ? "" : "s"} queued for Meshy generation. You can leave this page once submission finishes.`);
@@ -1040,7 +1046,10 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     } finally { setActionBusy(false); setQueueProgress(null); }
   };
 
-  const filteredAssets = filter === "meshy_draft" ? assets.filter(a => a.status === "meshy_draft") : assets;
+  const missingModelCount = assets.filter(a => a.status === "missing").length;
+  const filteredAssets = filter === "meshy_draft"
+    ? assets.filter(a => a.status === "meshy_draft")
+    : filter === "no_model" ? assets.filter(a => a.status === "missing") : assets;
   useEffect(() => {
     if (!selectedAsset || loadedAssetId !== selectedAsset.id) return;
     const index = filteredAssets.findIndex(asset => asset.id === selectedAsset.id);
@@ -1123,9 +1132,13 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
     }
   };
 
-  const queueApproval = (asset: Component3DAsset, batchId: string, notes: string) => {
-    if (approvalLocks.current.has(asset.id)) return;
+  // Resolves true once the backend saved the approval, false when it failed or was
+  // skipped. Failures stay visible with a retry button; callers that need the
+  // outcome (the swipe deck) await the result.
+  const queueApproval = (asset: Component3DAsset, batchId: string, notes: string): Promise<boolean> => {
+    if (approvalLocks.current.has(asset.id)) return Promise.resolve(false);
     approvalLocks.current.add(asset.id);
+    let saved = false;
     setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "queued" } }));
     approvalChain.current = approvalChain.current.then(async () => {
       setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "saving" } }));
@@ -1146,10 +1159,43 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
           return { ...current, assets: updated, decided, complete: decided === current.size };
         });
         setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "saved" } }));
+        saved = true;
       } catch (error) {
         setApprovalJobs(current => ({ ...current, [asset.id]: { asset, batchId, notes, status: "failed", error: error instanceof Error ? error.message : "Could not save approval" } }));
       } finally { approvalLocks.current.delete(asset.id); }
     });
+    return approvalChain.current.then(() => saved);
+  };
+
+  // Bulk approval works across review batches: every "Review model" click
+  // claims its own one-model batch, and a decision is always saved against the
+  // model's own batch. Each approval goes through the same ordered queue as a
+  // single approval, so failures stay visible with a retry button.
+  const canBulkApprove = (asset: Component3DAsset) => Boolean(asset.review_batch_id && asset.glb_ref && asset.model_file_available !== false && !asset.review_decision
+    && (asset.status === "meshy_draft" || asset.status === "cleaned")
+    && !approvalLocks.current.has(asset.id) && !approvalJobs[asset.id]);
+  const bulkApprovable = filteredAssets.filter(canBulkApprove);
+  const selectedForApproval = bulkApprovable.filter(asset => approvalSelection.has(asset.id));
+  const approveSelectedModels = () => {
+    if (!selectedForApproval.length) return;
+    const count = selectedForApproval.length;
+    if (!window.confirm(`Approve ${count} model${count === 1 ? "" : "s"}? Approving confirms visual quality, usage rights and scale for each one and publishes it for reuse. You can unapprove a model later.`)) return;
+    for (const asset of selectedForApproval) queueApproval(asset, asset.review_batch_id!, "");
+    setApprovalSelection(new Set());
+  };
+
+  // Swipe review: a left swipe rejects the model against its own review batch.
+  const rejectModel = async (asset: Component3DAsset) => {
+    if (!asset.review_batch_id) throw new Error("This model is not in a review batch");
+    const response = await fetch(`/api/assets-3d/review-batches/${encodeURIComponent(asset.review_batch_id)}/assets/${asset.id}/decision`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "rejected", notes: null }), signal: AbortSignal.timeout(60000),
+    });
+    const data = await readJsonResponse<Partial<Component3DAsset> & { detail?: string; error?: string }>(response);
+    if (!response.ok) throw new Error(data.detail || data.error || "Could not save rejection");
+    const reviewed = { ...asset, ...data } as Component3DAsset;
+    setAssets(current => current.map(item => item.id === asset.id ? reviewed : item));
+    setSelectedAsset(current => current?.id === asset.id ? reviewed : current);
   };
 
   const decideAsset = async (decision: "approved" | "rejected") => {
@@ -1440,6 +1486,30 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
         <button type="button" onClick={() => void queueSelectedModels()} disabled={actionBusy || !selectedForGeneration.length} className="ml-auto rounded bg-cyan-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">{queueProgress || `Queue selected models (${selectedForGeneration.length})`}</button>
       </section>}
 
+      {assets.some(canBulkApprove) && <section aria-label="Approve multiple models" className="flex shrink-0 flex-wrap items-center gap-3 rounded-lg border border-emerald-400/30 bg-slate-950/90 px-4 py-3 text-sm text-slate-100">
+        <button type="button" disabled={!bulkApprovable.length} onClick={() => setApprovalSelection(new Set(bulkApprovable.map(asset => asset.id)))} className="rounded border border-slate-500 px-3 py-2 disabled:opacity-40">Select all shown ({bulkApprovable.length})</button>
+        <button type="button" disabled={!approvalSelection.size} onClick={() => setApprovalSelection(new Set())} className="px-2 py-2 disabled:opacity-40">Clear selection</button>
+        <span>{selectedForApproval.length} selected for approval</span>
+        <button type="button" onClick={() => setSwipeDeck(bulkApprovable)} disabled={!bulkApprovable.length} className="ml-auto rounded border border-cyan-300/60 px-4 py-2 font-semibold text-cyan-200 disabled:opacity-40">Swipe review ({bulkApprovable.length})</button>
+        <button type="button" onClick={approveSelectedModels} disabled={!selectedForApproval.length} className="rounded bg-emerald-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">Approve selected ({selectedForApproval.length})</button>
+      </section>}
+
+      {swipeDeck && <SwipeReview<Component3DAsset>
+        title="Swipe review · 3D models"
+        items={swipeDeck}
+        keyOf={asset => asset.id}
+        dragMode="handle"
+        approveLabel="Approve"
+        rejectLabel="Reject"
+        onClose={() => setSwipeDeck(null)}
+        onDecide={async (asset, decision) => {
+          if (decision !== "approve") return rejectModel(asset);
+          if (!(await queueApproval(asset, asset.review_batch_id!, ""))) throw new Error(`Could not save approval for ${asset.subject_name || asset.family_key}`);
+        }}
+        renderCard={asset => asset.glb_ref ? <div className="h-full overflow-y-auto p-3"><Build3DViewer url={asset.glb_ref} /></div> : <p className="p-6 text-slate-400">No model file</p>}
+        caption={asset => <div><p className="font-semibold text-white">{asset.subject_name || asset.family_key}</p><p className="text-xs text-slate-400">{asset.category} · {asset.status.replace("_", " ")}{asset.file_size_kb ? ` · ${(asset.file_size_kb / 1024).toFixed(0)} MB` : ""}</p></div>}
+      />}
+
       <MeshyGenerationQueue refreshKey={refreshVersion} />
 
       <div style={{ flex: 1, minHeight: 0 }} className="flex gap-3 relative">
@@ -1451,6 +1521,12 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
               className={filter === "meshy_draft" ? "px-2 py-1 rounded text-xs font-semibold bg-orange-600/30 text-orange-300 border border-orange-500/50" : "px-2 py-1 rounded text-xs font-semibold bg-slate-700/30 text-slate-400 border border-slate-600/50"}
             >
               Review ({draftCount})
+            </button>
+            <button
+              onClick={() => setFilter("no_model")}
+              className={filter === "no_model" ? "px-2 py-1 rounded text-xs font-semibold bg-cyan-600/30 text-cyan-300 border border-cyan-500/50" : "px-2 py-1 rounded text-xs font-semibold bg-slate-700/30 text-slate-400 border border-slate-600/50"}
+            >
+              No model ({missingModelCount})
             </button>
             <button
               onClick={() => setFilter("all")}
@@ -1484,7 +1560,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
                     };
                     const statusIcon = getStatusIcon();
                     return (
-                      <div key={asset.id} className={`relative rounded ${asset.catalogue_variant_id && generationSelection.has(asset.catalogue_variant_id) ? "ring-2 ring-cyan-300" : ""}`}>
+                      <div key={asset.id} className={`relative rounded ${asset.catalogue_variant_id && generationSelection.has(asset.catalogue_variant_id) ? "ring-2 ring-cyan-300" : approvalSelection.has(asset.id) ? "ring-2 ring-emerald-300" : ""}`}>
                       <button
                         onClick={() => void selectApprovalAsset(asset)}
                         className={`group rounded border overflow-hidden cursor-pointer transition hover:scale-105 relative flex flex-col ${selectedAsset?.id === asset.id ? "ring-2 ring-orange-400" : ""} ${statusColors[asset.status] || ""}`}
@@ -1504,6 +1580,7 @@ export default function Components3DReviewWorkspace({ variantIds, batchId: reque
                         </div>
                       </button>
                       {asset.catalogue_variant_id && <input type="checkbox" aria-label={`Queue model for ${asset.subject_name || asset.family_key}`} checked={generationSelection.has(asset.catalogue_variant_id)} disabled={actionBusy || !canQueueModel(asset)} onChange={event => setGenerationSelection(current => { const next = new Set(current); event.target.checked ? next.add(asset.catalogue_variant_id!) : next.delete(asset.catalogue_variant_id!); return next; })} className="absolute right-2 top-2 z-10 h-5 w-5 accent-cyan-400 disabled:opacity-40" />}
+                      {canBulkApprove(asset) && <input type="checkbox" aria-label={`Select ${asset.subject_name || asset.family_key} for approval`} checked={approvalSelection.has(asset.id)} onChange={event => setApprovalSelection(current => { const next = new Set(current); event.target.checked ? next.add(asset.id) : next.delete(asset.id); return next; })} className="absolute bottom-2 left-2 z-10 h-5 w-5 accent-emerald-400" />}
                       {activeModelJobs.has(asset.generation_status || "") && <span role="status" className="absolute inset-x-0 bottom-0 bg-slate-950/90 px-1 py-1 text-center text-[10px] text-cyan-200">{asset.generation_status === "PREPARING" ? "Queued / preparing" : "Generating"} · {asset.generation_progress || 0}%</span>}
                       </div>
                     );

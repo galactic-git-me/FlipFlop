@@ -48,7 +48,7 @@ RAM_MANUFACTURERS = {
     "teamgroup": ("TeamGroup", r"\bteam[\s-]*group\b|\bt[\s-]*force\b|\bt[\s-]*create\b"),
     "v_color": ("V-Color", r"\bv[\s-]?color\b"),
     "lexar": ("Lexar", r"\blexar\b"),
-    "patriot": ("Patriot", r"\bpatriot\b"),
+    "patriot": ("Patriot", r"\bpatriot\b|\bviper\b"),
     "adata": ("ADATA", r"\badata\b|\bxpg\b"),
     "silicon_power": ("Silicon Power", r"\bsilicon[\s-]+power\b"),
     "samsung": ("Samsung", r"\bsamsung\b"),
@@ -57,6 +57,14 @@ RAM_MANUFACTURERS = {
     "pny": ("PNY", r"\bpny\b"),
     "integral": ("Integral", r"\bintegral\b"),
     "netac": ("Netac", r"\bnetac\b"),
+    "klevv": ("KLEVV", r"\bklevv\b"),
+    "gigastone": ("Gigastone", r"\bgigastone\b"),
+    "timetec": ("Timetec", r"\btimetec\b"),
+    "owc": ("OWC", r"\bowc\b"),
+    "linkmore": ("LinkMore", r"\blinkmore\b"),
+    "mmoment": ("MMOMENT", r"\bmmoment\b"),
+    "puskill": ("PUSKILL", r"\bpuskill\b"),
+    "digiera": ("DIGIERA", r"\bdigiera\b"),
 }
 
 
@@ -65,7 +73,11 @@ def _classify_ram(title: str) -> str | None:
     # Multiple brand mentions are ambiguous; never guess from a chip supplier.
     matches = [key for key, (_, pattern) in RAM_MANUFACTURERS.items()
         if re.search(pattern, _norm(title))]
-    return f"ram_{matches[0]}" if len(matches) == 1 else None
+    if len(matches) == 1:
+        return f"ram_{matches[0]}"
+    # No brand at all: unbranded DDR kits look alike, so they share one family.
+    # Several brands in one title stay unclassified (ambiguous).
+    return "ram_generic" if not matches and re.search(r"\bddr[2-5]\b", _norm(title)) else None
 
 
 MOTHERBOARD_MANUFACTURERS = {
@@ -127,6 +139,8 @@ def _classify_cooling(title: str) -> str | None:
         has_lcd = "lcd" in t
         if "360" in t:
             size = "360"
+        elif "420" in t:
+            size = "420"
         elif "280" in t:
             size = "280"
         elif "240" in t:
@@ -191,6 +205,7 @@ KNOWN_FAMILY_BUCKETS: list[tuple[str, str]] = [
     ("cpu", "cpu_amd"), ("cpu", "cpu_amd_threadripper"), ("cpu", "cpu_intel"),
     *(("motherboard", f"motherboard_{brand}") for brand in MOTHERBOARD_MANUFACTURERS),
     *(("ram", f"ram_{brand}") for brand in RAM_MANUFACTURERS),
+    ("ram", "ram_generic"),
     ("gpu", "gpu_nvidia"), ("gpu", "gpu_amd"), ("gpu", "gpu_intel"),
     ("cooling", "cooling_air_tower"),
     ("cooling", "cooling_aio_240"),

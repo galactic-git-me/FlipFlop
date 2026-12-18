@@ -8,15 +8,24 @@
       "description": "1080p performance without cutting corners.",
       "use": "1080p gaming, esports and first gaming PC",
       "components": {
-        "cpu": "AMD Ryzen 5 5600",
-        "motherboard": "MSI B550M PRO-VDH WIFI",
-        "ram": "32GB (2x16GB) DDR4-3200",
-        "gpu": "NVIDIA GeForce RTX 5050 8GB",
+        "cpu": "AMD Ryzensets 5 5600X Processor",
+        "motherboard": "ASUS TUF Gaming B550-PLUS",
+        "ram": "32GB (2x16GB) DDR4-3200 CL16",
+        "gpu": "Gigabyte GeForce RTX 5060 GAMING OC V2 8G Graphics Card - 8G",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "Montech AIR 100 ARGB",
-        "psu": "Corsair CX650 650W 80+ Bronze",
-        "cooling": "Thermalright Assassin X 120 SE",
+        "case": "MSI MAG FORGE 112R Mid-Tower PC Case",
+        "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
+        "cooling": "TR-Thermalright Assassin X 120R SE ARGB CPU Cooler-4 Heat",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14883,
+        "motherboard": 15038,
+        "ram": 21418,
+        "gpu": 20826,
+        "storage": 20817,
+        "cooling": 15714,
+        "psu": 15128
       }
     },
     {
@@ -27,15 +36,25 @@
       "description": "High-refresh 1440p, built around real value.",
       "use": "1440p gaming, streaming and longevity",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "ASRock B850 Steel Legend WiFi",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9060 XT 16GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Asrock Radeon RX 9060 XT Challenger OC 16GB GDDR6",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Montech SKY TWO GX",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Thermalright Peerless Assassin 120 SE",
+        "case": "Lian Li Lancool 207",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "gpu": 17409,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15150,
+        "case": 20551
       }
     },
     {
@@ -46,15 +65,25 @@
       "description": "Premium 1440p and confident 4K value.",
       "use": "High-refresh 1440p and entry 4K",
       "components": {
-        "cpu": "AMD Ryzen 7 9800X3D",
-        "motherboard": "ASUS TUF Gaming X870-PLUS WIFI",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9070 16GB",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Lian Li LANCOOL 207",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 240",
+        "case": "Lian Li Lancool 207",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14926,
+        "motherboard": 15080,
+        "ram": 20765,
+        "gpu": 13950,
+        "storage": 21394,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 20551
       }
     },
     {
@@ -65,15 +94,25 @@
       "description": "Serious frame rates with a productivity-capable CPU.",
       "use": "1440p gaming, DLSS 4 and creator side-projects",
       "components": {
-        "cpu": "Intel Core Ultra 5 250K Plus",
-        "motherboard": "MSI Z890 GAMING PLUS WIFI",
-        "ram": "32GB (2x16GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "Intel Core Ultra 5 Processor 250K Plus",
+        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "NZXT H5 Flow",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Thermalright Phantom Spirit 120 SE",
+        "case": "NZXT H6 Flow",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14937,
+        "motherboard": 17153,
+        "ram": 20765,
+        "gpu": 16021,
+        "storage": 15349,
+        "cooling": 14845,
+        "psu": 15150,
+        "case": 20502
       }
     },
     {
@@ -84,15 +123,25 @@
       "description": "Beautiful machines, built to be admired.",
       "use": "Premium 1440p/4K gaming and showcase build",
       "components": {
-        "cpu": "AMD Ryzen 7 7800X3D",
-        "motherboard": "ASUS PRIME X870-P",
-        "ram": "32GB (2x16GB) Lexar DDR5-6400 CL38",
-        "gpu": "AMD Radeon RX 9070 XT 16GB",
-        "storage": "1TB PCIe 3.0 NVMe SSD",
-        "case": "APNX Creator C1 ChromaFlair",
-        "psu": "Corsair RM750i 750W modular",
-        "cooling": "Thermalright Aqua Elite 240 V3",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS PRIME X870-P WIFI AMD ATX motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
+        "storage": "2TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14926,
+        "motherboard": 15078,
+        "ram": 20765,
+        "gpu": 13950,
+        "storage": 21394,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 21415
       }
     },
     {
@@ -103,15 +152,25 @@
       "description": "No-compromise 4K performance.",
       "use": "4K high-refresh gaming, VR and heavy creation",
       "components": {
-        "cpu": "AMD Ryzen 7 9850X3D",
-        "motherboard": "ASUS ROG Crosshair X870E Hero",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "NVIDIA GeForce RTX 5090 32GB",
+        "cpu": "AMD RYZEN™ 7 9850X3D",
+        "motherboard": "GIGABYTE X870E AORUS ELITE WIFI7 Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design North XL",
-        "psu": "Corsair HX1200i 1200W 80+ Platinum",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "case": "Fractal Design North XL Full Tower Charcoal Black Case",
+        "psu": "CORSAIR RM1000e 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14934,
+        "motherboard": 15666,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 15149,
+        "case": 17497
       }
     },
     {
@@ -122,15 +181,24 @@
       "description": "A serviceable everyday study desktop.",
       "use": "Study, office, media and coding",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI B850 GAMING PLUS WIFI6E",
-        "ram": "32GB (2x16GB) DDR5-6000",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
         "gpu": "AMD Radeon integrated graphics",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "ATX desktop case",
-        "psu": "650W ATX 80+ Gold",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "Gigabyte P650G PG5 80 Plus Gold 650w PCIe 5.1 650W",
         "cooling": "ARCTIC Freezer 36",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "storage": 20817,
+        "cooling": 14842,
+        "psu": 20570,
+        "case": 20760
       }
     },
     {
@@ -141,15 +209,25 @@
       "description": "Study by day, 1440p play by night.",
       "use": "University work, coding, media and value gaming",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI B850 GAMING PLUS WIFI",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "Intel Arc B580 12GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "ASRock Intel Arc B570 Challenger OC 10GB GDDR6 Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Pop Air",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Thermalright Assassin X 120 SE",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "gpu": 20807,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 20760
       }
     },
     {
@@ -160,15 +238,25 @@
       "description": "For design courses, code and serious downtime.",
       "use": "Design, engineering coursework, Adobe and 1440p gaming",
       "components": {
-        "cpu": "Intel Core Ultra 7 270K Plus",
-        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5070 Ti 16GB",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "MSI GeForce RTX 5070 12G VENTUS 2X OC Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Lian Li LANCOOL 207",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 240",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14926,
+        "motherboard": 15080,
+        "ram": 19831,
+        "gpu": 13451,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15143,
+        "case": 20760
       }
     },
     {
@@ -179,15 +267,24 @@
       "description": "Fast, tidy and ready for work.",
       "use": "Office, bookkeeping, browsers and multi-monitor work",
       "components": {
-        "cpu": "AMD Ryzen 5 5600G",
-        "motherboard": "MSI B550M PRO-VDH WIFI",
-        "ram": "32GB (2x16GB) DDR4-3200",
+        "cpu": "Intel Core i3-14100 processor 12 MB Smart Cache Box",
+        "motherboard": "ASUS Prime H610M-A WIFI D4 Intel H610",
+        "ram": "32GB (2x16GB) DDR4-3200 CL16",
         "gpu": "Radeon Vega integrated",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Core 1100",
-        "psu": "Corsair CX550 550W 80+ Bronze",
-        "cooling": "AMD Wraith Stealth",
+        "case": "Lian Li VECTOR V100R MINI Micro-ATX Gaming PC Case",
+        "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
+        "cooling": "TR-Thermalright Assassin X 120R SE ARGB CPU Cooler-4 Heat",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14911,
+        "motherboard": 15051,
+        "ram": 21418,
+        "storage": 20817,
+        "cooling": 15714,
+        "psu": 15128,
+        "case": 17401
       }
     },
     {
@@ -198,15 +295,24 @@
       "description": "A quiet professional desktop with modern AI capability.",
       "use": "Teams, Excel, operational systems and dual displays",
       "components": {
-        "cpu": "Intel Core Ultra 5 250K Plus",
-        "motherboard": "ASUS Pro Q870M-C-CSM",
-        "ram": "32GB (2x16GB) DDR5-6400",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
         "gpu": "Intel integrated graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Define 7 Compact",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Noctua NH-U12S redux",
+        "case": "Fractal Design Define R5",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 14755
       }
     },
     {
@@ -217,15 +323,24 @@
       "description": "A serviceable office workstation for demanding multitasking.",
       "use": "Large spreadsheets, office multitasking and local business applications",
       "components": {
-        "cpu": "AMD Ryzen 7 9700X",
-        "motherboard": "MSI B850 GAMING PLUS WIFI6E",
-        "ram": "64GB (2x32GB) DDR5-6000",
+        "cpu": "AMD Ryzensets 7 9700X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
         "gpu": "AMD Radeon integrated graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Quiet ATX desktop case",
-        "psu": "650W ATX 80+ Gold",
+        "case": "Fractal Design Define R5",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
         "cooling": "ARCTIC Freezer 36",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14919,
+        "motherboard": 15040,
+        "ram": 19831,
+        "storage": 21394,
+        "cooling": 14842,
+        "psu": 15950,
+        "case": 14755
       }
     },
     {
@@ -236,15 +351,25 @@
       "description": "A practical production desk in one box.",
       "use": "Photoshop, Premiere, 4K editing and streaming",
       "components": {
-        "cpu": "Intel Core Ultra 5 250K Plus",
-        "motherboard": "MSI Z890 GAMING PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "Intel Core Ultra 5 Processor 250K Plus",
+        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Corsair 3500X",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 240",
+        "case": "CORSAIR 3500X Mid-Tower ATX PC Case",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14937,
+        "motherboard": 17153,
+        "ram": 19831,
+        "gpu": 16021,
+        "storage": 21394,
+        "cooling": 14855,
+        "psu": 15150,
+        "case": 20761
       }
     },
     {
@@ -255,15 +380,25 @@
       "description": "Fast timelines, fast renders, no compromises on storage.",
       "use": "4K/6K editing, After Effects, Blender and client work",
       "components": {
-        "cpu": "Intel Core Ultra 7 270K Plus",
-        "motherboard": "ASUS ProArt Z890-CREATOR WIFI",
-        "ram": "64GB (2x32GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5080 16GB",
+        "cpu": "Intel Core Ultra 7 Processor 270K Plus",
+        "motherboard": "ASUS ROG Strix Z890-F Gaming WiFi Intel® LGA 1851",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "ASUS ProArt PA602",
-        "psu": "Corsair RM1000x 1000W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM1000e 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14938,
+        "motherboard": 15083,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 15149,
+        "case": 21415
       }
     },
     {
@@ -274,15 +409,26 @@
       "description": "Your own post-production workstation.",
       "use": "8K editing, 3D, VFX, rendering and AI-assisted production",
       "components": {
-        "cpu": "AMD Ryzen 9 9950X",
-        "motherboard": "ASUS ProArt X870E-Creator WiFi",
-        "ram": "128GB (4x32GB) DDR5-5600",
-        "gpu": "NVIDIA GeForce RTX 5090 32GB",
-        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB project SSD",
-        "case": "Fractal Design Define 7 XL",
-        "psu": "Corsair HX1200i 1200W 80+ Platinum",
-        "cooling": "Arctic Liquid Freezer III 420",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
+        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR RM1000x Fully Modular Low-Noise ATX Power Supply 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 420",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 21537,
+        "psu": 16177,
+        "case": 17154,
+        "storage_secondary": 15951
       }
     },
     {
@@ -293,15 +439,25 @@
       "description": "Your first genuinely useful private AI machine.",
       "use": "Ollama, coding assistants and small/quantised local LLMs",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI MAG B850 Tomahawk MAX WiFi",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI MAG B850 TOMAHAWK WIFI Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Meshify 2 Compact",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Thermalright Peerless Assassin 120 SE",
+        "case": "Lian Li Lancool 216 RGB ATX Mid Tower Gaming",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Pro + Ubuntu option"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 16445,
+        "ram": 19831,
+        "gpu": 16021,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15150,
+        "case": 17211
       }
     },
     {
@@ -312,15 +468,25 @@
       "description": "High-VRAM local AI without workstation-server excess.",
       "use": "High-VRAM inference, ROCm-compatible workloads and data work",
       "components": {
-        "cpu": "AMD Ryzen 9 9950X",
-        "motherboard": "ASUS ProArt X870E-Creator WiFi",
-        "ram": "128GB (4x32GB) DDR5-5600",
-        "gpu": "ASRock AMD Radeon AI PRO R9700 Creator 32GB",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Asrock Radeon AI Pro R9700 Creator 32GB GDDR6 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Meshify 2 XL",
-        "psu": "Corsair RM1000x 1000W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR RM1000e 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Ubuntu 24.04 LTS + Windows 11 Pro dual-boot"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 20964,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 15149,
+        "case": 17154
       }
     },
     {
@@ -331,15 +497,26 @@
       "description": "A serious private AI server for continuous work.",
       "use": "48GB local models, continuous inference and multi-GPU expansion",
       "components": {
-        "cpu": "AMD Ryzen Threadripper PRO 7975WX",
-        "motherboard": "ASUS Pro WS WRX90E-SAGE SE",
-        "ram": "256GB (8x32GB) DDR5 ECC RDIMM",
-        "gpu": "NVIDIA RTX 6000 Ada 48GB",
-        "storage": "4TB PCIe 4.0 NVMe SSD + 8TB data SSD",
-        "case": "Fractal Design Define 7 XL",
-        "psu": "Corsair AX1600i 1600W 80+ Titanium",
-        "cooling": "Noctua NH-U14S TR5-SP6",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Asrock Radeon AI Pro R9700 Creator 32GB GDDR6 PCI-Express",
+        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR HX1200i 1200W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 420",
         "os": "Ubuntu 24.04 LTS + Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 20964,
+        "storage": 15951,
+        "cooling": 21537,
+        "psu": 20489,
+        "case": 17154,
+        "storage_secondary": 15951
       }
     },
     {
@@ -350,15 +527,25 @@
       "description": "Fast builds, containers and plenty of RAM.",
       "use": "VS Code, Docker, local databases and occasional GPU work",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI B850 GAMING PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "Intel Arc B580 12GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASRock Intel Arc B570 Challenger OC 10GB GDDR6 Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Pop Air",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Thermalright Peerless Assassin 120 SE",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Pro + WSL2"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 19831,
+        "gpu": 20807,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 20760
       }
     },
     {
@@ -369,15 +556,25 @@
       "description": "A local development lab that still looks sharp.",
       "use": "Large codebases, containers, local AI assistants and virtual machines",
       "components": {
-        "cpu": "Intel Core Ultra 7 270K Plus",
-        "motherboard": "ASUS ProArt Z890-CREATOR WIFI",
-        "ram": "96GB (2x48GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "Intel Core Ultra 7 Processor 270K Plus",
+        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design North",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Noctua NH-D15 G2",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Pro + Ubuntu VM"
+      },
+      "pins": {
+        "cpu": 14938,
+        "motherboard": 17153,
+        "ram": 19831,
+        "gpu": 16021,
+        "storage": 15951,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 21415
       }
     },
     {
@@ -388,15 +585,26 @@
       "description": "Build, test and run locally at scale.",
       "use": "Compiling, multiple VMs, AI-assisted development and GPU compute",
       "components": {
-        "cpu": "AMD Ryzen 9 9950X",
-        "motherboard": "ASUS ProArt X870E-Creator WiFi",
-        "ram": "128GB (4x32GB) DDR5-5600",
-        "gpu": "NVIDIA GeForce RTX 5080 16GB",
-        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB build-cache SSD",
-        "case": "Fractal Design Define 7 XL",
-        "psu": "Corsair RM1000x 1000W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
+        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR RM1000x Fully Modular Low-Noise ATX Power Supply 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Windows 11 Pro + Ubuntu 24.04 dual-boot"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 16177,
+        "case": 17154,
+        "storage_secondary": 15951
       }
     },
     {
@@ -407,15 +615,24 @@
       "description": "The reliable household computer.",
       "use": "Homework, video calls, browsing, photos and light games",
       "components": {
-        "cpu": "AMD Ryzen 5 5600G",
-        "motherboard": "MSI B550M PRO-VDH WIFI",
-        "ram": "32GB (2x16GB) DDR4-3200",
+        "cpu": "Intel Core i3-14100 processor 12 MB Smart Cache Box",
+        "motherboard": "ASUS Prime H610M-A WIFI D4 Intel H610",
+        "ram": "32GB (2x16GB) DDR4-3200 CL16",
         "gpu": "Radeon Vega integrated",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Core 1100",
-        "psu": "Corsair CX550 550W 80+ Bronze",
-        "cooling": "AMD Wraith Stealth",
+        "case": "CiT Level 5 Gaming PC Case",
+        "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
+        "cooling": "TR-Thermalright Assassin X 120R SE ARGB CPU Cooler-4 Heat",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14911,
+        "motherboard": 15051,
+        "ram": 21418,
+        "storage": 20817,
+        "cooling": 15714,
+        "psu": 15128,
+        "case": 14807
       }
     },
     {
@@ -426,15 +643,25 @@
       "description": "The home computer that also plays properly.",
       "use": "Family media, school work, photo storage and 1440p gaming",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "ASRock B850 Steel Legend WiFi",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9060 XT 16GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Asrock Radeon RX 9060 XT Challenger OC 16GB GDDR6",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Montech AIR 100 ARGB",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Thermalright Assassin X 120 SE",
+        "case": "MSI MAG FORGE 320R AIRFLOW Mid-Tower PC Case",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "gpu": 17409,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 14771
       }
     },
     {
@@ -445,15 +672,25 @@
       "description": "A beautiful shared home hub with proper power.",
       "use": "Family photo/video hub, 4K media, home office and gaming",
       "components": {
-        "cpu": "AMD Ryzen 7 9700X",
-        "motherboard": "ASUS TUF Gaming X870-PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9070 16GB",
+        "cpu": "AMD Ryzensets 7 9700X Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "APNX Creator C1 ChromaFlair",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Thermalright Aqua Elite 240 V3",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14919,
+        "motherboard": 15080,
+        "ram": 19831,
+        "gpu": 13950,
+        "storage": 15951,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 21415
       }
     }
   ],

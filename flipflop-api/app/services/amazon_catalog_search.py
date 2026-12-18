@@ -30,6 +30,26 @@ def _main_image(item: dict[str, Any]) -> str | None:
     return None
 
 
+def prime_offer_from_summary(response: dict[str, Any], captured_price_gbp: float) -> dict[str, Any] | None:
+    """The NATIONAL Prime new offer sitting at the captured item price, if any."""
+    body = (response or {}).get("body") or {}
+    for group in body.get("lowestPricedOffers") or []:
+        for offer in group.get("offers") or []:
+            price, currency = _amount(offer.get("listingPrice"))
+            if (price is not None and currency == "GBP" and abs(price - float(captured_price_gbp)) <= 0.01
+                    and (offer.get("primeDetails") or {}).get("eligibility") == "NATIONAL"):
+                return offer
+    return None
+
+
+def prime_eligibility_from_summary(response: dict[str, Any], captured_price_gbp: float) -> bool | None:
+    """True only when a NATIONAL Prime new offer sits at the captured item price.
+
+    REGIONAL Prime may not cover the owner's postcode, so it stays unknown.
+    """
+    return True if prime_offer_from_summary(response, captured_price_gbp) else None
+
+
 def _minimum_new_offer(summary: dict[str, Any]) -> tuple[float, float, str] | None:
     for group in summary.get("lowestPricedOffers") or []:
         condition = str((group.get("lowestPricedOffersInput") or {}).get("itemCondition") or "").casefold()
@@ -53,6 +73,7 @@ async def search_amazon_catalog_with_offers(
     query: str,
     *,
     page_token: str | None = None,
+    candidate_limit: int = 20,
 ) -> dict[str, Any]:
     """Return priced UK new offers and concise diagnostics for one catalog page."""
     if not client.configured:
@@ -64,7 +85,8 @@ async def search_amazon_catalog_with_offers(
         item for item in catalog_items
         if isinstance(item.get("asin"), str) and len(item["asin"]) == 10
     ]
-    asins = list(dict.fromkeys(item["asin"].upper() for item in valid_items))
+    asins = list(dict.fromkeys(item["asin"].upper() for item in valid_items))[:max(1, candidate_limit)]
+    valid_items = [item for item in valid_items if item["asin"].upper() in set(asins)]
     if not asins:
         return {
             "listings": [],

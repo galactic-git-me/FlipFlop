@@ -18,6 +18,7 @@ interface GemData {
   cpu?: string | null;
   category?: string;
   classification?: "SUPER_GEM" | "GEM";
+  compatibility_status?: "reviewed" | "unverified";
   deal_score?: number;
   market_reference?: number | null;
   market_median_price?: number | null;
@@ -96,6 +97,7 @@ function GemCard({ gem, label, accent, details, emptyMessage = "No compatible Ge
     {gem.image_url ? <img src={gem.image_url} alt={gem.title} className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" onError={event => { event.currentTarget.style.display = "none"; }} /> : <div className="absolute inset-0 bg-slate-800" />}
     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-black/40" />
     <span className={`absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate rounded-full bg-black/50 px-2 py-1 text-[9px] font-semibold uppercase tracking-wide ${colors.label}`}>{label}</span>
+    {gem.compatibility_status === "unverified" && <span className="absolute right-2 top-2 rounded-full border border-amber-300/30 bg-black/70 px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-amber-200">Fit unverified</span>}
     <div className="absolute inset-x-0 bottom-0 min-w-0 border-t border-white/10 bg-black/35 p-2 backdrop-blur-sm">
       <p className="truncate text-xs font-medium text-white">{gem.title}</p>
       {gem.cpu && <p className="truncate text-[10px] text-white/70">{gem.cpu}</p>}
@@ -254,7 +256,7 @@ export default function GemBasedPrebuilds() {
     </section>
 
     <section aria-label={`Best individual Gems for ${platform}`} className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.035] p-4">
-      <div className="mb-3"><h2 className="text-sm font-bold uppercase tracking-wide text-emerald-200">Best {platform} individual Gems</h2><p className="mt-1 text-xs text-slate-400">CPU, motherboard, memory, graphics card and case use exact captured compatibility facts for this platform.</p></div>
+      <div className="mb-3"><h2 className="text-sm font-bold uppercase tracking-wide text-emerald-200">Best {platform} individual Gems</h2><p className="mt-1 text-xs text-slate-400">Available Gems stay visible when compatibility facts are missing. Cards marked “Fit unverified” need exact captured specs before the parts can be treated as a compatible set.</p></div>
       <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
       {componentOrder.map(category => <GemCard key={category} gem={currentData?.builds?.best?.gems?.[category] ?? null}
         label={componentLabels[category]} accent={category === "motherboard" || category === "ram" ? "emerald" : category === "cpu" ? "cyan" : category === "gpu" ? "purple" : category === "ssd" ? "blue" : "orange"} onSelect={setSelectedGem} />)}

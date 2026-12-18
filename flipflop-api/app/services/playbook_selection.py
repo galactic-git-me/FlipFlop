@@ -4,6 +4,7 @@ Selection consumes only captured local records. This module never calls scrape
 providers, marketplace APIs or language models.
 """
 from __future__ import annotations
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -32,7 +33,7 @@ def segment_topics(definition: dict) -> list[str]:
 
 
 def bestseller_candidate_allowed(*, asin, linked_asin, rank, rank_current, range_reason):
-    """Require an exact Amazon ASIN link and current top-20 rank or authored exception."""
+    """Require exact Amazon identity and a current range membership or authored exception."""
     asin=str(asin or '').strip().upper()
     linked_asin=str(linked_asin or '').strip().upper()
     try:
@@ -138,7 +139,7 @@ def _stored_offer_is_current(offer):
         age=datetime.now(timezone.utc)-observed.astimezone(timezone.utc)
     except (TypeError,ValueError,OverflowError):
         return False
-    return timedelta(0)<=age<=timedelta(hours=24)
+    return timedelta(0)<=age<=EVIDENCE_FRESHNESS
 
 
 def _landed_cost(candidate):
@@ -165,9 +166,21 @@ def _landed_cost(candidate):
     return (item + postage) * quantity
 
 
+def _is_second_hand(candidate):
+    """The live offer is explicitly used or refurbished; the build quotes new stock only."""
+    offer = candidate.get('suggested_supplier_offer') or {}
+    source = candidate.get('source_observation') or {}
+    condition = offer.get('condition') or source.get('condition')
+    return bool(condition) and str(condition).casefold() != 'new'
+
+
 def _has_current_supplier(candidate):
     offer = candidate.get('suggested_supplier_offer') or {}
     source = candidate.get('source_observation') or {}
+    # A used/refurbished offer is not a supplier for a build quoted as new, so
+    # it cannot keep an authored pin in place over a current new alternative.
+    if _is_second_hand(candidate):
+        return False
     return bool(candidate.get('source_url') and candidate.get('listing_id')
         and ((offer.get('fresh') and offer.get('active_listing')
              and offer.get('stock_status') in {'available', 'in_stock'})

@@ -41,6 +41,7 @@ from app.services.component_family_classifier import KNOWN_FAMILY_BUCKETS
 from app.services.media_sync import sync_to_public_media
 from app.services.meshy_generation import build_prompt, generate_multi_image_asset, poll_multi_image_asset
 from app.services.curated_media_pipeline import MediaPipelineError, select_component_photo
+from app.services.glb_files import glb_file_available
 from app.services.catalogue_photo_inventory import catalogue_generation_queue, catalogue_photo_inventory
 from app.services.shared_variant_assets import component_slot_type, component_slot_types
 from app.services.component_media_identity import media_members, media_key, media_family, media_asset_filter, group_media_inventory, family_label
@@ -223,14 +224,7 @@ def _case_status_to_asset_status(case_status: str) -> str:
 
 
 def _serialize(a: Component3DAsset, source_video_refs: list[dict] | None = None) -> dict:
-    model_file_available = False
-    if a.glb_ref:
-        parsed_glb_ref = urlparse(a.glb_ref)
-        if parsed_glb_ref.scheme in {"http", "https"} and parsed_glb_ref.path.startswith("/api/3d-media/"):
-            media_name = Path(parsed_glb_ref.path).name
-            model_file_available = bool(media_name and (_DEV_MEDIA_ROOT / media_name).is_file())
-        elif parsed_glb_ref.scheme in {"http", "https"}:
-            model_file_available = True
+    model_file_available = glb_file_available(a.glb_ref, _DEV_MEDIA_ROOT)
 
     return {
         "id": a.id,
@@ -1385,8 +1379,15 @@ async def delete_catalogue_component(variant_id: int, background_tasks: Backgrou
         raise HTTPException(404, "Component not found")
     listing = (await db.execute(select(Listing).where(Listing.id == variant.listing_id).with_for_update())).scalar_one()
     now = datetime.utcnow().isoformat()
-    listing.raw_specs = {**(listing.raw_specs or {}), "catalogue_deleted": {"at": now, "by": str(getattr(admin, "id", "admin"))}}
-    siblings = (await db.execute(select(CatalogueVariant).where(CatalogueVariant.listing_id == listing.id).with_for_update())).scalars().all()
+    # A grouped case product is one inventory card backed by every supplier
+    # listing sharing its case catalogue row; deleting the card deletes them all.
+    group = [listing]
+    if listing.case_catalogue_id is not None:
+        group += (await db.execute(select(Listing).where(
+            Listing.case_catalogue_id == listing.case_catalogue_id, Listing.id != listing.id).with_for_update())).scalars().all()
+    for member in group:
+        member.raw_specs = {**(member.raw_specs or {}), "catalogue_deleted": {"at": now, "by": str(getattr(admin, "id", "admin"))}}
+    siblings = (await db.execute(select(CatalogueVariant).where(CatalogueVariant.listing_id.in_([m.id for m in group])).with_for_update())).scalars().all()
     for sibling in siblings:
         sibling.status = "rejected"
         sibling.curated_for_builds = False

@@ -3,6 +3,7 @@
 Only evidenced supplier and market data should be passed to these functions.
 This module makes no stock, delivery or finance eligibility claims.
 """
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -136,6 +137,13 @@ def supplier_allowed(mode: FulfilmentMode, offer: SupplierOffer) -> bool:
     return True
 
 
+# Retailers that sell a next-working-day delivery option on in-stock parts. When
+# a listing carries no estimate of its own, they qualify for Fast Track on that
+# assumption. Owner rule, 16 Dec 2026; add a retailer here once it is confirmed.
+NEXT_DAY_RETAILERS = ("overclockers", "scan", "ebuyer", "ccl", "awd_it")
+NEXT_DAY_DEFAULT_SOURCE = "next_day_retailer_default"
+
+
 def estimate_delivery_working_days(
     supplier: str, observed_days: int | None, prime_eligible: bool | None = None,
 ) -> tuple[int, str]:
@@ -154,6 +162,8 @@ def estimate_delivery_working_days(
         return 1, "prime_default"
     if vendor.startswith("ebay") or vendor.startswith("vinted"):
         return 7, "vendor_default"
+    if vendor.startswith(NEXT_DAY_RETAILERS):
+        return 1, NEXT_DAY_DEFAULT_SOURCE
     return 3, "vendor_default"
 
 
@@ -179,7 +189,7 @@ def eligible_offers(
     filtered = [
         offer for offer in offers
         if offer.stock_confirmed
-        and _recent(offer.observed_at, now, timedelta(hours=24))
+        and _recent(offer.observed_at, now, EVIDENCE_FRESHNESS)
         and supplier_allowed(mode, offer)
         and condition_allowed(policy, offer.condition, consent)
         and (arrival_limit is None or (offer.delivery_working_days is not None

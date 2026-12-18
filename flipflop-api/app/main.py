@@ -1,5 +1,6 @@
 import structlog
 import asyncio
+from functools import lru_cache
 import os
 import re
 import subprocess
@@ -938,7 +939,9 @@ app.mount("/api/builds", StaticFiles(directory=str(_builds_dir)), name="build-as
 _startup_time: datetime = datetime.now(timezone.utc)
 
 
+@lru_cache(maxsize=1)
 def _source_metadata() -> dict[str, str | bool]:
+    """Cache Git subprocess results until the development server reloads."""
     metadata: dict[str, str | bool] = {
         "source_commit": os.getenv("FLIPFLOP_SOURCE_COMMIT", "unknown"),
         "source_branch": os.getenv("FLIPFLOP_SOURCE_BRANCH", "unknown"),

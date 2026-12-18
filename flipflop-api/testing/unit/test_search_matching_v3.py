@@ -14,7 +14,7 @@ class SearchV3Checks(unittest.TestCase):
     def test_additional_part_formats_preserve_variant_suffixes(self):
         for code in ['CC-H61FB-R1','ACFRE00124A','CP2K16G60C36U5B','PVV532G600C30K','LD5U16G60C26BR-RGD','SA400S37/480G','P210S256G25','PRIME-RTX5080-O16G-EVO']:
             self.assertEqual(title_part_numbers(code),{code})
-        self.assertNotEqual(search_result_identity('NZXT H6 Flow CC-H61FB-R1','case')['cpk'],search_result_identity('NZXT H6 Flow CC-H61FB-01','case')['cpk'])
+        self.assertNotEqual(search_result_identity('NZXT H6 Flow RGB Black CC-H61FB-R1','case')['cpk'],search_result_identity('NZXT H6 Flow Black CC-H61FB-01','case')['cpk'])
 
     def test_query_uses_evidenced_metadata_mpn_absent_from_title(self):
         identity=search_result_identity('1TB Kingston NV3 SSD','ssd',mpn='SNV3S/1000G')
@@ -41,10 +41,36 @@ class SearchV3Checks(unittest.TestCase):
         self.assertNotEqual(last_resort_title_key(b,'ram'),last_resort_title_key(b+' RGB','ram'))
 
     def test_case_name_fallback_preserves_colour_and_rgb(self):
-        a=search_result_identity('NZXT H6 Flow CC-H61FB-01','case')
-        key=last_resort_title_key('NZXT H6 Flow CC-H61FB-01','case',a['data'])
-        self.assertEqual(key,last_resort_title_key('Quick viewNZXT H6 Flow Black Compact Chassis','case'))
-        self.assertNotEqual(key,last_resort_title_key('NZXT H6 Flow White Compact Chassis','case'))
+        a=search_result_identity('NZXT H6 Flow Black CC-H61FB-01','case')
+        key=last_resort_title_key('NZXT H6 Flow Black CC-H61FB-01','case',a['data'])
+        # The exact part code stays in the key; colour and the RGB flag are kept distinct.
+        self.assertEqual((key[3],key[4],key[5]),('h6flowcch61fb01','black',False))
+        black=last_resort_title_key('NZXT H6 Flow Black Compact Chassis','case')
+        self.assertNotEqual(black,last_resort_title_key('NZXT H6 Flow White Compact Chassis','case'))
+        self.assertNotEqual(black,last_resort_title_key('NZXT H6 Flow RGB Black Compact Chassis','case'))
+
+    def test_case_panel_editions_do_not_share_a_title_key(self):
+        mesh=last_resort_title_key('Fractal Design North Black Mesh PC Case','case')
+        glass=last_resort_title_key('Fractal Design North Black Tempered Glass PC Case','case')
+        self.assertIsNotNone(mesh);self.assertNotEqual(mesh,glass)
+
+    def test_unknown_case_colour_or_panel_is_not_a_conflict(self):
+        from app.gem_radar.product_identifiers import identity_conflicts
+        title='Corsair 4000D Airflow ATX PC Case'
+        a=search_result_identity(title,'case',brand='Corsair',mpn='CC-9011200-WW')
+        self.assertIsNotNone(a)
+        self.assertNotIn('colour',identity_conflicts(title,a['data'],'case'))
+        self.assertNotIn('panel',identity_conflicts(title,a['data'],'case'))
+
+    def test_compact_chassis_is_not_the_full_size_model(self):
+        full=last_resort_title_key('Fractal Design Define 7 Black Solid Mid Tower Chassis','case')
+        compact=last_resort_title_key('Fractal Design Define 7 Compact Black Mid Tower Chassis','case')
+        self.assertIsNotNone(full);self.assertIsNotNone(compact);self.assertNotEqual(full,compact)
+
+    def test_airflow_edition_is_not_the_base_case_model(self):
+        base=last_resort_title_key('Corsair 4000D Black Tempered Glass PC Case','case')
+        airflow=last_resort_title_key('Corsair 4000D Airflow Black Tempered Glass PC Case','case')
+        self.assertIsNotNone(base);self.assertNotEqual(base,airflow)
 
     def test_known_mpn_source_alias_reuses_validated_cpu_identity(self):
         from app.gem_radar.cpk_pipeline import _valid_existing_cpk
