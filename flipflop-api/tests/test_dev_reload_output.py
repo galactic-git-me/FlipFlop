@@ -40,7 +40,7 @@ def test_initial_startup_keeps_all_output(capsys):
 def test_api_socket_ready_reports_listener_state():
     with patch.object(launcher.socket, "create_connection") as connect:
         assert launcher.api_socket_ready("127.0.0.1", 4311)
-        connect.assert_called_once_with(("127.0.0.1", 4311), timeout=1.0)
+        connect.assert_called_once_with(("127.0.0.1", 4311), timeout=3.0)
 
     with patch.object(launcher.socket, "create_connection", side_effect=OSError("refused")):
         assert not launcher.api_socket_ready("127.0.0.1", 4311)
