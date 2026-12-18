@@ -28,7 +28,7 @@ from app.services.curated_build_policy import definitions, matches_spec
 
 # Supplier evidence stays usable this long after capture. Capture runs about every
 # 12 hours, so 48 hours tolerates several missed or failed refresh cycles.
-EVIDENCE_FRESHNESS = timedelta(hours=48)
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS  # noqa: E402
 
 def utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)

@@ -1,4 +1,5 @@
 """Link catalogue identities to captured UK supplier offers without provider calls."""
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
@@ -762,7 +763,7 @@ def _suggest_from_matches(part, matches):
         if (offer.get('stock_status') not in {'available','in_stock'}
                 or offer.get('condition')!='new'
                 or offer.get('commercial_capture_verified') is not True
-                or not (timedelta(0)<=now-observed(offer)<=timedelta(hours=24))):
+                or not (timedelta(0)<=now-observed(offer)<=EVIDENCE_FRESHNESS)):
             continue
         try:
             days=offer.get('delivery_working_days')
@@ -782,7 +783,7 @@ def _suggest_from_matches(part, matches):
     if standard_choices:
         return min(standard_choices,key=lambda row:row[:-1])[-1]
     def readiness(offer):
-        fresh=timedelta(0)<=now-observed(offer)<=timedelta(hours=24)
+        fresh=timedelta(0)<=now-observed(offer)<=EVIDENCE_FRESHNESS
         return (not (fresh and offer.get('stock_status')=='available'),
                 offer.get('condition')!='new')
     return min(choices, key=lambda offer: (*readiness(offer), Decimal(offer['item_gbp']) +

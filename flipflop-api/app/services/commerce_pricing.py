@@ -3,6 +3,7 @@
 Only evidenced supplier and market data should be passed to these functions.
 This module makes no stock, delivery or finance eligibility claims.
 """
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -188,7 +189,7 @@ def eligible_offers(
     filtered = [
         offer for offer in offers
         if offer.stock_confirmed
-        and _recent(offer.observed_at, now, timedelta(hours=24))
+        and _recent(offer.observed_at, now, EVIDENCE_FRESHNESS)
         and supplier_allowed(mode, offer)
         and condition_allowed(policy, offer.condition, consent)
         and (arrival_limit is None or (offer.delivery_working_days is not None
