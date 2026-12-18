@@ -63,6 +63,22 @@ def _catalogue_keys(row: CatalogueRef) -> set[str]:
     return keys
 
 
+_PANEL_WORDS = {"solid": "solid", "tempered": "glass", "glass": "glass", "tg": "glass", "mesh": "mesh"}
+
+
+def _variant_traits(text: str) -> tuple[bool, frozenset[str]]:
+    """(has RGB lighting, side-panel kinds named) for a title or catalogue name."""
+    words = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return bool(words & {"rgb", "argb"}), frozenset(_PANEL_WORDS[w] for w in words if w in _PANEL_WORDS)
+
+
+def variants_conflict(title: str, catalogue_name: str) -> bool:
+    """True when two names clearly describe different editions (RGB or panel)."""
+    rgb_a, panel_a = _variant_traits(title)
+    rgb_b, panel_b = _variant_traits(catalogue_name)
+    return rgb_a != rgb_b or bool(panel_a and panel_b and panel_a.isdisjoint(panel_b))
+
+
 def plan_links(listings: Iterable[ListingRef], catalogue: Sequence[CatalogueRef]) -> LinkPlan:
     plan = LinkPlan()
     listings = list(listings)
@@ -75,6 +91,7 @@ def plan_links(listings: Iterable[ListingRef], catalogue: Sequence[CatalogueRef]
 
     # 2. Keys implied by catalogue names, kept apart so sibling evidence wins.
     name_to_ids: dict[str, set[int]] = defaultdict(set)
+    catalogue_names = {row.catalogue_id: row.name for row in catalogue}
     for row in catalogue:
         for key in _catalogue_keys(row):
             name_to_ids[key].add(row.catalogue_id)
@@ -90,6 +107,13 @@ def plan_links(listings: Iterable[ListingRef], catalogue: Sequence[CatalogueRef]
         sibling = key_to_ids.get(key, set())
         named = name_to_ids.get(key, set())
         candidates, source = (sibling, "sibling") if sibling else (named, "name")
+        if source == "name":
+            # Same normalized key is not enough: RGB and side-panel editions are
+            # different products, so a clash is left unresolved for review.
+            candidates = {cid for cid in candidates if not variants_conflict(item.title, catalogue_names.get(cid, ""))}
+            if not candidates and named:
+                plan.unmatched.append(item.listing_id)
+                continue
         if len(candidates) == 1:
             plan.links[item.listing_id] = next(iter(candidates))
             if source == "sibling":
