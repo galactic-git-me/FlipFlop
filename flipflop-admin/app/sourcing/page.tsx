@@ -842,12 +842,17 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
 
     if (!enabled) return;
     let timer: number | undefined;
+    let disposed = false;
     const poll = async () => {
       await fetchStatus();
-      if (enabled) timer = window.setTimeout(() => void poll(), 30_000);
+      // The effect may have been cleaned up while the request was in flight.
+      if (enabled && !disposed) timer = window.setTimeout(() => void poll(), 30_000);
     };
     void poll();
-    return () => { if (timer !== undefined) clearTimeout(timer); };
+    return () => {
+      disposed = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [displayedScans.length, enabled, queueStatus]);
 
   useEffect(() => {
