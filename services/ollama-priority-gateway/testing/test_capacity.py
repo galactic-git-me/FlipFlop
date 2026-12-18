@@ -236,6 +236,38 @@ class GatewayCapacity(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(response.status_code,499)
   self.assertEqual(cancelled,[True])
 
+ async def test_client_disconnect_after_submission_completes_closes_stream(self):
+  app=server.create_app(1,'dev');release=unittest.mock.Mock()
+  body=server.ManagedBody(httpx.Response(200,content=b'reply'),release)
+  async def disconnected(_request):
+   await asyncio.sleep(0)
+   return True
+  async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
+   with patch.object(server.forwarder,'submit',new_callable=AsyncMock,return_value=(200,{'content-type':'application/json'},body)),patch.object(server.Request,'is_disconnected',new=disconnected):
+    response=await client.post('/api/chat',json={'model':'qwen3:4b'})
+  self.assertEqual(response.status_code,499)
+  self.assertTrue(body.closed)
+  release.assert_called_once()
+
+ async def test_handler_cancellation_after_submission_completes_closes_stream(self):
+  app=server.create_app(1,'dev');release=unittest.mock.Mock();sleep_entered=asyncio.Event()
+  body=server.ManagedBody(httpx.Response(200,content=b'reply'),release)
+  original_sleep=asyncio.sleep
+  async def connected(_request):
+   await original_sleep(0)
+   return False
+  async def blocked_poll(_seconds):
+   sleep_entered.set()
+   await asyncio.Future()
+  async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
+   with patch.object(server.forwarder,'submit',new_callable=AsyncMock,return_value=(200,{'content-type':'application/json'},body)),patch.object(server.Request,'is_disconnected',new=connected),patch.object(server.asyncio,'sleep',new=blocked_poll):
+    request=asyncio.create_task(client.post('/api/chat',json={'model':'qwen3:4b'}))
+    await asyncio.wait_for(sleep_entered.wait(),1)
+    request.cancel()
+    with self.assertRaises(asyncio.CancelledError):await request
+  self.assertTrue(body.closed)
+  release.assert_called_once()
+
  async def test_supervisor_restarts_gateway_after_nonzero_exit(self):
   failed=unittest.mock.Mock(wait=unittest.mock.Mock(return_value=75))
   stopped=unittest.mock.Mock(wait=unittest.mock.Mock(return_value=0))

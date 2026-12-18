@@ -96,6 +96,19 @@ class ManagedStreamingResponse(StreamingResponse):
             await self.body_iterator.aclose()
 
 
+async def _cancel_submission_and_close_body(
+    submission: asyncio.Task[tuple[int, dict[str, str], ManagedBody]],
+) -> None:
+    """Cancel pending work and release a body whose ownership was transferred."""
+    if not submission.done():
+        submission.cancel()
+    result = (await asyncio.gather(submission, return_exceptions=True))[0]
+    if isinstance(result, tuple) and len(result) == 3:
+        body = result[2]
+        if isinstance(body, ManagedBody):
+            await body.aclose()
+
+
 @dataclass
 class QueuedRequest:
     priority: int
@@ -505,14 +518,12 @@ def create_app(priority: int, name: str) -> FastAPI:
         try:
             while not submission.done():
                 if await request.is_disconnected():
-                    submission.cancel()
-                    await asyncio.gather(submission, return_exceptions=True)
+                    await _cancel_submission_and_close_body(submission)
                     return Response(status_code=499)
                 await asyncio.sleep(0.05)
             status, response_headers, stream = submission.result()
         except BaseException:
-            submission.cancel()
-            await asyncio.gather(submission, return_exceptions=True)
+            await _cancel_submission_and_close_body(submission)
             raise
         return ManagedStreamingResponse(stream, status_code=status, headers=response_headers)
 
