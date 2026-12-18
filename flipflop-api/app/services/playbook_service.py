@@ -644,7 +644,8 @@ def _supplier_fact_is_approvable(part,source):
     # configured sources. Keep the same evidence gates for every source; do
     # not require a particular retailer when the product identity is exact.
     accepted_identity=identity in {'amazon','overclockers','scan','ebuyer',
-        'computer_orbit','awd_it','ccl','corsair','alpha_components','hardvance','senetic','morecoco'}
+        'computer_orbit','awd_it','ccl','corsair','alpha_components','hardvance','senetic','morecoco',
+        'pcupgrade','pcpowerup','xinixworld'}
     if identity == 'gamers_outlet':
         accepted_identity=bool(part.get('role','').startswith('os'))
     postage_is_usable=(source.get('postage_verified') is True and postage is not None
