@@ -50,7 +50,7 @@ async def run_pending_agent_handoffs() -> dict:
     async with AsyncSessionLocal() as db:
         source_events = await pending_agent_events(db, event_types=(
             "demand_signal_batch_ready", "component_market_price_changed",
-        ), statuses=("pending",), limit=100)
+        ), limit=100)
         requested_events = await pending_agent_events(db, event_types=(
             "playbook_refresh_requested",
         ), limit=1000)
