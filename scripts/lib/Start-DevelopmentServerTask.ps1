@@ -44,7 +44,11 @@ function Start-DevelopmentServerTask {
         $expectedUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         # Correct the one known previous DEV task action only after validating
         # its executable, exact script, repo root and user. Other drift is kept intact.
-        $sameIdentity = $actualAction.Execute -ceq $powerShell -and
+        # The runner's $PSHOME can be the Windows Store alias folder while the registered task
+        # uses the Program Files install of the same pwsh.exe, so compare the file name and that it exists.
+        $sameExecutable = ([System.IO.Path]::GetFileName($actualAction.Execute) -ceq 'pwsh.exe') -and
+            (Test-Path -LiteralPath $actualAction.Execute -PathType Leaf)
+        $sameIdentity = $sameExecutable -and
             $actualAction.WorkingDirectory -ceq $runtimePath -and
             $actualUserSid -ceq $expectedUserSid -and
             [string]$existing.Principal.LogonType -ceq 'Interactive' -and
