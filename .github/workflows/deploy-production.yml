@@ -153,7 +153,7 @@ jobs:
     environment: production
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       checks: read
       issues: write
     env:
