@@ -1732,8 +1732,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         host_metrics['capture_seconds_max']=max(host_metrics['capture_seconds_max'],elapsed)
         host_metrics['queue_wait_seconds_total']+=queue_wait
         host_metrics['queue_wait_seconds_max']=max(host_metrics['queue_wait_seconds_max'],queue_wait)
-        outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
-            role=source_roles.get(listing.id))
+        # Each write runs in its own savepoint: one listing's lock wait or error must not
+        # discard every other capture in the batch.
+        try:
+            async with db.begin_nested():
+                outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
+                    role=source_roles.get(listing.id))
+        except Exception as error:
+            outcome='unresolved'
+            result={**result,'status':'unresolved','reason':f'Database write failed: {type(error).__name__}'}
         if outcome=='captured':
             captured+=1
             host_metrics['captured']+=1
