@@ -33,7 +33,7 @@ def test_an_offer_without_a_listing_row_becomes_a_fresh_evidence_source():
         observed_at=(now - timedelta(hours=3)).isoformat(), commercial_capture_verified=True), now)
     assert fresh['fresh'] and fresh['active_listing'] and len(fresh['fingerprint']) == 64
     stale = source_from_offer(_offer(OC, stock_status='available', observation_id=7, item_gbp='59.95',
-        observed_at=(now - timedelta(hours=30)).isoformat()), now)
+        observed_at=(now - timedelta(hours=50)).isoformat()), now)
     assert not stale['fresh']
     unavailable = source_from_offer(_offer(OC, stock_status='unavailable', observation_id=7, item_gbp='1',
         observed_at=now.isoformat()), now)

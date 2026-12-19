@@ -77,6 +77,25 @@ async def test_competitive_summary_retries_quota_throttle_and_learns_rate_header
 
 
 @pytest.mark.asyncio
+async def test_final_competitive_summary_throttle_preserves_retry_after_for_next_search():
+    client = AmazonSPAPI()
+    throttled = AmazonSPAPIError("throttled", status_code=429, retry_after_seconds=120)
+    with (
+        patch("app.services.amazon_sp_api._competitive_summary_interval_seconds", 0),
+        patch("app.services.amazon_sp_api._competitive_summary_next_request_at", 0),
+        patch("app.services.amazon_sp_api.time.monotonic", return_value=100),
+        patch.object(client, "_request", AsyncMock(side_effect=[throttled, throttled, throttled])),
+        patch("app.services.amazon_sp_api.asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        with pytest.raises(AmazonSPAPIError, match="throttled"):
+            await client.get_competitive_summaries(["B000000000"])
+        from app.services import amazon_sp_api
+
+        assert amazon_sp_api._competitive_summary_next_request_at == 220
+        assert sleep.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_competitive_summary_retries_transient_oauth_transport_failure():
     client = AmazonSPAPI()
     response = SimpleNamespace(
@@ -116,3 +135,17 @@ async def test_competitive_summary_retries_transient_server_errors():
 
     assert result == {"responses": []}
     assert request.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_candidate_limit_caps_the_asins_priced():
+    items = [{"asin": f"B00000000{i}", "summaries": [{"itemName": f"Item {i}"}]} for i in range(5)]
+    client = SimpleNamespace(
+        configured=True,
+        search_catalog_items_by_keywords=AsyncMock(return_value={"items": items, "pagination": {}}),
+        get_competitive_summaries=AsyncMock(return_value={"responses": []}),
+    )
+
+    await search_amazon_catalog_with_offers(client, "example", candidate_limit=2)
+
+    assert client.get_competitive_summaries.await_args.args[0] == ["B000000000", "B000000001"]

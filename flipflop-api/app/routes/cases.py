@@ -15,6 +15,7 @@ from app.models.case import Case
 from app.models.catalogue import CaseCatalogue
 from app.models.listing import Listing
 from app.services.case_product_key import case_product_key
+from app.services.case_product_linking import variants_conflict
 from app.services.glb_files import glb_file_available
 from app.models.gem_radar_intelligence import PreferredComponent
 from app.services.media_sync import sync_to_public_media
@@ -361,21 +362,24 @@ async def _cases_with_real_models(db: AsyncSession) -> dict[int, str]:
         "from component_3d_assets a "
         "join catalogue_variants v on v.id = a.subject_id and a.subject_type::text = 'VARIANT' "
         "join listings l on l.id = v.listing_id "
-        "where a.status::text = 'FINAL' and a.glb_ref is not null "
-        "order by a.is_active desc, a.id desc"
+        "where a.status::text = 'FINAL' and a.is_active and a.glb_ref is not null "
+        "order by a.id desc"
     ))).all()
-    model_by_key: dict[str, str] = {}
+    model_by_key: dict[str, list[tuple[str, str]]] = {}
     for row in rows:
         if glb_file_available(row.glb_ref):
-            model_by_key.setdefault(case_product_key(row.title, row.case_brand, row.case_model), row.glb_ref)
+            model_by_key.setdefault(case_product_key(row.title, row.case_brand, row.case_model), []).append((row.glb_ref, row.title or ""))
     if not model_by_key:
         return {}
     cases = (await db.execute(select(Case.id, Case.name, Case.brand, Case.model))).all()
-    return {
-        c.id: model_by_key[key]
-        for c in cases
-        if (key := case_product_key(c.name, c.brand, c.model)) in model_by_key
-    }
+    result: dict[int, str] = {}
+    for c in cases:
+        candidates = model_by_key.get(case_product_key(c.name, c.brand, c.model), [])
+        # Same key can span RGB / panel editions; only reuse a model whose edition matches.
+        match = next((ref for ref, title in candidates if not variants_conflict(c.name or "", title)), None)
+        if match:
+            result[c.id] = match
+    return result
 
 
 class OverclockersGalleryCapture(BaseModel):

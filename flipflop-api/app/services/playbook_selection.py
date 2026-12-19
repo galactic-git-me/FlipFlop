@@ -4,6 +4,7 @@ Selection consumes only captured local records. This module never calls scrape
 providers, marketplace APIs or language models.
 """
 from __future__ import annotations
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -138,7 +139,7 @@ def _stored_offer_is_current(offer):
         age=datetime.now(timezone.utc)-observed.astimezone(timezone.utc)
     except (TypeError,ValueError,OverflowError):
         return False
-    return timedelta(0)<=age<=timedelta(hours=24)
+    return timedelta(0)<=age<=EVIDENCE_FRESHNESS
 
 
 def _landed_cost(candidate):

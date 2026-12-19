@@ -1576,6 +1576,16 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         linked_ids=(await db.execute(select(Listing.id).where(
             Listing.status=='active',Listing.raw_specs[evidence_key].is_not(None)))).scalars().all()
         ids.update(linked_ids)
+    # Published (or recently withdrawn) builds must keep their evidence fresh even
+    # when no pending proposal selects the same parts; otherwise their capture ages
+    # past the 24-hour limit and the offer is withdrawn despite supplier stock.
+    from app.models.catalogue import CatalogueVariant
+    from app.models.curated_build_segment import CuratedBuildSegment
+    segment_variant_ids={value for segment in (await db.execute(select(CuratedBuildSegment))).scalars().all()
+        for value in (segment.components or {}).values() if isinstance(value,int)}
+    if segment_variant_ids:
+        ids.update((await db.execute(select(CatalogueVariant.listing_id).where(
+            CatalogueVariant.id.in_(segment_variant_ids)))).scalars().all())
     rows=(await db.execute(select(Listing).where(Listing.id.in_(ids)).order_by(Listing.id))).scalars().all() if ids else []
     if listing_ids is not None:rows=[listing for listing in rows if listing.id in listing_ids]
     pending=[]

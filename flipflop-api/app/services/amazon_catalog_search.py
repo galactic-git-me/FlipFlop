@@ -73,6 +73,7 @@ async def search_amazon_catalog_with_offers(
     query: str,
     *,
     page_token: str | None = None,
+    candidate_limit: int = 20,
 ) -> dict[str, Any]:
     """Return priced UK new offers and concise diagnostics for one catalog page."""
     if not client.configured:
@@ -84,7 +85,8 @@ async def search_amazon_catalog_with_offers(
         item for item in catalog_items
         if isinstance(item.get("asin"), str) and len(item["asin"]) == 10
     ]
-    asins = list(dict.fromkeys(item["asin"].upper() for item in valid_items))
+    asins = list(dict.fromkeys(item["asin"].upper() for item in valid_items))[:max(1, candidate_limit)]
+    valid_items = [item for item in valid_items if item["asin"].upper() in set(asins)]
     if not asins:
         return {
             "listings": [],

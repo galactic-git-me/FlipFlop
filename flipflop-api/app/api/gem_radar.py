@@ -493,9 +493,24 @@ _extension_status_by_environment: dict[str, "ExtensionStatusResponse"] = {}
 
 @router.get("/health")
 async def health() -> dict[str, object]:
+    from app.config import get_settings
     from app.services.runtime_heartbeats import worker_heartbeat_status
 
-    return worker_heartbeat_status("gem-radar-queue")
+    local = worker_heartbeat_status("gem-radar-queue")
+    settings = get_settings()
+    if not settings.external_gem_radar_worker_enabled:
+        return local
+    # External-worker mode: this process runs no queue workers, so its own
+    # heartbeat table is always empty. Report the process that does.
+    url = f"{settings.gem_radar_standalone_url.rstrip('/')}/api/gem-radar/health"
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            response = await client.get(url)
+        response.raise_for_status()
+        remote = response.json()
+    except (httpx.HTTPError, ValueError):
+        return {**local, "ok": False, "state": "degraded", "source": "standalone_unreachable"}
+    return {**remote, "source": "standalone"}
 
 
 @router.get("/pipeline-status")
@@ -510,15 +525,16 @@ async def pipeline_status_endpoint(
     from app.config import get_settings
 
     live_items = await SubmissionQueueService.get_live_items(db, limit=500)
-    active_search_ids = {row.search_id for row in live_items}
     external_worker_mode = get_settings().external_gem_radar_worker_enabled
     # In external-worker mode this API process cannot receive queue-completion
     # updates. Its in-memory scan states therefore become stale and grow across
     # sweeps; calculating whole-run prices/scores from them on every dashboard
     # poll made /pipeline-status take several seconds under load. Use only the
-    # durable active-queue projection in that mode, and scope the in-process
-    # projection to search terms that still have live submissions otherwise.
-    snapshot_search_ids = set() if external_worker_mode else active_search_ids
+    # durable active-queue projection in that mode. In in-process mode, keep
+    # every search in this run visible until _phase2_trigger_loop() completes
+    # Phase 2 and calls reset_run(); the submission queue drains before Phase 2
+    # starts, so filtering by live queue membership drops results too early.
+    snapshot_search_ids = set() if external_worker_mode else None
     snapshot = await pipeline_status.snapshot(
         db,
         environment=environment,

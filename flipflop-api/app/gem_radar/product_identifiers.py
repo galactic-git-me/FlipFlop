@@ -163,8 +163,8 @@ def case_variant_facts(title: str, colour: str | None = None) -> dict:
                 colour_key = normalized
                 break
     noise = {
-        "airflow", "argb", "atx", "black", "blue", "case", "charcoal", "chassis",
-        "chamber", "compact", "computer", "dual", "fans", "fan", "full", "gaming", "glass",
+        "argb", "atx", "black", "blue", "case", "charcoal", "chassis",
+        "chamber", "computer", "dual", "fans", "fan", "full", "gaming", "glass",
         "gray", "green", "grey", "high", "itx", "matx", "mesh", "mid",
         "panoramic", "panel", "pc", "pink", "pre", "performance", "rgb", "silver", "modular",
         "snow", "tempered", "tower", "white", "wood", "installed",
@@ -178,6 +178,10 @@ def case_variant_facts(title: str, colour: str | None = None) -> dict:
         "case_model": model,
         "colour": colour_key or "unknown_colour",
         "rgb": bool(re.search(r"\b(?:a?rgb)\b", value, re.I)),
+        # Mesh and tempered-glass editions are different products; "unspecified"
+        # keeps a title that omits the panel from being merged with either.
+        "panel": ("glass" if re.search(r"\bglass\b", value, re.I)
+                  else "mesh" if re.search(r"\bmesh\b", value, re.I) else "unspecified"),
     }
 
 
@@ -293,7 +297,15 @@ def identity_conflicts(title: str, data: dict | None, category: str | None = Non
         if (actual_colour and actual_colour != 'unknown_colour' and expected_colour
                 and expected_colour != 'unknown_colour' and actual_colour != expected_colour):
             conflicts.append('colour')
+        actual_panel = actual.get('panel')
+        expected_panel = expected.get('panel')
+        if (actual_panel in {'glass', 'mesh'} and expected_panel in {'glass', 'mesh'}
+                and actual_panel != expected_panel):
+            conflicts.append('panel')
+    is_case = (category or data.get('category')) == 'case'
     for key in actual.keys() & expected.keys():
+        # Case model/colour/panel were compared above with unknown values excluded.
+        if is_case and key in {'case_model', 'colour', 'panel'}: continue
         if key == 'family' and title_part_numbers(title) & title_part_numbers(str(data.get('model') or '')):
             continue  # A shortened marketing family is not a different exact MPN.
         # Old SSD metadata uses both decimal GB and binary GiB for a marketed TB.
