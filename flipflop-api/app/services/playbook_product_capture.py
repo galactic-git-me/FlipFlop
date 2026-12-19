@@ -8,7 +8,12 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 from urllib.parse import parse_qs
 import httpx
+import structlog
 from bs4 import BeautifulSoup
+
+# One retailer page must not hold the shared browser or the whole refresh run indefinitely.
+CAPTURE_LISTING_TIMEOUT_SECONDS = 90
+capture_log = structlog.get_logger(__name__)
 from sqlalchemy import select
 from urllib.parse import urljoin
 
@@ -1666,12 +1671,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         queued_at=perf_counter()
         async with semaphore:
             started=perf_counter()
-            try: result=await collect_product_capture(listing.url,browser_runtime=browser_runtime)
+            try: result=await asyncio.wait_for(collect_product_capture(listing.url,browser_runtime=browser_runtime),CAPTURE_LISTING_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                result={'status':'unresolved','reason':f'Retailer capture timed out after {CAPTURE_LISTING_TIMEOUT_SECONDS}s'}
             except httpx.HTTPError as error:
                 result={'status':'unresolved','reason':f'Retailer capture failed: {type(error).__name__}'}
             result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
                 'capture_elapsed_seconds':round(perf_counter()-started,3),
                 'queue_wait_seconds':round(started-queued_at,3)}
+            capture_log.info('playbook.capture.listing_done', listing_id=listing.id, status=result.get('status'), elapsed_seconds=result.get('capture_elapsed_seconds'))
             return listing,result
     # The regular 64-page cap is useful for background catalogue discovery,
     # but it can starve selected Playbook parts when hundreds of unpriced
@@ -1694,12 +1702,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                     queued_at=perf_counter()
                     async with semaphore:
                         started=perf_counter()
-                        try: result=await collect_product_capture(listing.url,browser_runtime=(browser,context))
+                        try: result=await asyncio.wait_for(collect_product_capture(listing.url,browser_runtime=(browser,context)),CAPTURE_LISTING_TIMEOUT_SECONDS)
+                        except asyncio.TimeoutError:
+                            result={'status':'unresolved','reason':f'Retailer capture timed out after {CAPTURE_LISTING_TIMEOUT_SECONDS}s'}
                         except httpx.HTTPError as error:
                             result={'status':'unresolved','reason':f'Retailer capture failed: {type(error).__name__}'}
                         result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
                             'capture_elapsed_seconds':round(perf_counter()-started,3),
                             'queue_wait_seconds':round(started-queued_at,3)}
+                        capture_log.info('playbook.capture.listing_done', listing_id=listing.id, status=result.get('status'), elapsed_seconds=result.get('capture_elapsed_seconds'))
                         return listing,result
                 results=await asyncio.gather(*(capture_with_shared_browser(listing) for listing in batch))
             finally:
@@ -1721,8 +1732,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         host_metrics['capture_seconds_max']=max(host_metrics['capture_seconds_max'],elapsed)
         host_metrics['queue_wait_seconds_total']+=queue_wait
         host_metrics['queue_wait_seconds_max']=max(host_metrics['queue_wait_seconds_max'],queue_wait)
-        outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
-            role=source_roles.get(listing.id))
+        # Each write runs in its own savepoint: one listing's lock wait or error must not
+        # discard every other capture in the batch.
+        try:
+            async with db.begin_nested():
+                outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
+                    role=source_roles.get(listing.id))
+        except Exception as error:
+            outcome='unresolved'
+            result={**result,'status':'unresolved','reason':f'Database write failed: {type(error).__name__}'}
         if outcome=='captured':
             captured+=1
             host_metrics['captured']+=1
@@ -1734,8 +1752,16 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             host_metrics['unresolved']+=1
             reason=str(result.get('reason') or 'unspecified')
             host_metrics['unresolved_reasons'][reason]=host_metrics['unresolved_reasons'].get(reason,0)+1
-    amazon_catalogue=await refresh_amazon_catalogue_attributes(rows,now,db=db)
-    await db.flush()
+    # Commit the verified retailer captures first, so a later Amazon attribute failure
+    # cannot discard them.
+    await db.commit()
+    try:
+        amazon_catalogue=await refresh_amazon_catalogue_attributes(rows,now,db=db)
+        await db.commit()
+    except Exception as error:
+        await db.rollback()
+        capture_log.warning('playbook.capture.amazon_attributes_failed', error=type(error).__name__, detail=str(error)[:300])
+        amazon_catalogue={'attempted':0,'status':'failed','error':type(error).__name__}
     return {'attempted':len(results),'captured':captured,'retained':retained,
         'unresolved':unresolved,'by_host':{host:{**metrics,
             'capture_seconds_total':round(metrics['capture_seconds_total'],3),

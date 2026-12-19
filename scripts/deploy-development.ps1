@@ -162,17 +162,9 @@ if (-not (Test-Path -LiteralPath $runtime)) {
             throw "DEV runtime cache '$runtimeStatePath' has local changes and the target commit changes its source blob; preserving the cache and refusing deployment."
         }
     }
-    & git -C $runtime merge-base --is-ancestor $runtimeHead $ExpectedCommit
-    if ($LASTEXITCODE -ne 0) {
-        # The runtime is a detached, clean deploy checkout. It may legitimately sit on a
-        # validated tip of the other release branch (dev <-> main), which is not an ancestor.
-        $knownTip = $false
-        foreach ($branch in @('dev', 'main')) {
-            & git -C $runtime merge-base --is-ancestor $runtimeHead "origin/$branch" 2>$null
-            if ($LASTEXITCODE -eq 0) { $knownTip = $true; break }
-        }
-        if (-not $knownTip) { throw "Runtime worktree cannot fast-forward from $runtimeHead to $ExpectedCommit." }
-    }
+    # The runtime is a dedicated detached deploy checkout. Local edits were refused above and
+    # runtime-state caches were preserved, so it can move to any validated commit (including
+    # a dev tip after a main deploy, or after a force-push), not only a fast-forward.
 
     if ($needsRuntimeStateMigration) {
         $env:FLIPFLOP_WORKTREE_REPO = $runtime

@@ -211,11 +211,33 @@ function Test-ListeningPort([int]$Port) {
     }
 }
 
+function Test-OllamaEngineAcceptsWork {
+    # /api/version keeps answering when Ollama's scheduler is wedged and every
+    # generation is refused with 503 "maximum pending requests exceeded". Only
+    # that refusal counts as unhealthy; a slow or busy engine is left alone.
+    $payload = @{
+        model = (Get-ApiEnvironmentValue 'OLLAMA_MODEL')
+        messages = @(@{ role = 'user'; content = 'Reply OK.' })
+        stream = $false
+        keep_alive = -1
+        options = @{ num_predict = 1 }
+    } | ConvertTo-Json -Depth 5 -Compress
+    try {
+        Invoke-RestMethod -Uri 'http://127.0.0.1:11433/api/chat' -Method Post `
+            -ContentType 'application/json' -Body $payload -TimeoutSec 120 | Out-Null
+        return $true
+    } catch {
+        $response = $_.Exception.Response
+        return -not ($null -ne $response -and [int]$response.StatusCode -eq 503)
+    }
+}
+
 function Get-OllamaServiceFailures {
     $failures = @()
     try {
         $engine = Invoke-RestMethod -Uri 'http://127.0.0.1:11433/api/version' -TimeoutSec 2
         if ([string]::IsNullOrWhiteSpace([string]$engine.version)) { $failures += 'engine:11433' }
+        elseif (-not (Test-OllamaEngineAcceptsWork)) { $failures += 'engine-queue:11433' }
     } catch {
         $failures += 'engine:11433'
     }
@@ -431,7 +453,7 @@ if ($useGemRadarStandalone) {
 }
 
 if (-not $NoAdmin) {
-    $command = "set `"NODE_ENV=development`" && set `"NEXT_DIST_DIR=.next-dev`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $adminPort -H 127.0.0.1"
+    $command = "set `"NODE_ENV=development`" && set `"NEXT_DIST_DIR=.next-dev`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $adminPort -H 0.0.0.0"
     $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port $adminPort -Color Green
 }
 

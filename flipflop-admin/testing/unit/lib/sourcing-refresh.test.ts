@@ -1,28 +1,27 @@
-import { describe, expect, it } from "vitest";
-import { loadSourcingRefresh } from "../../../lib/sourcing-refresh.ts";
+import { afterEach, expect, it, vi } from "vitest";
+import { fetchSourcingData, QUEUE_STATUS_TIMEOUT_MS } from "../../../lib/sourcing-refresh";
 
-describe("sourcing tab refresh", () => {
-  it.each(["stats", "analytics"])("does not request hidden listings on %s", async tab => {
-    const urls: string[] = [];
-    const result = await loadSourcingRefresh(tab, "/listings", async <T>(url: string) => {
-      urls.push(url);
-      return { pending: 4 } as T;
-    });
-    expect(urls).toEqual(["/api/gem-radar/queue-status"]);
-    expect(result.failedEndpoints).toEqual([]);
-  });
-  it("keeps queue data and identifies a failed visible listing request", async () => {
-    const result = await loadSourcingRefresh("listings", "/listings", async <T>(url: string) =>
-      url === "/listings" ? null : { pending: 4 } as T);
-    expect(result.queueData).toEqual({ pending: 4 });
-    expect(result.failedEndpoints).toEqual(["Listings"]);
-  });
-  it("clears failures on the next successful refresh", async () => {
-    const result = await loadSourcingRefresh("listings", "/listings", async <T>() => ({ items: [] }) as T);
-    expect(result.failedEndpoints).toEqual([]);
-  });
-  it("still reports queue failure on Stats", async () => {
-    const result = await loadSourcingRefresh("stats", "/listings", async () => null);
-    expect(result.failedEndpoints).toEqual(["Processing queue"]);
-  });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("allows a listing response to finish while the queue request is pending", async () => {
+  let failQueue!: (error: Error) => void;
+  const pending = new Promise<Response>((_resolve, reject) => { failQueue = reject; });
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    url === "/queue" ? pending : Promise.resolve(Response.json({ items: [1] }))));
+  const queue = fetchSourcingData("/queue", QUEUE_STATUS_TIMEOUT_MS);
+  await expect(fetchSourcingData("/listings", 30_000)).resolves.toEqual({ items: [1] });
+  const failure = expect(queue).rejects.toThrow("queue timed out");
+  failQueue(new Error("queue timed out"));
+  await failure;
+});
+
+it("passes a four-second deadline to queue fetches and rejects HTTP errors", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+  try {
+    await expect(fetchSourcingData("/queue", QUEUE_STATUS_TIMEOUT_MS)).rejects.toThrow("HTTP 503");
+    expect(timeout).toHaveBeenCalledWith(4_000);
+  } finally {
+    timeout.mockRestore();
+  }
 });
