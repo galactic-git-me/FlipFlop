@@ -9,6 +9,9 @@ from urllib.parse import urlsplit
 from urllib.parse import parse_qs
 import httpx
 from bs4 import BeautifulSoup
+
+# One retailer page must not hold the shared browser or the whole refresh run indefinitely.
+CAPTURE_LISTING_TIMEOUT_SECONDS = 90
 from sqlalchemy import select
 from urllib.parse import urljoin
 
@@ -1666,7 +1669,9 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         queued_at=perf_counter()
         async with semaphore:
             started=perf_counter()
-            try: result=await collect_product_capture(listing.url,browser_runtime=browser_runtime)
+            try: result=await asyncio.wait_for(collect_product_capture(listing.url,browser_runtime=browser_runtime),CAPTURE_LISTING_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                result={'status':'unresolved','reason':f'Retailer capture timed out after {CAPTURE_LISTING_TIMEOUT_SECONDS}s'}
             except httpx.HTTPError as error:
                 result={'status':'unresolved','reason':f'Retailer capture failed: {type(error).__name__}'}
             result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
@@ -1694,7 +1699,9 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                     queued_at=perf_counter()
                     async with semaphore:
                         started=perf_counter()
-                        try: result=await collect_product_capture(listing.url,browser_runtime=(browser,context))
+                        try: result=await asyncio.wait_for(collect_product_capture(listing.url,browser_runtime=(browser,context)),CAPTURE_LISTING_TIMEOUT_SECONDS)
+                        except asyncio.TimeoutError:
+                            result={'status':'unresolved','reason':f'Retailer capture timed out after {CAPTURE_LISTING_TIMEOUT_SECONDS}s'}
                         except httpx.HTTPError as error:
                             result={'status':'unresolved','reason':f'Retailer capture failed: {type(error).__name__}'}
                         result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
