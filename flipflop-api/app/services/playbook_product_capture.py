@@ -1752,8 +1752,16 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             host_metrics['unresolved']+=1
             reason=str(result.get('reason') or 'unspecified')
             host_metrics['unresolved_reasons'][reason]=host_metrics['unresolved_reasons'].get(reason,0)+1
-    amazon_catalogue=await refresh_amazon_catalogue_attributes(rows,now,db=db)
-    await db.flush()
+    # Commit the verified retailer captures first, so a later Amazon attribute failure
+    # cannot discard them.
+    await db.commit()
+    try:
+        amazon_catalogue=await refresh_amazon_catalogue_attributes(rows,now,db=db)
+        await db.commit()
+    except Exception as error:
+        await db.rollback()
+        capture_log.warning('playbook.capture.amazon_attributes_failed', error=type(error).__name__, detail=str(error)[:300])
+        amazon_catalogue={'attempted':0,'status':'failed','error':type(error).__name__}
     return {'attempted':len(results),'captured':captured,'retained':retained,
         'unresolved':unresolved,'by_host':{host:{**metrics,
             'capture_seconds_total':round(metrics['capture_seconds_total'],3),
