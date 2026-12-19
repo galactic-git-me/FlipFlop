@@ -106,6 +106,32 @@ if ! git merge-base --is-ancestor "$CURRENT_SHA" "$TARGET_SHA"; then
   fi
 fi
 
+# Runtime files that the release stops tracking (v1.0.41 moved them out of git).
+# With skip-worktree set, git refuses to merge over them even though the release
+# deletes them. Preserve a verified copy of each one, drop it from the index, and
+# move it out of the checkout so the merge can delete it. It is restored from the
+# backup right after the merge, before any container is restarted.
+RUNTIME_BACKUP_DIR="${RUNTIME_BACKUP_ROOT:-$HOME/runtime-release-backups}/$(date -u +%Y%m%dT%H%M%SZ)-${TARGET_SHA:0:12}"
+removed_runtime=()
+while IFS= read -r -d '' removed_path; do
+  removed_runtime+=("$removed_path")
+done < <(git diff --name-only -z --diff-filter=D "$CURRENT_SHA" "$TARGET_SHA" -- runtime)
+if (( ${#removed_runtime[@]} > 0 )); then
+  log "Release $TARGET_SHA stops tracking ${#removed_runtime[@]} runtime file(s); preserving them in $RUNTIME_BACKUP_DIR"
+  for removed_path in "${removed_runtime[@]}"; do
+    backup_path="$RUNTIME_BACKUP_DIR/$removed_path"
+    mkdir -p "$(dirname "$backup_path")"
+    cp -a -- "$removed_path" "$backup_path"
+    if ! cmp -s -- "$removed_path" "$backup_path"; then
+      log "Backup of $removed_path did not verify; aborting before any change."
+      exit 1
+    fi
+    git update-index --no-skip-worktree -- "$removed_path"
+    git rm --cached -q -- "$removed_path"
+    rm -f -- "$removed_path"
+  done
+fi
+
 # Production writes mutable data under runtime/ while source updates arrive on
 # the promotion branch. Keep every tracked runtime file in the worktree across
 # release merges, including seller-pack media and stable authentication data.
@@ -150,6 +176,16 @@ else
 fi
 
 git update-index --no-skip-worktree -- deploy/github-deploy-command.sh deploy/deploy-andromeda.sh
+
+# Put back every preserved runtime file from its verified backup. These files are
+# no longer tracked, so the restored copy stays on disk as untracked runtime data.
+for removed_path in "${removed_runtime[@]+"${removed_runtime[@]}"}"; do
+  if [[ ! -e "$removed_path" ]]; then
+    mkdir -p "$(dirname "$removed_path")"
+    cp -a -- "$RUNTIME_BACKUP_DIR/$removed_path" "$removed_path"
+    log "Restored $removed_path from $RUNTIME_BACKUP_DIR"
+  fi
+done
 
 log "Verifying the production schema has a successful local DEV validation record"
 python3 scripts/verify-dev-schema-attestation.py \
