@@ -8,10 +8,12 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 from urllib.parse import parse_qs
 import httpx
+import structlog
 from bs4 import BeautifulSoup
 
 # One retailer page must not hold the shared browser or the whole refresh run indefinitely.
 CAPTURE_LISTING_TIMEOUT_SECONDS = 90
+capture_log = structlog.get_logger(__name__)
 from sqlalchemy import select
 from urllib.parse import urljoin
 
@@ -1677,6 +1679,7 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
                 'capture_elapsed_seconds':round(perf_counter()-started,3),
                 'queue_wait_seconds':round(started-queued_at,3)}
+            capture_log.info('playbook.capture.listing_done', listing_id=listing.id, status=result.get('status'), elapsed_seconds=result.get('capture_elapsed_seconds'))
             return listing,result
     # The regular 64-page cap is useful for background catalogue discovery,
     # but it can starve selected Playbook parts when hundreds of unpriced
@@ -1707,6 +1710,7 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                         result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
                             'capture_elapsed_seconds':round(perf_counter()-started,3),
                             'queue_wait_seconds':round(started-queued_at,3)}
+                        capture_log.info('playbook.capture.listing_done', listing_id=listing.id, status=result.get('status'), elapsed_seconds=result.get('capture_elapsed_seconds'))
                         return listing,result
                 results=await asyncio.gather(*(capture_with_shared_browser(listing) for listing in batch))
             finally:
