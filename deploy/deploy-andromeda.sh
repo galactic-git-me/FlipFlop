@@ -106,6 +106,36 @@ if ! git merge-base --is-ancestor "$CURRENT_SHA" "$TARGET_SHA"; then
   fi
 fi
 
+# Runtime files that the release stops tracking (v1.0.41 moved them out of git).
+# Git will not merge while the index differs from HEAD, and a staged removal
+# counts as a difference. Keep a verified backup copy, then record the removal
+# from the index as a runtime-only preparation commit. The live files stay on
+# disk as untracked runtime data, so nothing live is deleted or restored here.
+RUNTIME_BACKUP_DIR="${RUNTIME_BACKUP_ROOT:-$HOME/runtime-release-backups}/$(date -u +%Y%m%dT%H%M%SZ)-${TARGET_SHA:0:12}"
+removed_runtime=()
+while IFS= read -r -d '' removed_path; do
+  removed_runtime+=("$removed_path")
+done < <(git diff --name-only -z --diff-filter=D "$CURRENT_SHA" "$TARGET_SHA" -- runtime)
+if (( ${#removed_runtime[@]} > 0 )); then
+  log "Release $TARGET_SHA stops tracking ${#removed_runtime[@]} runtime file(s); backing them up to $RUNTIME_BACKUP_DIR"
+  for removed_path in "${removed_runtime[@]}"; do
+    backup_path="$RUNTIME_BACKUP_DIR/$removed_path"
+    mkdir -p "$(dirname "$backup_path")"
+    cp -a -- "$removed_path" "$backup_path"
+    if ! cmp -s -- "$removed_path" "$backup_path"; then
+      log "Backup of $removed_path did not verify; aborting before any change."
+      exit 1
+    fi
+  done
+  git update-index --no-skip-worktree -- "${removed_runtime[@]}"
+  git rm --cached -q -- "${removed_runtime[@]}"
+  git -c core.hooksPath=/dev/null \
+      -c user.name="FlipFlop Production Deploy" \
+      -c user.email="deploy@theflipflop.shop" \
+      commit -q -m "chore: stop tracking runtime files removed in ${TARGET_SHA:0:12}"
+  CURRENT_SHA="$(git rev-parse HEAD)"
+fi
+
 # Production writes mutable data under runtime/ while source updates arrive on
 # the promotion branch. Keep every tracked runtime file in the worktree across
 # release merges, including seller-pack media and stable authentication data.

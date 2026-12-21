@@ -104,3 +104,6 @@ docs/playbook/specifications/2026-10-22/release/reconstructed-readiness-*.json
 **/ai_generated_builds.json
 **/ram_watch_seen.json
 **/scheduler_state.json
+# Production runtime data written at run time; curated definitions stay tracked.
+runtime/api-data/*.json
+!runtime/api-data/curated_build_definitions.json
