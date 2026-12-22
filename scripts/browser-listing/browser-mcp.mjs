@@ -180,7 +180,8 @@ async function run(name, args) {
     return { sent: true, verified: true };
   }
   if (name === 'block_job') {
-    const result = { status: mayHaveWritten ? 'needs_review' : 'blocked', message: String(args.reason).slice(0, 500) };
+    // challenge is set only when a visible sign-in, CAPTCHA, bot-check or MFA screen is on the page.
+    const result = { status: mayHaveWritten ? 'needs_review' : 'blocked', message: String(args.reason).slice(0, 500), challenge: args.challenge === true };
     await fs.writeFile(process.env.FF_BROWSER_RESULT_FILE, JSON.stringify(result));
     return { stopped: true, ...result };
   }
@@ -202,7 +203,7 @@ const definitions = [
   ['confirm_observation', 'Record a verified seller-side listing observation. A sold state requires an order ID.', schema()],
   ['confirm_messages', 'Save messages visibly observed in an inbox and matched to the exact listing. Read-only.', schema({ messages: { type: 'array', maxItems: 50, items: schema({ message_id: str, thread_url: str, listing_url: str, sender: str, subject: str, body: str, received_at: str }, ['message_id', 'thread_url', 'listing_url', 'body']) } })],
   ['reply_message', 'Send only the operator-queued reply in the exact verified conversation, using fresh observed references.', schema({ message_id: str, textbox_ref: str, send_ref: str })],
-  ['block_job', 'Pause safely with the precise visible sign-in, CAPTCHA, bot-check, seller-policy, account or uncertain-publication reason so the owner can act and resume reconciliation.', schema({ reason: str })],
+  ['block_job', 'Pause safely with the precise visible reason so the owner can act and resume reconciliation. Set challenge true only when a sign-in, CAPTCHA, bot-check, MFA or security-challenge screen is actually visible on the page right now. Set challenge false for seller-policy, account, or uncertain-publication pauses.', schema({ reason: str, challenge: bool }, ['reason'])],
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 const lines = readline.createInterface({ input: process.stdin });
 // Serialize calls: each element reference belongs to one page observation.

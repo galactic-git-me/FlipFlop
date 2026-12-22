@@ -81,6 +81,14 @@ test('blocked outcomes persist without pretending to publish', async t => {
   const saved = JSON.parse(await fs.readFile(resultFile, 'utf8'));
   assert.equal(saved.status, 'blocked');
   assert.equal(saved.listing_url, undefined);
+  assert.equal(saved.challenge, false);
+});
+
+test('block_job flags a visible challenge only when challenge is true', async t => {
+  const { tool, resultFile } = await harness(t);
+  await tool('block_job', { reason: 'Login form is visible', challenge: true });
+  const saved = JSON.parse(await fs.readFile(resultFile, 'utf8'));
+  assert.equal(saved.challenge, true);
 });
 
 test('arbitrary selectors cannot be injected through element references', async t => {
