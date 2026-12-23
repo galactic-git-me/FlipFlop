@@ -7,6 +7,7 @@ run it now, pause it, or resume it.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 from datetime import datetime, timezone
@@ -19,14 +20,20 @@ log = structlog.get_logger()
 
 MB = 1024 * 1024
 EXCLUDED_DIRS = {"node_modules", ".venv", ".git", "__pycache__"}
-REPO_ROOT = Path(__file__).resolve().parents[3]
+# Only the application folder and, in a source checkout, its repo-level logs
+# folder. Never a filesystem root: in the container layout the app lives at /app.
+APP_ROOT = Path(__file__).resolve().parents[2]
 DEV_LOG_DIR = Path(tempfile.gettempdir()) / "ff-dev-logs"
 
 _last_run: dict[str, Any] | None = None
 
 
 def _roots() -> list[Path]:
-    return [REPO_ROOT, DEV_LOG_DIR]
+    roots = [APP_ROOT]
+    if APP_ROOT.name == "flipflop-api":
+        roots.append(APP_ROOT.parent / "logs")
+    roots.append(DEV_LOG_DIR)
+    return roots
 
 
 def _candidates(max_bytes: int) -> list[Path]:
@@ -99,5 +106,5 @@ def last_run() -> dict[str, Any] | None:
 
 
 async def run_log_maintenance_job() -> dict[str, Any]:
-    """Scheduler entry point (the scheduler wrapper expects an async callable)."""
-    return run_log_maintenance(apply=True)
+    """Scheduler entry point. Filesystem work runs off the event loop."""
+    return await asyncio.to_thread(run_log_maintenance, apply=True)
