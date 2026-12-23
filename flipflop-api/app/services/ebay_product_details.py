@@ -189,7 +189,9 @@ async def fetch_ebay_item_details(
     if response.status_code == 429:
         raise EbayBrowseDetailsError("eBay Browse API rate limit reached", 503)
     if response.status_code != 200:
-        raise EbayBrowseDetailsError(f"eBay Browse API returned HTTP {response.status_code}")
+        # eBay's error body names the rejected field; include a short, non-secret excerpt.
+        detail = response.text[:300].replace("\n", " ")
+        raise EbayBrowseDetailsError(f"eBay Browse API returned HTTP {response.status_code}: {detail}")
 
     item = response.json()
     if str(item.get("legacyItemId") or "") != item_id:
