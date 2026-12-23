@@ -291,6 +291,14 @@ def start_scheduler():
     scheduler = get_scheduler()
 
     now = datetime.now(timezone.utc)
+    from app.services.log_maintenance import run_log_maintenance_job
+    scheduler.add_job(
+        _run_job_with_history, trigger=IntervalTrigger(hours=1),
+        id="log_maintenance", name="Local log size maintenance",
+        kwargs={"job_id": "log_maintenance", "fn": run_log_maintenance_job},
+        replace_existing=True, max_instances=1, coalesce=True,
+        next_run_time=now + timedelta(minutes=5),
+    )
     from app.services.pricing_agent import run_pricing_agent_cycle
     from app.services.extension_batch_agent import run_extension_batch_handoff
     from app.services.autonomous_agent_handoffs import run_pending_agent_handoffs
