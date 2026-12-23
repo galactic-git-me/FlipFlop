@@ -40,6 +40,7 @@ from app.workers.scheduler import start_scheduler, stop_scheduler, run_startup_b
 from app.api import listings, flips, parts, sources, chat, config, swarms, inventory, inventory_allocations, inventory_intelligence, growth
 from app.api import intel, settings_router, debug, logs as logs_api, playbooks, demand, manual_submit, schedule, search_telemetry, source_search_terms, price_evidence, recommendations, commerce_intelligence, upgrades
 from app.api import alerts, reselling, ebay_listings, favourites
+from app.api import log_maintenance
 from app.api import email_events
 from app.api import live_builds
 from app.api import cross_listing
@@ -826,6 +827,7 @@ class SecurityHeadersMiddleware:
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(listings.router, prefix="/api")
+app.include_router(log_maintenance.router, prefix="/api")
 app.include_router(flips.router, prefix="/api")
 app.include_router(parts.router, prefix="/api")
 app.include_router(inventory.router, prefix="/api")
