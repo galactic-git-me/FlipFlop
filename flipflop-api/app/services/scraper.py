@@ -1111,11 +1111,8 @@ def _is_mini_pc(title: str) -> bool:
 
 
 def _parse_price(text: str) -> float:
-    # Currency-aware matching prevents an adjacent product model/capacity
-    # from being concatenated with the actual fractional price.
-    currency = re.search(r"[£$€]\s*([\d,]+(?:\.\d{1,2})?)", text)
-    m = currency or re.search(r"(?<!\d)([\d,]+(?:\.\d{1,2})?)(?!\d)", text)
-    return float(m.group(1).replace(",", "")) if m else 0.0
+    m = re.search(r"[\d,]+\.?\d*", text.replace(",", ""))
+    return float(m.group(0)) if m else 0.0
 
 
 def _parse_marketplace_price(text: str) -> float:

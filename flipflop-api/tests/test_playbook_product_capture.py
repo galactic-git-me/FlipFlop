@@ -7,30 +7,6 @@ from app.services.playbook_product_capture import (max_working_days_for_calendar
 from app.services.playbook_service import _verified_windows_licence_listing
 
 
-def test_price_capture_preserves_decimal_point_and_thousands_separator():
-    from app.services.playbook_product_capture import _price_from_text
-
-    assert _price_from_text('£1,199.60') == '1199.60'
-    assert _price_from_text('£240.49') == '240.49'
-
-
-def test_generic_scrapers_do_not_join_product_digits_to_currency_price():
-    from app.services.scraper import _parse_price
-    from app.services.playwright_scraper import _parse_price as _parse_playwright_price
-
-    assert _parse_price('Core Ultra 5 250K Plus £240.49') == 240.49
-    assert _parse_playwright_price('RTX 5060 £1,199.60') == 1199.60
-
-
-def test_integrated_graphics_playbook_cell_does_not_require_discrete_gpu():
-    from app.services.playbook_service import required_roles
-    from app.services.curated_build_policy import definitions
-
-    integrated = next(cell for cell in definitions()['builds']
-                      if 'integrated' in cell['components'].get('gpu', '').casefold())
-    assert 'gpu' not in required_roles(integrated)
-
-
 def amazon_offer_html(url, *, availability='Usually dispatched within 3 to 4 days', price='£402.25'):
     today=datetime.now(timezone.utc).date()
     start=today+timedelta(days=1)

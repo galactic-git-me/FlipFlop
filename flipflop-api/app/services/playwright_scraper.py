@@ -196,10 +196,8 @@ class RawListing:
 
 
 def _parse_price(text: str) -> float:
-    text = str(text)
-    currency = re.search(r"[£$€]\s*([\d,]+(?:\.\d{1,2})?)", text)
-    m = currency or re.search(r"(?<!\d)([\d,]+(?:\.\d{1,2})?)(?!\d)", text)
-    return float(m.group(1).replace(",", "")) if m else 0.0
+    m = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
+    return float(m.group(0)) if m else 0.0
 
 
 def _is_mini_pc(title: str) -> bool:
