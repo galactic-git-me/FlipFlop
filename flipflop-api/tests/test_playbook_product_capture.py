@@ -378,3 +378,11 @@ def test_shopify_retailers_capture_the_variant_page_and_default_to_new():
     assert other['status']=='unresolved'
     refurb=_shopify_page('pcpowerup.co.uk','ryzen_5_8500g').replace('AMD Ryzen 5 8500G','AMD Ryzen 5 8500G Refurbished')
     assert parse_product_capture(refurb,'https://pcpowerup.co.uk/products/ryzen_5_8500g?variant=123')['condition']=='unknown'
+
+def test_integrated_graphics_playbook_cell_does_not_require_discrete_gpu():
+    from app.services.playbook_service import required_roles
+    from app.services.curated_build_policy import definitions
+
+    integrated = next(cell for cell in definitions()['builds']
+                      if 'integrated' in cell['components'].get('gpu', '').casefold())
+    assert 'gpu' not in required_roles(integrated)
