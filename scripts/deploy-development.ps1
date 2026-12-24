@@ -219,6 +219,11 @@ function Ensure-Junction([string]$Target, [string]$Source) {
 
 Ensure-Junction (Join-Path $runtime 'flipflop-api\.venv') (Join-Path $repo 'flipflop-api\.venv')
 Ensure-Junction (Join-Path $runtime 'flipflop-admin\node_modules') (Join-Path $repo 'flipflop-admin\node_modules')
+$adminEnv = Join-Path $repo 'flipflop-admin\.env.local'
+$runtimeAdminEnv = Join-Path $runtime 'flipflop-admin\.env.local'
+if (-not (Test-Path -LiteralPath $adminEnv -PathType Leaf)) { throw 'Primary checkout flipflop-admin/.env.local is required for DEV admin configuration.' }
+if (-not (Test-Path -LiteralPath $runtimeAdminEnv)) { New-Item -ItemType HardLink -Path $runtimeAdminEnv -Target $adminEnv | Out-Null }
+elseif ((Get-FileHash -LiteralPath $runtimeAdminEnv).Hash -cne (Get-FileHash -LiteralPath $adminEnv).Hash) { throw 'Runtime admin .env.local differs from the primary checkout; refusing to overwrite either file.' }
 $sourceEnv = Join-Path $repo 'flipflop-api\.env.local'
 $targetEnv = Join-Path $runtime 'flipflop-api\.env.local'
 if (-not (Test-Path -LiteralPath $sourceEnv -PathType Leaf)) { throw 'Primary checkout flipflop-api/.env.local is required for DEV runtime configuration.' }

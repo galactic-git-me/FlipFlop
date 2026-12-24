@@ -1336,10 +1336,19 @@ async def publish_segment(segment_id: int, body: dict, db: AsyncSession = Depend
         segment.is_live = False
         record_segment_event(db, segment, "taken_offline", "Operator requested publication withdrawal", before, getattr(admin,"id",0))
         return _segment_json(segment)
-    required = {"cpu", "gpu", "motherboard", "ram", "storage", "psu", "case"}
+    required = {"cpu", "motherboard", "ram", "storage", "psu", "case"}
+    from app.services.curated_build_policy import definitions
+    cell = next((item for item in definitions().get("builds", [])
+                 if str(item.get("segment") or "").casefold() == segment.customer_type.casefold()
+                 and str(item.get("tier") or "").casefold() == segment.budget_level.casefold()), None)
+    gpu_spec = str((cell or {}).get("components", {}).get("gpu") or "")
+    if "integrated" not in gpu_spec.casefold():
+        required.add("gpu")
     selected = segment.components or {}
     if not required.issubset(selected):
-        raise HTTPException(status_code=409, detail="Assign CPU, GPU, motherboard, RAM, storage, PSU and case before publishing")
+        raise HTTPException(status_code=409, detail="Assign CPU, motherboard, RAM, storage, PSU, case and any required GPU before publishing")
+    if "integrated" in gpu_spec.casefold():
+        selected = {key: value for key, value in selected.items() if key != "gpu"}
     if segment.selling_price is None or segment.selling_price <= 0:
         raise HTTPException(status_code=409, detail="Set a valid selling price before publishing")
     draft_path = Path(__file__).resolve().parents[3] / "tmp" / "curated-playbooks-v1-stub.json"
