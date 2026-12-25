@@ -104,7 +104,7 @@ _EXTRACT_JS = """(rankOffset = 0) => {
             // Bestseller costs feed GBP catalogue prices. Accept only an
             // explicit sterling amount in UK decimal notation; never strip
             // a comma/locale decimal marker and silently inflate the value.
-            const match = text.match(/£\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])/);
+            const match = text.match(/£\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9]|[.,][0-9])/);
             if (!match) return null;
             const n = match[1].replace(/,/g, '');
             const v = parseFloat(n);

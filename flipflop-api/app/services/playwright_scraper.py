@@ -1,3 +1,4 @@
+from app.services.price_text import parse_gbp
 from app.services.browser_pool import BACKGROUND_HEADED_ARGS, managed_playwright
 """
 Playwright-based scrapers for sites that require a real browser:
@@ -196,8 +197,7 @@ class RawListing:
 
 
 def _parse_price(text: str) -> float:
-    m = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
-    return float(m.group(0)) if m else 0.0
+    return parse_gbp(text)
 
 
 def _is_mini_pc(title: str) -> bool:
@@ -926,7 +926,7 @@ async def scrape_preloved_playwright(
 
                         price_str = item.get("price", "")
                         try:
-                            price = float(str(price_str).replace(",", ""))
+                            price = parse_gbp(price_str)
                         except (ValueError, TypeError):
                             price = 0.0
                         if price <= 0:
@@ -1793,7 +1793,7 @@ async def scrape_bargainhardware_playwright(
                 raw = await page.evaluate(
                     """() => {
                         const out = [];
-                        const re = /(?:[£€$])\\s*([\\d,]+\\.?\\d*)/i;
+                        const re = /(?:£)\\s*([\\d.,]+)/i;
 
                         // Primary: structured product cards (Magento li.product-item)
                         const cards = document.querySelectorAll('li.product-item, .product-item, [data-price-amount]');
@@ -1802,10 +1802,10 @@ async def scrape_bargainhardware_playwright(
                             const priceAttr = card.getAttribute('data-price-amount')
                                 || card.querySelector('[data-price-amount]')?.getAttribute('data-price-amount')
                                 || '';
-                            let price = parseFloat((priceAttr || '').replace(/,/g, ''));
+                            let price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(priceAttr||'').replace(/[.,]+$/,''));
                             if (!Number.isFinite(price) || price <= 0) {
                                 const m = re.exec(card.textContent || '');
-                                price = m ? parseFloat((m[1] || '').replace(/,/g, '')) : 0;
+                                price = m ? ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,'')) : 0;
                             }
                             const linkEl = card.querySelector('a[href]');
                             let href = linkEl ? (linkEl.href || linkEl.getAttribute('href') || '') : '';
@@ -1837,7 +1837,7 @@ async def scrape_bargainhardware_playwright(
                                 if (!title || title.length < 8) continue;
                                 const m = re.exec(node.textContent || '');
                                 if (!m) continue;
-                                const price = parseFloat((m[1] || '').replace(/,/g, ''));
+                                const price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                                 if (!Number.isFinite(price) || price <= 0) continue;
                                 const img = (node.querySelector('img')?.src || '');
                                 seen.add(key);

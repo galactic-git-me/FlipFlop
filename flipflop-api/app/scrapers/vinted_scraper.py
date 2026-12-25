@@ -6,6 +6,7 @@ Strategy: Use Apify marketplace scraper for reliable data extraction
 Requires: APIFY_API_TOKEN environment variable
 """
 
+from app.services.price_text import parse_gbp
 import asyncio
 import structlog
 import os
@@ -216,7 +217,7 @@ def _parse_vinted_item(
 
     # Parse price (handle £ symbol and commas)
     try:
-        price_val = float(price_str.replace("£", "").replace(",", "").strip())
+        price_val = parse_gbp(price_str)
     except (ValueError, AttributeError):
         return None
 
