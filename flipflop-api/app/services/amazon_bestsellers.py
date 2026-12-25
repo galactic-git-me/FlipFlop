@@ -101,7 +101,12 @@ _EXTRACT_JS = """(rankOffset = 0) => {
 
         const parseMoney = (text) => {
             if (!text) return null;
-            const n = text.replace(/[^0-9.]/g, '');
+            // Bestseller costs feed GBP catalogue prices. Accept only an
+            // explicit sterling amount in UK decimal notation; never strip
+            // a comma/locale decimal marker and silently inflate the value.
+            const match = text.match(/£\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])/);
+            if (!match) return null;
+            const n = match[1].replace(/,/g, '');
             const v = parseFloat(n);
             return Number.isFinite(v) && v > 0 ? v : null;
         };
@@ -121,6 +126,14 @@ _EXTRACT_JS = """(rankOffset = 0) => {
     });
     return out.slice(0, 50);
 }"""
+
+
+def parse_bestseller_money_script():
+    """Return the extraction script's actual parser as a callable JS function."""
+    start = _EXTRACT_JS.index('        const parseMoney = (text) => {')
+    end = _EXTRACT_JS.index('\n\n        out.push({', start)
+    body = _EXTRACT_JS[start:end].replace('        const parseMoney = (text) => {', 'return (text) => {', 1)
+    return f"(() => {{ {body}\n}})()"
 
 
 async def _load_bestseller_page(page, url: str, rank_offset: int) -> tuple[list[dict], str | None, bool]:
