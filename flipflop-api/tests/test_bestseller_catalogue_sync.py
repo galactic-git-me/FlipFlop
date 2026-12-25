@@ -6,8 +6,18 @@ from app.services.bestseller_catalogue_sync import (
     _importable_bestseller_observation,
     _observation_catalogue_price,
 )
-from app.services.amazon_bestsellers import OPERATING_SYSTEM_BESTSELLER_LIST_NAME
+from app.services.amazon_bestsellers import OPERATING_SYSTEM_BESTSELLER_LIST_NAME, parse_bestseller_money_script
 from app.services.playbook_product_capture import valid_unpriced_os_capture
+
+
+def test_amazon_bestseller_price_parser_rejects_comma_decimal_and_non_gbp():
+    import json
+    import subprocess
+
+    script = parse_bestseller_money_script()
+    result = subprocess.run(['node', '-e', f"const parseMoney={script}; console.log(JSON.stringify([parseMoney('240,49 €'),parseMoney('£240.49'),parseMoney('1 199,60 zł')]));"],
+                            check=True, capture_output=True, text=True)
+    assert json.loads(result.stdout) == [None, 240.49, None]
 
 
 def observation(*, category="os", title="Microsoft Windows 11 Home", price=None,

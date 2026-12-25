@@ -3,6 +3,7 @@
 Ranks/prices are retained with their source. Membership is not stock approval;
 new products stay pending until the Playbook approval workflow validates them.
 """
+from app.services.price_text import is_implausible_jump
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal,InvalidOperation
 import re
@@ -154,7 +155,7 @@ def _apply_fresh_capture(listing, row, fallback_price):
     last_seen = listing.last_seen_at
     if last_seen is not None and row.captured_at < last_seen.replace(tzinfo=None):
         return False
-    if row.price and row.price > 0:
+    if row.price and row.price > 0 and not is_implausible_jump(listing.price, row.price):
         listing.price = row.price
     elif listing.price is None:
         listing.price = fallback_price
