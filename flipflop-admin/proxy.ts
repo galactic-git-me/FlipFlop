@@ -24,11 +24,11 @@ function isLoopbackOrigin(origin: string | null, request: NextRequest): boolean 
   if (!origin) return false;
   try {
     const originUrl = new URL(origin);
-    const requestHost = request.headers.get("host")?.split(":")[0]?.toLowerCase();
+    const requestHost = request.headers.get("host")?.toLowerCase();
     const hostname = originUrl.hostname.toLowerCase();
     return originUrl.protocol === "http:" &&
       (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") &&
-      hostname === requestHost;
+      originUrl.host.toLowerCase() === requestHost;
   } catch {
     return false;
   }

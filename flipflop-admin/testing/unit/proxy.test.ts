@@ -107,12 +107,12 @@ describe("admin session proxy", () => {
   });
 
   it.each(["localhost", "127.0.0.1"])("allows local writes from %s when PUBLIC_HOST differs", async hostname => {
-    vi.stubEnv("PUBLIC_HOST", "http://localhost:3000");
+    vi.stubEnv("PUBLIC_HOST", "https://admin.example.test");
     vi.stubEnv("NODE_ENV", "development");
     verifyAdminToken.mockResolvedValue({ adminId: 7 });
     const request = new NextRequest(`http://${hostname}:3000/api/assets-3d`, {
       method: "POST",
-      headers: { cookie: "admin_session=valid-token", origin: `http://${hostname}:3000` },
+      headers: { cookie: "admin_session=valid-token", host: `${hostname}:3000`, origin: `http://${hostname}:3000` },
     });
 
     const response = await proxy(request);
@@ -120,16 +120,19 @@ describe("admin session proxy", () => {
     expect(response.headers.get("x-middleware-request-authorization")).toBe("Bearer valid-token");
   });
 
-  it("does not accept a different loopback host or a loopback origin in production", async () => {
-    vi.stubEnv("PUBLIC_HOST", "http://localhost:3000");
+  it.each([
+    ["development", "http://localhost:3000"],
+    ["development", "http://127.0.0.1:3001"],
+    ["production", "http://127.0.0.1:3000"],
+  ])("rejects unsafe loopback writes in %s from %s", async (environment, origin) => {
+    vi.stubEnv("PUBLIC_HOST", "https://admin.example.test");
+    vi.stubEnv("NODE_ENV", environment);
     verifyAdminToken.mockResolvedValue({ adminId: 7 });
     const request = new NextRequest("http://127.0.0.1:3000/api/assets-3d", {
       method: "POST",
-      headers: { cookie: "admin_session=valid-token", origin: "http://localhost:3000" },
+      headers: { cookie: "admin_session=valid-token", host: "127.0.0.1:3000", origin },
     });
 
-    expect((await proxy(request)).status).toBe(403);
-    vi.stubEnv("NODE_ENV", "production");
     expect((await proxy(request)).status).toBe(403);
   });
 
