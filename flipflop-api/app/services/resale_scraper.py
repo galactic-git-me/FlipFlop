@@ -21,6 +21,7 @@ Key filtering to avoid low auction starting bids:
 - Price ranges ("£x to £y") skipped.
 """
 
+from app.services.price_text import parse_gbp
 import re
 import asyncio
 import time
@@ -453,8 +454,7 @@ async def get_resale_range(
 
 
 def _parse_price(text: str) -> float:
-    m = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
-    return float(m.group(0)) if m else 0.0
+    return parse_gbp(text)
 
 
 # ── Auction buy-price estimation ──────────────────────────────────────────────
