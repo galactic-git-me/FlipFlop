@@ -48,11 +48,12 @@ def test_a_next_day_retailer_without_an_estimate_gets_the_agreed_default():
     assert resolved_arrival('alibaba', {})[0] is None
 
 
-def test_prime_flagged_amazon_offers_assume_a_prime_member_not_the_anonymous_estimate():
-    # The captured estimate is what an anonymous visitor sees; the owner is a Prime member.
+def test_the_product_page_estimate_beats_the_amazon_default():
     slow = {'delivery_working_days': 8, 'delivery_estimate_source': 'amazon_displayed_default_destination'}
-    assert resolved_arrival('amazon', {**slow, 'prime_eligible': True}) == (1, 'prime_default')
+    assert resolved_arrival('amazon', {**slow, 'prime_eligible': True})[0] == 8
     assert resolved_arrival('amazon', slow)[0] == 8
+    assert resolved_arrival('amazon', {'prime_eligible': False}) == (5, 'vendor_default')
+    assert resolved_arrival('amazon', {}) == (5, 'vendor_default')
     assert resolved_arrival('amazon', {**slow, 'prime_eligible': None})[0] == 8
     assert resolved_arrival('overclockers', {**slow, 'prime_eligible': True})[0] == 8
 
@@ -69,7 +70,7 @@ def test_only_national_prime_offers_at_the_captured_price_set_the_prime_flag():
     assert prime_eligibility_from_summary({}, 231.99) is None
 
 
-def test_the_amazon_capture_takes_the_prime_default_from_the_seller_api(monkeypatch):
+def test_the_amazon_capture_takes_prime_from_the_seller_api_and_keeps_the_page_estimate(monkeypatch):
     import asyncio
     from app.services import amazon_sp_api, playbook_product_capture as capture
 
@@ -86,8 +87,10 @@ def test_the_amazon_capture_takes_the_prime_default_from_the_seller_api(monkeypa
     url = 'https://www.amazon.co.uk/dp/B0CTD76W9C'
     result = asyncio.run(capture._overlay_amazon_api_offer(dict(page), url))
     assert result['prime_eligible'] is True
-    assert (result['delivery_working_days'], result['delivery_estimate_source']) == (1, 'prime_default')
-    assert result['page_delivery_working_days'] == 8
+    assert (result['delivery_working_days'], result['delivery_estimate_source']) == (8, 'amazon_displayed_default_destination')
+    silent = {**page, 'delivery_working_days': None, 'delivery_estimate_source': None}
+    fallback = asyncio.run(capture._overlay_amazon_api_offer(silent, url))
+    assert (fallback['delivery_working_days'], fallback['delivery_estimate_source']) == (1, 'prime_default')
     FakeApi.tier = 'NONE'
     assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), url)) == page
     assert asyncio.run(capture._overlay_amazon_api_offer(dict(page), 'https://www.overclockers.co.uk/x')) == page
