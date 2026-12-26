@@ -2805,9 +2805,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     offer['compatibility_review']={
         'status':verdict, 'authority':'source_specifications',
         'summary':'CPU socket, memory generation, graphics interface and motherboard form factor.',
-        'checks':[{'pair':check['code'], 'verdict':{
-            'pass':'compatible','error':'incompatible','unknown':'insufficient_evidence',
-        }[check['severity']], 'message':check['message'],
+        'checks':[{'pair':check['code'], 'verdict':_FIT_VERDICTS[check['severity']], 'message':check['message'],
         # Keep the fields the Playbook book reads for each check.
         'explanation':check['message'],'evidence':[]} for check in fit_checks],
     }
@@ -3301,6 +3299,11 @@ def _baseline_pace_costs(offer, mode):
             'postage_verified':source.get('postage_verified') is True,
             'supplier_url':source.get('url'),'variant_id':option.get('variant_id')}
     return costs
+
+
+# A warning is an advisory missing fact (PSU format/length): never claim it fits.
+_FIT_VERDICTS={'pass':'compatible','error':'incompatible',
+    'unknown':'insufficient_evidence','warning':'insufficient_evidence'}
 
 
 def _cumulative_repricing_position(baseline, mode, current_offer, *, threshold=Decimal('0.05')):
