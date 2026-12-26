@@ -70,8 +70,23 @@ def case_conflicts(parts,case):
     cooler=cooling(parts.get('cooling'));psu=specs(parts.get('psu'))
     conflicts=[]
     allowed=chassis.get('supported_form_factors')
-    if board.get('form_factor') and allowed and board['form_factor'] not in allowed:
+    if board.get('form_factor') and not isinstance(allowed,list):
+        conflicts.append('Motherboard form factor cannot be verified against the chassis')
+    elif not board.get('form_factor') or not allowed:
+        conflicts.append('Motherboard form factor or chassis support is missing')
+    elif board['form_factor'] not in allowed:
         conflicts.append('Motherboard form factor is not supported by the chassis')
+    psu_formats=chassis.get('psu_form_factors')
+    if psu.get('form_factor') and not isinstance(psu_formats,list):
+        conflicts.append('PSU format cannot be verified against the chassis')
+    elif not psu.get('form_factor') or not psu_formats:
+        conflicts.append('PSU format or chassis support is missing')
+    elif psu['form_factor'] not in psu_formats:
+        conflicts.append('PSU format is not supported by the chassis')
+    if psu.get('length_mm') is None or chassis.get('max_psu_length_mm') is None:
+        conflicts.append('PSU length or chassis clearance is missing')
+    elif psu['length_mm']>chassis['max_psu_length_mm']:
+        conflicts.append(f"PSU length {psu['length_mm']} exceeds chassis clearance {chassis['max_psu_length_mm']} mm")
     for value,limit,label in [(gpu.get('length_mm'),chassis.get('max_gpu_length_mm'),'GPU length'),
                              (psu.get('length_mm'),chassis.get('max_psu_length_mm'),'PSU length')]:
         if value is not None and limit is not None and value>limit:
@@ -133,12 +148,11 @@ def assess(definition,offer):
     if actual_psu and cpu_power is not None and gpu_power is not None:
         demand=(cpu_power+gpu_power+75)*1.25
         check('Power reserve',int(actual_psu[1])>=demand,f'{actual_psu[1]} W / estimated load plus reserve {demand:g} W')
-    # Detailed clearances are workshop assembly checks, not the simplified
-    # Playbook publication gate (CPU/board, GPU/board, RAM/board and
-    # motherboard/case form factor). Keep observed conflicts visible without
-    # turning them into a proposal compatibility failure.
-    notes.extend(f'Workshop fit check: {conflict}'
-        for conflict in case_conflicts(parts,parts.get('case') or {}))
+    case_fit_errors=case_conflicts(parts,parts.get('case') or {})
+    errors.extend(f'Case fit: {conflict}' for conflict in case_fit_errors
+        if any(token in conflict.casefold() for token in ('motherboard form factor','psu format','psu length')))
+    notes.extend(f'Workshop fit check: {conflict}' for conflict in case_fit_errors
+        if not any(token in conflict.casefold() for token in ('motherboard form factor','psu format','psu length')))
     if parts.get('cooling'):
         sockets=cooling(parts['cooling']).get('supported_sockets')
         if sockets and cpu_socket:check('Cooler mount',cpu_socket in sockets,f'{cpu_socket} / {sockets}')

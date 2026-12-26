@@ -60,3 +60,30 @@ def test_required_storage_slot_blocks_snapshot_when_no_candidate_exists():
     assert result["status"] == "unverified"
     assert result["can_proceed"] is False
     assert any(item["code"] == "REQUIRED_COMPONENT_UNAVAILABLE" for item in result["checks"])
+
+
+def test_curated_publication_blocks_board_and_psu_case_fit_failures_but_not_gpu_length():
+    from app.services.build_compatibility_gate import evaluate_playbook_build_compatibility
+    parts = {**BASE_PARTS,
+        "motherboard": {**BASE_PARTS["motherboard"], "form_factor": "atx"},
+        "gpu": {**BASE_PARTS["gpu"], "length_mm": 900},
+        "psu": {**BASE_PARTS["psu"], "form_factor": "sfx", "length_mm": 210}}
+    case = {**CASE, "supported_form_factors": ["matx", "itx"],
+        "engineering": {"psu_form_factors": ["atx"], "max_psu_length_mm": 150}}
+    result = evaluate_playbook_build_compatibility(parts, case)
+    assert result["can_proceed"] is False
+    assert {item["code"] for item in result["checks"] if item["severity"] == "error"} >= {
+        "BOARD_FIT", "PSU_FORMAT", "PSU_LENGTH"}
+    assert next(item for item in result["checks"] if item["code"] == "GPU_LENGTH")["severity"] == "warning"
+
+
+def test_curated_publication_blocks_missing_board_or_psu_case_fit_facts():
+    from app.services.build_compatibility_gate import evaluate_playbook_build_compatibility
+    parts = {**BASE_PARTS, "motherboard": {**BASE_PARTS["motherboard"], "form_factor": None},
+        "psu": {**BASE_PARTS["psu"], "form_factor": None, "length_mm": None}}
+    case = {**CASE, "supported_form_factors": None,
+        "engineering": {"psu_form_factors": None, "max_psu_length_mm": None}}
+    result = evaluate_playbook_build_compatibility(parts, case)
+    assert result["can_proceed"] is False
+    assert {item["code"] for item in result["checks"] if item["severity"] == "unknown"} >= {
+        "BOARD_FIT", "PSU_FORMAT", "PSU_LENGTH"}

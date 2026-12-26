@@ -58,7 +58,12 @@ def evaluate_build_compatibility(
     """
     checks = evaluate_fit(parts, case or {}, gpu_required=gpu_required)
     if curated_policy:
-        publication_codes = {"CPU_SOCKET", "RAM_TYPE", "BOARD_FIT", "INTEGRATED_GRAPHICS", "GPU_INTERFACE"}
+        publication_codes = {"CPU_SOCKET", "RAM_TYPE", "BOARD_FIT", "PSU_FORMAT", "PSU_LENGTH",
+                             "INTEGRATED_GRAPHICS", "GPU_INTERFACE"}
+        # GPU length remains an advisory assembly measurement in Playbook.
+        for item in checks:
+            if item.get("code") == "GPU_LENGTH":
+                item["severity"] = "warning"
         for item in checks:
             item["stage"] = "publication" if item.get("code") in publication_codes else "workshop"
     if required_socket:

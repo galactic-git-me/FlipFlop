@@ -38,8 +38,6 @@ from app.services.amazon_bestsellers import bestseller_item_matches_category
 
 
 def _evaluate_playbook_fit(parts, case, *, gpu_required=True):
-    # Preserve the established Playbook publication/workshop severity policy.
-    # The stricter shared physical-fit gate is used for Gem QA snapshots.
     return evaluate_fit(parts, case, gpu_required=gpu_required)
 
 
@@ -2545,7 +2543,14 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         if (not case or getattr(case.status,'value',case.status)!='active'
                 or candidate.get('catalogue_approved') is not True
                 or not _has_current_supplier(candidate) or _landed_cost(candidate) is None):return False
-        return True
+        selected_parts={role:{**fit_engineering(part),'reviewed':True}
+            for role,part in selected.items() if role!='case' and not role.startswith('os')}
+        selected_parts['case']={**fit_engineering(candidate),'reviewed':True}
+        checks=_evaluate_playbook_fit(selected_parts,chassis_for({**selected,'case':candidate}),
+            gpu_required='gpu' in required_roles(definition))
+        required_case_codes={'BOARD_FIT','PSU_FORMAT','PSU_LENGTH'}
+        return not any(check.get('code') in required_case_codes
+            and check.get('severity') in {'error','unknown'} for check in checks)
     def complete_case_fit(candidate):
         selected={role:value for role,value in parts.items() if role!='case'}
         selected['case']=candidate
@@ -2553,11 +2558,9 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             if role!='case' and not role.startswith('os')}
         checks=_evaluate_playbook_fit(engineering,chassis_for(selected),
             gpu_required='gpu' in required_roles(definition))
-        # Case selection is gated only by the publication checklist. Workshop
-        # measurements (GPU clearance, cooler height, PSU dimensions, etc.) are
-        # advisory and must not erase an otherwise valid board/case choice.
-        publication_checks=[check for check in checks if check.get('stage')=='publication']
-        return _selected_fit_passes(publication_checks,set(selected),True)
+        required_case_codes={'BOARD_FIT','PSU_FORMAT','PSU_LENGTH'}
+        case_checks=[check for check in checks if check.get('code') in required_case_codes]
+        return not any(check.get('severity') in {'error','unknown'} for check in case_checks)
     parts,blockers=assemble_components(definition,candidates,performance_baselines=baselines,
         fit_check=None,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
     for part in parts.values():
