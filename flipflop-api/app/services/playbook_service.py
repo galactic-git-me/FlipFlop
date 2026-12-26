@@ -41,6 +41,14 @@ def _evaluate_playbook_fit(parts, case, *, gpu_required=True):
     return evaluate_fit(parts, case, gpu_required=gpu_required)
 
 
+def _case_fit_blocked(checks):
+    """A proven board/PSU mismatch, or an unverified board fit, rejects a case."""
+    return any(
+        (check.get('code') in {'BOARD_FIT', 'PSU_FORMAT', 'PSU_LENGTH'} and check.get('severity') == 'error')
+        or (check.get('code') == 'BOARD_FIT' and check.get('severity') == 'unknown')
+        for check in checks)
+
+
 MODES=('fast_track','standard','flexible')
 SOURCE='catalogue_playbook_service_v1'
 
@@ -2548,9 +2556,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         selected_parts['case']={**fit_engineering(candidate),'reviewed':True}
         checks=_evaluate_playbook_fit(selected_parts,chassis_for({**selected,'case':candidate}),
             gpu_required='gpu' in required_roles(definition))
-        required_case_codes={'BOARD_FIT','PSU_FORMAT','PSU_LENGTH'}
-        return not any(check.get('code') in required_case_codes
-            and check.get('severity') in {'error','unknown'} for check in checks)
+        return not _case_fit_blocked(checks)
     def complete_case_fit(candidate):
         selected={role:value for role,value in parts.items() if role!='case'}
         selected['case']=candidate
@@ -2558,9 +2564,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             if role!='case' and not role.startswith('os')}
         checks=_evaluate_playbook_fit(engineering,chassis_for(selected),
             gpu_required='gpu' in required_roles(definition))
-        required_case_codes={'BOARD_FIT','PSU_FORMAT','PSU_LENGTH'}
-        case_checks=[check for check in checks if check.get('code') in required_case_codes]
-        return not any(check.get('severity') in {'error','unknown'} for check in case_checks)
+        return not _case_fit_blocked(checks)
     parts,blockers=assemble_components(definition,candidates,performance_baselines=baselines,
         fit_check=None,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
     for part in parts.values():

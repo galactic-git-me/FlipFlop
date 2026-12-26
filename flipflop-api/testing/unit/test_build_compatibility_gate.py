@@ -77,13 +77,14 @@ def test_curated_publication_blocks_board_and_psu_case_fit_failures_but_not_gpu_
     assert next(item for item in result["checks"] if item["code"] == "GPU_LENGTH")["severity"] == "warning"
 
 
-def test_curated_publication_blocks_missing_board_or_psu_case_fit_facts():
+def test_curated_publication_blocks_unverified_board_fit_but_only_warns_on_missing_psu_facts():
     from app.services.build_compatibility_gate import evaluate_playbook_build_compatibility
     parts = {**BASE_PARTS, "motherboard": {**BASE_PARTS["motherboard"], "form_factor": None},
         "psu": {**BASE_PARTS["psu"], "form_factor": None, "length_mm": None}}
     case = {**CASE, "supported_form_factors": None,
         "engineering": {"psu_form_factors": None, "max_psu_length_mm": None}}
     result = evaluate_playbook_build_compatibility(parts, case)
+    severity = {item["code"]: item["severity"] for item in result["checks"]}
     assert result["can_proceed"] is False
-    assert {item["code"] for item in result["checks"] if item["severity"] == "unknown"} >= {
-        "BOARD_FIT", "PSU_FORMAT", "PSU_LENGTH"}
+    assert severity["BOARD_FIT"] == "unknown"
+    assert severity["PSU_FORMAT"] == severity["PSU_LENGTH"] == "warning"

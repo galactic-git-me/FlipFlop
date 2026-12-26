@@ -65,6 +65,9 @@ def evaluate_build_compatibility(
             if item.get("code") == "GPU_LENGTH":
                 item["severity"] = "warning"
         for item in checks:
+            # Missing PSU facts are a workshop check; a proven mismatch blocks.
+            if item.get("code") in {"PSU_FORMAT", "PSU_LENGTH"} and item.get("severity") == "unknown":
+                item["severity"] = "warning"
             item["stage"] = "publication" if item.get("code") in publication_codes else "workshop"
     if required_socket:
         for role in ("cpu", "motherboard"):

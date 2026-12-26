@@ -149,10 +149,14 @@ def assess(definition,offer):
         demand=(cpu_power+gpu_power+75)*1.25
         check('Power reserve',int(actual_psu[1])>=demand,f'{actual_psu[1]} W / estimated load plus reserve {demand:g} W')
     case_fit_errors=case_conflicts(parts,parts.get('case') or {})
-    errors.extend(f'Case fit: {conflict}' for conflict in case_fit_errors
-        if any(token in conflict.casefold() for token in ('motherboard form factor','psu format','psu length')))
-    notes.extend(f'Workshop fit check: {conflict}' for conflict in case_fit_errors
-        if not any(token in conflict.casefold() for token in ('motherboard form factor','psu format','psu length')))
+    # Only a proven board/PSU mismatch fails the proposal; missing facts stay
+    # workshop notes because PSU dimensions are rarely recorded yet.
+    proven=[conflict for conflict in case_fit_errors
+        if conflict in ('Motherboard form factor is not supported by the chassis',
+                        'PSU format is not supported by the chassis')
+        or (conflict.startswith('PSU length ') and 'exceeds' in conflict)]
+    errors.extend(f'Case fit: {conflict}' for conflict in dict.fromkeys(proven))
+    notes.extend(f'Workshop fit check: {conflict}' for conflict in case_fit_errors if conflict not in proven)
     if parts.get('cooling'):
         sockets=cooling(parts['cooling']).get('supported_sockets')
         if sockets and cpu_socket:check('Cooler mount',cpu_socket in sockets,f'{cpu_socket} / {sockets}')

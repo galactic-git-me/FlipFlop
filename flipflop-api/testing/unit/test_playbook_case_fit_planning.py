@@ -17,7 +17,7 @@ def test_case_conflicts_include_board_and_psu_fit_but_gpu_length_is_advisory():
     assert any("GPU length" in item for item in conflicts)
 
 
-def test_missing_case_fit_facts_make_planning_incomplete():
+def test_missing_case_fit_facts_are_notes_not_errors():
     definition = {"components": {"ram": "32GB", "gpu": "GPU", "psu": "650W"}}
     offer = {"components": [
         {"role": "cpu", "title": "Ryzen AM4", "engineering": {"socket": "am4", "integrated_graphics": True}},
@@ -28,7 +28,9 @@ def test_missing_case_fit_facts_make_planning_incomplete():
         {"role": "case", "title": "Case", "engineering": {}},
     ]}
     result = assess(definition, offer)
-    assert result["status"] == "needs_correction"
-    assert any("Motherboard form factor" in error for error in result["errors"])
-    assert any("PSU format" in error for error in result["errors"])
-    assert any("PSU length" in error for error in result["errors"])
+    assert not any(error.startswith("Case fit") for error in result["errors"])
+    offer["components"][-1]["engineering"] = {"supported_form_factors": ["micro_atx"],
+        "psu_form_factors": ["atx"], "max_psu_length_mm": 140}
+    errors = assess(definition, offer)["errors"]
+    assert any("Motherboard form factor is not supported" in error for error in errors)
+    assert any("PSU length 150 exceeds" in error for error in errors)
