@@ -171,7 +171,7 @@ if (-not (Test-Path -LiteralPath $runtime)) {
         # DEV services may still be running from the canonical checkout while
         # the isolated runtime is migrated. The stop helper validates each
         # allowed root's FlipFlop origin before stopping any process tree.
-        $env:FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS = $repo
+        $env:FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS = "$repo;$storefront"
         $env:FLIPFLOP_DEV_ADMIN_PORT = [string]$adminPort
         $env:FLIPFLOP_DEV_STOREFRONT_PORT = [string]$storefrontPort
         $stopLauncher = Join-Path $PSScriptRoot 'start-all-servers.ps1'
