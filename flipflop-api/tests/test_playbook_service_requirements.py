@@ -734,6 +734,92 @@ def test_board_socket_is_read_from_the_chipset_when_the_title_names_none():
     assert _planning_socket(board('ASUS TUF GAMING X870-PLUS WIFI'))=='am5'
 
 
+def test_ram_generation_falls_back_to_board_facts_when_pinned_ram_is_unavailable():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role, variant, listing, title, price, **facts):
+        return {'role':role,'variant_id':variant,'listing_id':listing,'title':title,
+            'listing_price_gbp':price,'source_url':f'https://example.test/{listing}',
+            'source_price_verified':True,'catalogue_approved':True,**facts,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','item_gbp':price,
+                'delivery_gbp':'0','postage_verified':True,'observed_at':observed},
+            'source_observation':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','observed_at':observed}}
+    definition={'tier':'Budget','components':{'cpu':'AMD Ryzen 5 5600G',
+        'motherboard':'','ram':'32GB DDR4-3200','gpu':'integrated','storage':'1TB NVMe SSD',
+        'psu':'650W','cooling':'CPU air cooler','case':'ATX case','os':''},
+        'pins':{'ram':999}}
+    cpu=part('cpu',1,1,'AMD Ryzen 5 5600G Processor','100',
+        engineering={'reviewed':True,'socket':'am4','integrated_graphics':True})
+    board=part('motherboard',2,2,'MSI B550M PRO-VDH WIFI AM4 Motherboard','90',
+        engineering={'reviewed':True,'socket':'am4','ram_type':'DDR4'})
+    ram4=part('ram',3,3,'32GB (2x16GB) DDR4-3200MHz Desktop Memory Kit','40',
+        engineering={'reviewed':True,'ram_type':'ddr4'})
+    ram5=part('ram',4,4,'32GB (2x16GB) DDR5-6400MHz Desktop Memory Kit','40',
+        engineering={'reviewed':True,'ram_type':'ddr5'})
+    selected,_=assemble_components(definition,[cpu,board,ram4,ram5])
+    assert selected['ram']['listing_id']==3
+    assert selected['ram']['_selection_trace']['status']=='ranked'
+
+    definition={'tier':'Budget','components':{**definition['components'],
+        'motherboard':'','ram':'64GB DDR5-6400'},'pins':{'ram':999}}
+    board=part('motherboard',5,5,'MSI PRO Z890-A WIFI Intel Motherboard','200',
+        engineering={'reviewed':True,'socket':'lga1851','ram_type':'DDR5'})
+    ram5=part('ram',6,6,'64GB (2x32GB) DDR5-6400MHz Desktop Memory Kit','100',
+        engineering={'reviewed':True,'ram_type':'ddr5'})
+    ram4=part('ram',7,7,'64GB (2x32GB) DDR4-3200MHz Desktop Memory Kit','100',
+        engineering={'reviewed':True,'ram_type':'ddr4'})
+    cpu=part('cpu',8,8,'Intel Core Ultra 5 250K Plus LGA1851 Processor','200',
+        engineering={'reviewed':True,'socket':'lga1851'})
+    selected,_=assemble_components(definition,[cpu,board,ram4,ram5])
+    assert selected['ram']['listing_id']==6
+
+
+def test_unavailable_cpu_and_board_pins_fall_back_with_authored_socket_and_ddr_generation():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role, listing, title, price, **facts):
+        return {'role':role,'variant_id':listing,'listing_id':listing,'title':title,
+            'listing_price_gbp':price,'source_url':f'https://example.test/{listing}',
+            'source_price_verified':True,'catalogue_approved':True,**facts,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','item_gbp':price,
+                'delivery_gbp':'0','postage_verified':True,'observed_at':observed},
+            'source_observation':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','observed_at':observed}}
+    for generation, speed, socket, cpu_model, chipset in (
+        ('DDR4','3200','am4','Ryzen 5 5600G','B550'),
+        ('DDR5','6400','lga1851','Core Ultra 5 250K Plus','Z890'),
+    ):
+        definition={'tier':'Budget','components':{'cpu':cpu_model,'motherboard':'',
+            'ram':f'32GB {generation}-{speed}','gpu':'integrated' if socket=='am4' else '',
+            'storage':'1TB NVMe SSD','psu':'650W','cooling':'CPU air cooler','case':'ATX case','os':''},
+            'pins':{'cpu':999,'motherboard':998,'ram':997}}
+        definition['constraints']={'cpu':{'socket':socket},'memory':{'generation':generation}}
+        wrong_cpu=part('cpu',1,'AMD Ryzen 7 9700X AM5 Processor','150',
+            engineering={'reviewed':True,'socket':'am5'}) if socket=='am4' else part(
+            'cpu',1,'Intel Core i7-14700K LGA1700 Processor','150',engineering={'reviewed':True,'socket':'lga1700'})
+        right_cpu=part('cpu',2,f'{cpu_model} {socket.upper()} Processor','150',
+            engineering={'reviewed':True,'socket':socket,'integrated_graphics':socket=='am4'})
+        wrong_board=part('motherboard',3,'ASUS TUF Z890 LGA1851 DDR5 Motherboard','120',
+            engineering={'reviewed':True,'socket':'lga1851','ram_type':'DDR5'}) if socket=='am4' else part(
+            'motherboard',3,'MSI B760 LGA1700 DDR5 Motherboard','120',
+            engineering={'reviewed':True,'socket':'lga1700','ram_type':'DDR5'})
+        right_board=part('motherboard',4,f'MSI {chipset} {socket.upper()} {generation} Motherboard','120',
+            engineering={'reviewed':True,'socket':socket,'ram_type':generation})
+        wrong_ram=part('ram',5,f'32GB (2x16GB) {"DDR5" if generation=="DDR4" else "DDR4"}-{"6400" if generation=="DDR4" else "3200"} Desktop Memory Kit','40',
+            engineering={'reviewed':True})
+        right_ram=part('ram',6,f'32GB (2x16GB) {generation}-{speed}MHz Desktop Memory Kit','40',
+            engineering={'reviewed':True,'ram_type':generation.casefold()})
+        selected,_=assemble_components(definition,[wrong_cpu,right_cpu,wrong_board,right_board,wrong_ram,right_ram])
+        assert selected['cpu']['listing_id']==2
+        assert selected['motherboard']['listing_id']==4
+        assert selected['ram']['listing_id']==6
+
+
 def test_pins_follow_the_selected_board_and_case_fit():
     from datetime import datetime, timezone
     from app.services.playbook_service import _planning_socket, assemble_components, only_small_atx
