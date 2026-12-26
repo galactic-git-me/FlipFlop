@@ -127,6 +127,10 @@ def manufacturer_facts(role,title,product_identifier=None):
                 'socket':'str5','ram_type':'ddr5','ram_slots':8,'form_factor':'ssi-eeb',
                 'gpu_interfaces':['pcie'],'storage_interfaces':['nvme','sata'],'m2_slots':4,'m2_lengths':[2242,2260,2280,22110],
                 'bios_cpu_ids':['7975wx']}
+    if role=='case' and re.search(r'\bpop\s+mini\s+air\b',text):
+        return {'source_url':'https://www.fractal-design.com/products/cases/pop/pop-mini-air/rgb-black-tg-clear-tint/',
+                'supported_form_factors':['matx','itx'],'max_gpu_length_mm':365,
+                'max_cooler_height_mm':170,'max_psu_length_mm':150,'psu_form_factors':['atx']}
     if role=='case' and re.search(r'\blancool\s*207\b',text):
         return {'source_url':'https://lian-li.com/product/lancool-207/',
                 'supported_form_factors':['atx','matx','itx'],'max_gpu_length_mm':375,
@@ -294,6 +298,9 @@ def manufacturer_facts(role,title,product_identifier=None):
 # Field-level primary references checked on 25 October 2026. Generic family
 # pages above remain planning-only; they cannot certify a product's dimensions.
 _VERIFIED_REFERENCE_FIELDS = {
+    'https://www.fractal-design.com/products/cases/pop/pop-mini-air/rgb-black-tg-clear-tint/': {
+        'supported_form_factors','max_gpu_length_mm','max_cooler_height_mm','max_psu_length_mm',
+        'psu_form_factors'},
     'https://www.msi.com/Motherboard/B850-GAMING-PLUS-WIFI6E/Specification': {
         'socket','ram_type','ram_slots','max_ram_gb','form_factor','gpu_interfaces',
         'storage_interfaces','m2_slots','sata_ports','wifi','bluetooth'},

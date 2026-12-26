@@ -34,3 +34,15 @@ def test_missing_case_fit_facts_are_notes_not_errors():
     errors = assess(definition, offer)["errors"]
     assert any("Motherboard form factor is not supported" in error for error in errors)
     assert any("PSU length 150 exceeds" in error for error in errors)
+
+
+def test_pop_mini_air_manufacturer_facts_reject_an_atx_board():
+    from app.services.playbook_component_facts import manufacturer_facts
+    case = {"planning_engineering": manufacturer_facts(
+        "case", "Fractal Design Pop Mini Air RGB Clear Tempered Glass")}
+    board = {"engineering": {"form_factor": "atx"}}
+    conflicts = case_conflicts({"motherboard": board}, case)
+    assert "Motherboard form factor is not supported by the chassis" in conflicts
+    board["engineering"]["form_factor"] = "matx"
+    assert "Motherboard form factor is not supported by the chassis" not in case_conflicts(
+        {"motherboard": board}, case)
