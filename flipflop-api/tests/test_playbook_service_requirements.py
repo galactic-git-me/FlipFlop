@@ -872,13 +872,14 @@ def test_fast_track_eligibility_accepts_a_two_day_explicit_arrival_estimate():
     assert result['fast_track'] and result['standard'] and result['flexible']
 
 
-def test_amazon_default_destination_estimate_counts_up_to_the_fast_track_window():
+def test_amazon_product_page_estimate_counts_at_any_length():
     from app.services.playbook_pace_sources import has_explicit_arrival
     amazon = 'amazon_displayed_default_destination'
     assert has_explicit_arrival({'delivery_working_days': 1, 'delivery_estimate_source': amazon})
     assert has_explicit_arrival({'delivery_working_days': 0, 'delivery_estimate_source': amazon})
     assert has_explicit_arrival({'delivery_working_days': 2, 'delivery_estimate_source': amazon})
-    assert not has_explicit_arrival({'delivery_working_days': 3, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 5, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 5, 'delivery_estimate_source': 'amazon_default_destination'})
     assert not has_explicit_arrival({'delivery_working_days': None, 'delivery_estimate_source': amazon})
     assert has_explicit_arrival({'delivery_working_days': 4, 'delivery_estimate_source': 'retailer_page_displayed_estimate'})
 
