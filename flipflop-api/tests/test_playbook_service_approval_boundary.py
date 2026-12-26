@@ -839,6 +839,23 @@ def test_same_cost_component_variant_change_does_not_require_price_review():
     assert result['changes']==[]
 
 
+def test_missing_repricing_baseline_exposes_verified_current_cost_for_owner_review():
+    before={'delivery_products':{
+        mode:{'recommended_price_gbp':'500.00'}
+        for mode in ('standard','fast_track','flexible')}}
+    current=_price_review_offer('105.00')
+
+    result=playbook_service.component_price_change_review(before,current)
+
+    assert result['required'] is True
+    assert {row['review_reason'] for row in result['changes']}=={'repricing_baseline_missing'}
+    assert {row['old_landed_gbp'] for row in result['changes']}=={None}
+    assert {row['new_landed_gbp'] for row in result['changes']}=={'105.00'}
+    assert all(row['components']==[{
+        'role':'cpu','old_landed_gbp':None,'new_landed_gbp':'105.00','change_gbp':None,
+    }] for row in result['changes'])
+
+
 def test_unverified_postage_change_requires_review_even_when_item_move_is_small():
     before=_price_review_offer('100.00',postage_verified=False)
     current=_price_review_offer('101.00',postage_verified=False)
