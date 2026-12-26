@@ -1482,6 +1482,9 @@ async def refresh_bestseller_identity_details(db, limit=64):
 
     from app.services.browser_pool import managed_playwright
     from app.swarms.cases import _make_pw_context
+    # Same as refresh_selected_product_facts: end the read transaction before the
+    # slow captures, or the idle connection is closed and the final flush fails.
+    await db.commit()
     semaphore = asyncio.Semaphore(3)
 
     async def capture_one(row, browser_runtime):
