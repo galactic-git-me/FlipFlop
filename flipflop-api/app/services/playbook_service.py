@@ -1551,7 +1551,25 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
             values.sort(key=lambda row:(not bool(row.get('manufacturer_facts')),*_candidate_key(row,preferred)))
         if role=='case':
             values = [row for row in values if case_is_compatible(chosen, row)]
-            values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+            # Prefer compact, affordable cases for lower tiers while retaining
+            # every compatible alternative in the reviewable selection list.
+            from app.services.playbook_selection import _landed_cost
+            tier_name=tier or definition.get('tier')
+            if tier_name in {'Budget','Mid-range','High-end'}:
+                priced=[row for row in values if _landed_cost(row) is not None]
+                if priced:
+                    percentile={'Budget':10,'Mid-range':50,'High-end':90}[tier_name]
+                    ordered_costs=sorted(_landed_cost(row) for row in priced)
+                    target=ordered_costs[max(0,min(len(ordered_costs)-1,
+                        (len(ordered_costs)*percentile+99)//100-1))]
+                    values=sorted(values,key=lambda row:(
+                        _landed_cost(row) is None,
+                        abs(_landed_cost(row)-target) if _landed_cost(row) is not None else Decimal('Infinity'),
+                        row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+                else:
+                    values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+            else:
+                values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
             saved=next((row for row in values if row.get('variant_id')==preferred_case_variant_id),None)
             if saved is not None:
                 values=[saved]+[row for row in values if row is not saved]
