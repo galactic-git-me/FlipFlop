@@ -1689,6 +1689,10 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
     batch_limit = playbook_capture_batch_limit(
         limit, len(source_roles), explicitly_targeted=listing_ids is not None)
     batch=pending[:batch_limit]
+    # Retailer captures can run for many minutes without touching the database.
+    # End the read transaction first: a connection left idle inside one gets closed,
+    # which then fails every savepoint and the final commit (PendingRollbackError).
+    await db.commit()
     if batch and any((urlsplit(listing.url).hostname or '').lower().endswith('amazon.co.uk')
                      or (urlsplit(listing.url).hostname or '').lower().endswith('gamers-outlet.net')
                      or (urlsplit(listing.url).hostname or '').lower() in {'cclonline.com','www.cclonline.com'}
