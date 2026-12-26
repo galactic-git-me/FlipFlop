@@ -13,12 +13,11 @@ _EXPLICIT_LISTING_ARRIVAL_ESTIMATES={'listing_estimate','retailer_page_displayed
     'retailer_page_estimate','structured_product_offer_calendar_days','structured_offer_calendar',
     # Official free software downloads are available immediately; this delivery
     # classification does not grant customer distribution entitlement.
-    'official_software_download','digital_delivery'}
-# Amazon shows its estimate for its default delivery address. Owner rule
-# (16 Dec 2026): it counts as an explicit arrival estimate when it fits the
-# Fast Track component window (1-2 working days).
-AMAZON_DEFAULT_DESTINATION_ESTIMATE='amazon_displayed_default_destination'
-AMAZON_ESTIMATE_MAX_WORKING_DAYS=SUPPLIER_ARRIVAL_WINDOW['fast_track']
+    'official_software_download','digital_delivery',
+    # The estimate on the Amazon product page (and its stored column label).
+    # Owner rule, 26 Dec 2026: the product page estimate is used first, at
+    # whatever length; each pace's arrival window still applies to it.
+    'amazon_displayed_default_destination','amazon_default_destination'}
 
 
 _FALLBACK_ARRIVAL_ESTIMATES={'prime_default','next_day_retailer_default'}
@@ -31,8 +30,7 @@ def has_explicit_arrival(source):
     if isinstance(days,bool) or not isinstance(days,int) or days<0:
         return False
     estimate=source.get('delivery_estimate_source')
-    return estimate in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES or (
-        estimate==AMAZON_DEFAULT_DESTINATION_ESTIMATE and days<=AMAZON_ESTIMATE_MAX_WORKING_DAYS)
+    return estimate in _EXPLICIT_LISTING_ARRIVAL_ESTIMATES
 
 
 def arrival_qualifies(source,mode):

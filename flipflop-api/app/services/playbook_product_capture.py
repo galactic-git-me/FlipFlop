@@ -1151,8 +1151,8 @@ async def _overlay_amazon_api_offer(captured,url):
 
     The page capture cannot see Prime. The competitive summary lists each new
     offer's Prime eligibility, so a NATIONAL Prime offer at the captured price
-    takes the Prime default arrival. Any API failure leaves the page capture
-    unchanged.
+    is marked Prime. It takes the Prime default arrival only when the product
+    page gave no estimate. Any API failure leaves the page capture unchanged.
     """
     if not (urlsplit(url).hostname or '').lower().endswith('amazon.co.uk'):
         return captured
@@ -1168,9 +1168,9 @@ async def _overlay_amazon_api_offer(captured,url):
         responses=(await api.get_competitive_summaries([asin.group(1).upper()])).get('responses') or []
         offer=prime_offer_from_summary(responses[0],float(captured['item_gbp'])) if responses else None
         if offer:
-            result={**captured,'prime_eligible':True,'prime_eligible_source':'sp_api_competitive_summary_national',
-                'page_delivery_working_days':captured.get('delivery_working_days'),
-                'delivery_working_days':1,'delivery_estimate_source':'prime_default'}
+            result={**captured,'prime_eligible':True,'prime_eligible_source':'sp_api_competitive_summary_national'}
+            if captured.get('delivery_working_days') is None:
+                result.update(delivery_working_days=1,delivery_estimate_source='prime_default')
             if captured.get('stock_status') not in {'available','in_stock'}:
                 # The page showed no usable stock; a live new Prime offer at this
                 # price is the API's evidence that the product can be bought.
