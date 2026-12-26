@@ -3344,14 +3344,24 @@ def component_price_change_review(previous_offer, current_offer, *, threshold=De
     if not previous_offer.get('component_pace_options'):
         old_prices=previous_offer.get('delivery_products') or {}
         new_prices=(current_offer or {}).get('delivery_products') or {}
-        changes=[{'mode':mode,'review_reason':'repricing_baseline_missing',
-            'old_build_price_gbp':(old_prices.get(mode) or {}).get('recommended_price_gbp'),
-            'new_build_price_gbp':(new_prices.get(mode) or {}).get('recommended_price_gbp'),
-            'old_landed_gbp':None,'new_landed_gbp':None,'change_gbp':None,
-            'change_fraction':None,'threshold_fraction':str(threshold),'components':[]}
-            for mode in ('standard','fast_track','flexible')
-            if (old_prices.get(mode) or {}).get('recommended_price_gbp') is not None
-            and (new_prices.get(mode) or {}).get('recommended_price_gbp') is not None]
+        changes=[]
+        for mode in ('standard','fast_track','flexible'):
+            old_price=(old_prices.get(mode) or {}).get('recommended_price_gbp')
+            new_price=(new_prices.get(mode) or {}).get('recommended_price_gbp')
+            if old_price is None or new_price is None:
+                continue
+            current_costs=_baseline_pace_costs(current_offer or {},mode)
+            current_is_verified=bool(current_costs) and all(
+                item['postage_verified'] for item in current_costs.values())
+            changes.append({'mode':mode,'review_reason':'repricing_baseline_missing',
+                'old_build_price_gbp':old_price,'new_build_price_gbp':new_price,
+                'old_landed_gbp':None,
+                'new_landed_gbp':(str(sum((item['landed_gbp'] for item in current_costs.values()),Decimal(0)))
+                    if current_is_verified else None),
+                'change_gbp':None,'change_fraction':None,'threshold_fraction':str(threshold),
+                'components':([{'role':role,'old_landed_gbp':None,
+                    'new_landed_gbp':str(item['landed_gbp']),'change_gbp':None}
+                    for role,item in sorted(current_costs.items())] if current_is_verified else [])})
         return {'required':bool(changes),'threshold_fraction':str(threshold),'changes':changes}
     changes=[]
     for mode in ('standard','fast_track','flexible'):
