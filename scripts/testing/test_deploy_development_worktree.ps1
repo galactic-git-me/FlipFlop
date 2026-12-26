@@ -58,19 +58,32 @@ try {
     New-Item -ItemType Directory -Path $unrelatedRoot -Force | Out-Null
     Invoke-FixtureGit $unrelatedRoot @('init', '--initial-branch=main') | Out-Null
     Invoke-FixtureGit $unrelatedRoot @('remote', 'add', 'origin', 'https://github.com/example/OtherRepo.git') | Out-Null
+    $storefrontRoot = Join-Path $testRoot 'storefront'
+    New-Item -ItemType Directory -Path $storefrontRoot -Force | Out-Null
+    Invoke-FixtureGit $storefrontRoot @('init', '--initial-branch=main') | Out-Null
+    Invoke-FixtureGit $storefrontRoot @('remote', 'add', 'origin', 'https://github.com/galactic-git-me/FlipFlop.shop.git') | Out-Null
     $managedRoots = Resolve-ManagedDevelopmentRepositoryRoots -ProjectRoot $testRoot `
-        -ConfiguredRoots @($repo, $runtime, $unrelatedRoot, (Join-Path $testRoot 'missing'))
+        -ConfiguredRoots @($repo, $runtime, $storefrontRoot, $unrelatedRoot, (Join-Path $testRoot 'missing'))
     $normalizedRepo = [System.IO.Path]::GetFullPath($repo).TrimEnd('\')
     $normalizedRuntime = [System.IO.Path]::GetFullPath($runtime).TrimEnd('\')
     if ($managedRoots -notcontains $normalizedRepo -or $managedRoots -notcontains $normalizedRuntime) {
         throw "Expected the canonical checkout and isolated runtime to be recognized: $($managedRoots -join ', ')"
     }
+    if ($managedRoots -notcontains [System.IO.Path]::GetFullPath($storefrontRoot).TrimEnd('\')) {
+        throw 'The verified FlipFlop.shop storefront checkout must be recognized as managed.'
+    }
     if ($managedRoots -contains [System.IO.Path]::GetFullPath($unrelatedRoot).TrimEnd('\')) {
         throw 'A repository with an unrelated origin must not be trusted as a managed DEV checkout.'
     }
     $deployScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\deploy-development.ps1') -Raw
-    if ($deployScript -notmatch '\$env:FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS\s*=\s*\$repo') {
-        throw 'DEV runtime migration must pass the canonical checkout to the owned-process guard.'
+    if ($deployScript -notmatch '\$env:FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS\s*=\s*"\$repo;\$storefront"') {
+        throw 'DEV runtime migration must pass the canonical and storefront checkouts to the owned-process guard.'
+    }
+    $taskScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\run-development-server-task.ps1') -Raw
+    if ($taskScript -notmatch 'FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS\s*=\s*\$storefrontRepository' -or
+        $taskScript -notmatch 'RedirectStandardOutput\s+\$stdoutPath' -or
+        $taskScript -notmatch 'RedirectStandardError\s+\$stderrPath') {
+        throw 'Scheduled DEV startup must trust the verified storefront checkout and persist stdout/stderr logs.'
     }
     Write-Output 'PASS: DEV process ownership recognizes only configured FlipFlop repositories.'
     $cacheFile = Join-Path $runtime 'runtime-cache.json'

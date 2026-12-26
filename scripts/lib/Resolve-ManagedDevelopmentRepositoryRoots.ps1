@@ -24,7 +24,7 @@ function Resolve-ManagedDevelopmentRepositoryRoots {
         if ($managedRoots.Contains($candidatePath)) { continue }
 
         $origin = (& git -C $candidatePath remote get-url origin 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $origin -notmatch '^(https://github\.com/galactic-git-me/FlipFlop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop(?:\.git)?)$') {
+        if ($LASTEXITCODE -ne 0 -or $origin -notmatch '^(https://github\.com/galactic-git-me/FlipFlop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop(?:\.git)?|https://github\.com/galactic-git-me/FlipFlop\.shop(?:\.git)?|git@github\.com:galactic-git-me/FlipFlop\.shop(?:\.git)?)$') {
             continue
         }
 
