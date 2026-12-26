@@ -65,7 +65,9 @@ def test_benchmark_substitution_cannot_remove_required_integrated_graphics():
     candidate={**candidate,'title':'Intel Core i7-11700 Desktop Processor',
         'engineering':{'reviewed':True,'integrated_graphics':True}}
     selected,_=assemble_components(definition,[candidate],performance_baselines=baseline)
-    assert selected['cpu']['variant_id']==1
+    # Integrated graphics does not make a different socket compatible with
+    # the authored Ryzen 5 5600G platform.
+    assert 'cpu' not in selected
 
 
 def test_proart_z890_creator_facts_verify_core_fit_and_builtin_wireless():
