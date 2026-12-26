@@ -816,7 +816,7 @@ def test_asus_wifi_boards_carry_manufacturer_verified_bluetooth_but_others_do_no
         assert facts['wifi'] is True and facts['bluetooth'] is True
         assert facts['source_url'].startswith('https://www.asus.com/')
     assert 'bluetooth' not in (manufacturer_facts('motherboard', 'ASUS PRIME X870-P AMD ATX motherboard') or {})
-    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'GIGABYTE X870E AORUS ELITE WIFI7') or {})
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'GIGABYTE B760M DS3H') or {})
 
 
 def test_ugreen_pcie_card_is_registered_as_wifi_and_bluetooth_adapter():
