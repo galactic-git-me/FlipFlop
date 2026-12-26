@@ -386,3 +386,47 @@ def test_integrated_graphics_playbook_cell_does_not_require_discrete_gpu():
     integrated = next(cell for cell in definitions()['builds']
                       if 'integrated' in cell['components'].get('gpu', '').casefold())
     assert 'gpu' not in required_roles(integrated)
+
+
+@pytest.mark.asyncio
+async def test_refresh_closes_read_transaction_before_slow_retailer_captures(monkeypatch):
+    # A transaction left open across a long capture run gets its connection closed,
+    # and the final commit then fails with PendingRollbackError.
+    from app.services import playbook_product_capture as module
+
+    events=[]
+    listing=SimpleNamespace(id=7,title='Example part',price=None,raw_specs={},
+        url='https://www.computerorbit.com/lian-li-rs-1200w-power-supply')
+
+    class Result:
+        def __init__(self,rows): self.rows=rows
+        def scalars(self): return self
+        def all(self): return self.rows
+
+    class Savepoint:
+        async def __aenter__(self): return self
+        async def __aexit__(self,*_): return False
+
+    class Session:
+        async def execute(self,statement):
+            sql=str(statement)
+            return Result([listing] if 'FROM listings' in sql and 'listings.id IN' in sql else [])
+        async def commit(self): events.append('commit')
+        async def rollback(self): events.append('rollback')
+        def begin_nested(self): return Savepoint()
+
+    async def collect(url,browser_runtime=None):
+        events.append('capture')
+        return {'status':'unresolved','reason':'test'}
+
+    async def persist(*_args,**_kwargs): return 'unresolved'
+    async def amazon(*_args,**_kwargs): return {'attempted':0}
+
+    monkeypatch.setattr(module,'collect_product_capture',collect)
+    monkeypatch.setattr(module,'persist_product_source_capture',persist)
+    monkeypatch.setattr(module,'refresh_amazon_catalogue_attributes',amazon)
+
+    result=await module.refresh_selected_product_facts(Session(),listing_ids=[7],force=True)
+
+    assert result['attempted']==1
+    assert 'commit' in events[:events.index('capture')]
