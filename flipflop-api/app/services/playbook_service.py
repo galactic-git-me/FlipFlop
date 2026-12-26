@@ -1156,6 +1156,33 @@ def _planning_socket(candidate):
     return 'lga1851' if name in {'z890','b860','h810'} else 'am5' if re.match(r'(?:x[68]70|b8[45]0|b650|a620)',name) else 'lga1700'
 
 
+def _planning_memory_generation(candidate):
+    """Infer only an explicit DDR generation from board facts or title."""
+    facts = {**(candidate.get('engineering') or {}),
+        **(candidate.get('planning_engineering') or {}),
+        **(candidate.get('manufacturer_facts') or {})}
+    generation = _extract_ram_type(str(facts.get('ram_type') or ''))
+    title = str(candidate.get('title') or '')
+    if generation:
+        return generation
+    return _extract_ram_type(title) or ('ddr4' if re.search(r'\bD4\b', title, re.I)
+        else 'ddr5' if re.search(r'\bD5\b', title, re.I) else None)
+
+
+def _authored_platform_socket(definition, preferred_cpu=''):
+    constraints = definition.get('constraints') or {}
+    authored = (constraints.get('cpu') or {}).get('socket')
+    authored = authored or _infer_cpu_socket(preferred_cpu)
+    return (_infer_cpu_socket(str(authored)) or re.sub(r'[^a-z0-9]', '', str(authored).casefold())) if authored else None
+
+
+def _authored_memory_generation(definition, preferred_ram=''):
+    constraints = definition.get('constraints') or {}
+    memory = constraints.get('memory') or {}
+    authored = memory.get('generation') or memory.get('ram_type') or preferred_ram
+    return _extract_ram_type(str(authored or ''))
+
+
 def _candidate_capacity(candidate):
     from app.services.curated_build_policy import _capacity_gb
     return (_capacity_gb(candidate.get('title') or '') or 0)*(candidate.get('quantity') or 1)
@@ -1377,6 +1404,16 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 minimum_vram=_capacity_gb(preferred)
                 if minimum_vram:
                     values=[row for row in values if (_planning_vram(row) or 0)>=minimum_vram]
+        if role in {'cpu','motherboard'}:
+            required_socket=_authored_platform_socket(definition,
+                str(definition.get('components',{}).get('cpu') or ''))
+            if required_socket:
+                values=[row for row in values if _planning_socket(row)==required_socket]
+        if role=='motherboard':
+            required_generation=_authored_memory_generation(definition,
+                str(definition.get('components',{}).get('ram') or ''))
+            if required_generation:
+                values=[row for row in values if _planning_memory_generation(row)==required_generation]
         if role=='cpu' and 'gpu' not in required_roles(definition):
             values=[row for row in values if _planning_integrated_graphics(row)]
         if role=='cpu' and normalise_cpu(preferred)=='5600g':
@@ -1498,18 +1535,41 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 values=[row for row in values if _planning_socket(row)==socket.casefold()
                     or (_planning_socket(row) is None and _model_tokens(preferred)
                         and _model_tokens(preferred).issubset(_model_tokens(row['title'])))]
+        if role=='motherboard':
+            required_generation=_authored_memory_generation(definition,
+                str(definition.get('components',{}).get('ram') or ''))
+            if required_generation:
+                values=[row for row in values if _planning_memory_generation(row)==required_generation]
         # Amazon bestsellers define the product pool. Keep platform,
         # performance and capacity requirements above, then let the
         # compatibility checks validate a different selected board.
         if role=='ram' and chosen.get('motherboard'):
-            generation=_extract_ram_type(chosen['motherboard']['title'])
+            generation=_planning_memory_generation(chosen['motherboard'])
             if generation:
                 values=[row for row in values if _extract_ram_type(row['title'])==generation]
         if role=='case':
             values.sort(key=lambda row:(not bool(row.get('manufacturer_facts')),*_candidate_key(row,preferred)))
         if role=='case':
             values = [row for row in values if case_is_compatible(chosen, row)]
-            values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+            # Prefer compact, affordable cases for lower tiers while retaining
+            # every compatible alternative in the reviewable selection list.
+            from app.services.playbook_selection import _landed_cost
+            tier_name=tier or definition.get('tier')
+            if tier_name in {'Budget','Mid-range','High-end'}:
+                priced=[row for row in values if _landed_cost(row) is not None]
+                if priced:
+                    percentile={'Budget':10,'Mid-range':50,'High-end':90}[tier_name]
+                    ordered_costs=sorted(_landed_cost(row) for row in priced)
+                    target=ordered_costs[max(0,min(len(ordered_costs)-1,
+                        (len(ordered_costs)*percentile+99)//100-1))]
+                    values=sorted(values,key=lambda row:(
+                        _landed_cost(row) is None,
+                        abs(_landed_cost(row)-target) if _landed_cost(row) is not None else Decimal('Infinity'),
+                        row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+                else:
+                    values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
+            else:
+                values=sorted(values,key=lambda row:(row.get('case_catalogue_id') or 0,row.get('variant_id') or 0))
             saved=next((row for row in values if row.get('variant_id')==preferred_case_variant_id),None)
             if saved is not None:
                 values=[saved]+[row for row in values if row is not saved]
@@ -1551,9 +1611,7 @@ def assemble_components(definition, candidates, *, delivery_mode=None, performan
                 pinned=[row for row in pinned if not cpu_socket
                     or _planning_socket(row)==cpu_socket]
             if role=='ram' and chosen.get('motherboard'):
-                board_title=chosen['motherboard']['title']
-                family=_extract_ram_type(board_title) or ('ddr4' if re.search(r'\bD4\b',board_title) else
-                    'ddr5' if re.search(r'\bD5\b',board_title) else None)
+                family=_planning_memory_generation(chosen['motherboard'])
                 if family:
                     pinned=[row for row in pinned if _extract_ram_type(row['title']) in (None,family)]
             if role=='case':
