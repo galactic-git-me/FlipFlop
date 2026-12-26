@@ -430,3 +430,45 @@ async def test_refresh_closes_read_transaction_before_slow_retailer_captures(mon
 
     assert result['attempted']==1
     assert 'commit' in events[:events.index('capture')]
+
+
+@pytest.mark.asyncio
+async def test_identity_refresh_closes_read_transaction_before_slow_captures(monkeypatch):
+    from contextlib import asynccontextmanager
+    from app.services import amazon_bestsellers, browser_pool, playbook_product_capture as module
+    from app.swarms import cases
+
+    events=[]
+    row=SimpleNamespace(title='Example CPU',category='cpu',asin='B000000001',cpk=None,rank=1,
+        url='https://www.amazon.co.uk/dp/B000000001',product_capture=None)
+
+    class Result:
+        def scalars(self): return self
+        def all(self): return [row]
+
+    class Session:
+        async def execute(self,statement): return Result()
+        async def commit(self): events.append('commit')
+        async def flush(self): events.append('flush')
+
+    class Closable:
+        async def close(self): pass
+
+    @asynccontextmanager
+    async def playwright():
+        yield None
+
+    async def make_context(_playwright): return Closable(),Closable()
+    async def collect(url,browser_runtime=None):
+        events.append('capture')
+        return {'status':'unresolved','reason':'test'}
+
+    monkeypatch.setattr(amazon_bestsellers,'bestseller_item_matches_category',lambda *_:True)
+    monkeypatch.setattr(browser_pool,'managed_playwright',playwright)
+    monkeypatch.setattr(cases,'_make_pw_context',make_context)
+    monkeypatch.setattr(module,'collect_product_capture',collect)
+
+    result=await module.refresh_bestseller_identity_details(Session())
+
+    assert result['attempted']==1
+    assert events==['commit','capture','flush']
