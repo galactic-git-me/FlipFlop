@@ -38,9 +38,15 @@ from app.services.amazon_bestsellers import bestseller_item_matches_category
 
 
 def _evaluate_playbook_fit(parts, case, *, gpu_required=True):
-    # Preserve the established Playbook publication/workshop severity policy.
-    # The stricter shared physical-fit gate is used for Gem QA snapshots.
     return evaluate_fit(parts, case, gpu_required=gpu_required)
+
+
+def _case_fit_blocked(checks):
+    """A proven board/PSU mismatch, or an unverified board fit, rejects a case."""
+    return any(
+        (check.get('code') in {'BOARD_FIT', 'PSU_FORMAT', 'PSU_LENGTH'} and check.get('severity') == 'error')
+        or (check.get('code') == 'BOARD_FIT' and check.get('severity') == 'unknown')
+        for check in checks)
 
 
 MODES=('fast_track','standard','flexible')
@@ -2545,7 +2551,12 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         if (not case or getattr(case.status,'value',case.status)!='active'
                 or candidate.get('catalogue_approved') is not True
                 or not _has_current_supplier(candidate) or _landed_cost(candidate) is None):return False
-        return True
+        selected_parts={role:{**fit_engineering(part),'reviewed':True}
+            for role,part in selected.items() if role!='case' and not role.startswith('os')}
+        selected_parts['case']={**fit_engineering(candidate),'reviewed':True}
+        checks=_evaluate_playbook_fit(selected_parts,chassis_for({**selected,'case':candidate}),
+            gpu_required='gpu' in required_roles(definition))
+        return not _case_fit_blocked(checks)
     def complete_case_fit(candidate):
         selected={role:value for role,value in parts.items() if role!='case'}
         selected['case']=candidate
@@ -2553,11 +2564,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             if role!='case' and not role.startswith('os')}
         checks=_evaluate_playbook_fit(engineering,chassis_for(selected),
             gpu_required='gpu' in required_roles(definition))
-        # Case selection is gated only by the publication checklist. Workshop
-        # measurements (GPU clearance, cooler height, PSU dimensions, etc.) are
-        # advisory and must not erase an otherwise valid board/case choice.
-        publication_checks=[check for check in checks if check.get('stage')=='publication']
-        return _selected_fit_passes(publication_checks,set(selected),True)
+        return not _case_fit_blocked(checks)
     parts,blockers=assemble_components(definition,candidates,performance_baselines=baselines,
         fit_check=None,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
     for part in parts.values():
@@ -2798,9 +2805,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     offer['compatibility_review']={
         'status':verdict, 'authority':'source_specifications',
         'summary':'CPU socket, memory generation, graphics interface and motherboard form factor.',
-        'checks':[{'pair':check['code'], 'verdict':{
-            'pass':'compatible','error':'incompatible','unknown':'insufficient_evidence',
-        }[check['severity']], 'message':check['message'],
+        'checks':[{'pair':check['code'], 'verdict':_FIT_VERDICTS[check['severity']], 'message':check['message'],
         # Keep the fields the Playbook book reads for each check.
         'explanation':check['message'],'evidence':[]} for check in fit_checks],
     }
@@ -3294,6 +3299,11 @@ def _baseline_pace_costs(offer, mode):
             'postage_verified':source.get('postage_verified') is True,
             'supplier_url':source.get('url'),'variant_id':option.get('variant_id')}
     return costs
+
+
+# A warning is an advisory missing fact (PSU format/length): never claim it fits.
+_FIT_VERDICTS={'pass':'compatible','error':'incompatible',
+    'unknown':'insufficient_evidence','warning':'insufficient_evidence'}
 
 
 def _cumulative_repricing_position(baseline, mode, current_offer, *, threshold=Decimal('0.05')):
