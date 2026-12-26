@@ -174,12 +174,46 @@ def _is_second_hand(candidate):
     return bool(condition) and str(condition).casefold() != 'new'
 
 
+# A retail offer this many times the same product's cheapest current new price is
+# a marketplace or out-of-range listing, not a supplier for a priced build.
+PRICE_OUTLIER_MULTIPLE = Decimal('2')
+
+
+def _is_price_outlier(candidate):
+    """Hardware only: licence keys legitimately differ many times over by seller."""
+    if str(candidate.get('role') or '').startswith('os'):
+        return False
+    chosen = _money((candidate.get('suggested_supplier_offer') or {}).get('item_gbp'))
+    if chosen is None:
+        return False
+    # Stock need not be captured for a price to count as a comparison; a
+    # sold-out, used or stale price does not count.
+    prices = []
+    for offer in candidate.get('supplier_offers') or []:
+        price = _money(offer.get('item_gbp'))
+        if (price is None or price <= 0 or offer.get('commercial_capture_verified') is not True
+                or offer.get('condition') != 'new' or offer.get('listing_type') != 'buy_it_now'
+                or offer.get('stock_status') == 'unavailable'):
+            continue
+        try:
+            observed = datetime.fromisoformat(str(offer.get('observed_at')).replace('Z', '+00:00'))
+            if observed.tzinfo is None:
+                observed = observed.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        if timedelta(0) <= datetime.now(timezone.utc) - observed <= EVIDENCE_FRESHNESS:
+            prices.append(price)
+    return bool(prices) and chosen > min(prices) * PRICE_OUTLIER_MULTIPLE
+
+
 def _has_current_supplier(candidate):
     offer = candidate.get('suggested_supplier_offer') or {}
     source = candidate.get('source_observation') or {}
     # A used/refurbished offer is not a supplier for a build quoted as new, so
     # it cannot keep an authored pin in place over a current new alternative.
     if _is_second_hand(candidate):
+        return False
+    if _is_price_outlier(candidate):
         return False
     return bool(candidate.get('source_url') and candidate.get('listing_id')
         and ((offer.get('fresh') and offer.get('active_listing')
@@ -198,7 +232,7 @@ def _availability_key(candidate):
         ((offer.get('fresh') and offer.get('active_listing') and stock in {'available','in_stock'}) or
          _stored_offer_is_current(offer) or
          (source.get('fresh') and source.get('active_listing') and stock in {'available','in_stock'})))
-    return (not current,condition!='new')
+    return (not current or _is_price_outlier(candidate),condition!='new')
 
 
 def _demand_tie_key(candidate):
