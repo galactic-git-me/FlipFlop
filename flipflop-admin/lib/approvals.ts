@@ -67,13 +67,13 @@ const specs: QueueSpec[] = [
   {
     id: "curated-builds", tab: "pricing", title: "Curated build proposals",
     description: "Current Playbook build proposals awaiting review, with price and delivery-mode evidence.",
-    href: "/playbooks/commercial?area=builds", loadCount: async () => (await api.commercialReadiness.proposals()).items.length,
+    href: "/playbooks/commercial?area=builds", loadCount: async () => (await api.commercialReadiness.proposals(0, 50)).total,
   },
   {
     id: "supplier-cost-facts", tab: "playbook", title: "Supplier cost observations",
     description: "Fresh, in-stock exact retail listings ready for explicit approval as Playbook costing evidence.",
     href: "/playbooks/commercial?area=suppliers", loadCount: async () => {
-      const offers = (await api.commercialReadiness.proposals()).items;
+      const offers = (await api.commercialReadiness.proposals(0, 50)).items;
       const listingIds = new Set<number>();
       for (const offer of offers) for (const part of offer.components) {
         const source = part.source_observation;

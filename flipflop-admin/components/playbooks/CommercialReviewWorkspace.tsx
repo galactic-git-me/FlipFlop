@@ -134,7 +134,7 @@ export default function CommercialReviewWorkspace({
     setError(null);
     try {
       const [data, cellData] = await Promise.all([
-        api.commercialReadiness.proposals(),
+        api.commercialReadiness.proposals(0, 50),
         api.playbooks.curatedCells(),
       ]);
       const visible = contextCellId
@@ -244,7 +244,7 @@ export default function CommercialReviewWorkspace({
       // page is open. Reload the current revision before submitting so a
       // harmless background refresh does not turn the review click into an
       // opaque 409. A changed offer is shown for a fresh human decision.
-      const latest = await api.commercialReadiness.proposals();
+      const latest = await api.commercialReadiness.proposals(0, 50);
       const currentOffer = latest.items.find(
         (item) => item.proposal_id === offer.proposal_id
       );
@@ -293,7 +293,7 @@ export default function CommercialReviewWorkspace({
     setError(null);
     setNotice(null);
     try {
-      const latest = await api.commercialReadiness.proposals();
+      const latest = await api.commercialReadiness.proposals(0, 50);
       const currentOffer = latest.items.find(
         (item) => item.proposal_id === offer.proposal_id
       );

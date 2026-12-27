@@ -3511,9 +3511,14 @@ async def refresh_playbooks(db,actor_id=0,progress=None,*,catalogue_sync=None, m
         'ready_for_approval':sum(not row['blockers'] for row in offers),'offers':offers}
 
 
-async def current_proposals(db):
-    rows=(await db.execute(select(PlaybookProposal).where(PlaybookProposal.action=='UPDATE',
-        PlaybookProposal.status=='pending').order_by(PlaybookProposal.id.desc()))).scalars().all()
+async def current_proposals(db, *, offset=0, limit=None):
+    query=select(PlaybookProposal).where(PlaybookProposal.action=='UPDATE',
+        PlaybookProposal.status=='pending',
+        PlaybookProposal.demand_signals['source'].as_string()==SOURCE
+    ).order_by(PlaybookProposal.id.desc())
+    if limit is not None:
+        query=query.offset(offset).limit(limit)
+    rows=(await db.execute(query)).scalars().all()
     now=_utcnow()
     recent=(await db.execute(select(Order.specs,Order.created_at,Order.stripe_payment_intent_id)
         .where(Order.created_at>=now-timedelta(days=60),Order.created_at<=now,
