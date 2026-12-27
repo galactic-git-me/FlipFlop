@@ -99,14 +99,36 @@ class EngineeringSourceApproval(StrictModel):
 
 @router.get('/proposals')
 async def proposals(offset:int=Query(default=0,ge=0),limit:int=Query(default=10,ge=1,le=50),
+                    summary:bool=Query(default=True),
                     db:AsyncSession=Depends(get_db)):
     items=await current_proposals(db,offset=offset,limit=limit)
     total=(await db.execute(select(func.count(PlaybookProposal.id)).where(
         PlaybookProposal.action=='UPDATE',PlaybookProposal.status=='pending',
         PlaybookProposal.demand_signals['source'].as_string()==SOURCE
     ))).scalar_one()
-    return {'items':await annotate_supplier_cost_reviews(db,items),'total':total,
+    if summary:
+        items=[_proposal_summary(item) for item in items]
+    else:
+        items=await annotate_supplier_cost_reviews(db,items)
+    return {'items':items,'total':total,
         'offset':offset,'limit':limit,'has_more':offset+len(items)<total}
+
+
+def _proposal_summary(item):
+    """Return list-card fields only; source evidence stays on detail requests."""
+    return {key:item[key] for key in ('proposal_id','playbook_id','cell_id','segment','tier',
+        'name','description','revision_sha256','blockers','complete_hardware',
+        'required_hardware_count','source_available','compatibility','storefront_sales',
+        'consented_journey') if key in item}
+
+
+@router.get('/proposals/{proposal_id}')
+async def proposal_detail(proposal_id:int,db:AsyncSession=Depends(get_db)):
+    row=await db.get(PlaybookProposal,proposal_id)
+    if (row is None or row.status!='pending' or row.action!='UPDATE'
+            or (row.demand_signals or {}).get('source')!=SOURCE):
+        raise HTTPException(404,'Pending Playbook proposal not found')
+    return (await annotate_supplier_cost_reviews(db,[{'proposal_id':row.id,**(row.proposed_data or {})}]))[0]
 
 
 @router.get('/automation')
