@@ -560,7 +560,7 @@ def test_playbook_service_proposals_are_paginated_and_count_only_generated_updat
     assert response.json()=={'items':items,'total':24,'offset':10,'limit':5,'has_more':True}
     api_module.current_proposals.assert_awaited_once_with(db,offset=10,limit=5)
     count_query=db.execute.await_args.args[0]
-    assert 'catalogue_playbook_service_v1' in str(count_query)
+    assert 'catalogue_playbook_service_v1' in count_query.compile().params.values()
 
 
 def test_playbook_rebuild_is_queued_as_a_background_job(monkeypatch):
