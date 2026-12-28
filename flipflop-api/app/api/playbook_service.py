@@ -1,7 +1,7 @@
 """Generated Playbook reviews. Operators never supply component or price values."""
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import Field
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.config import get_settings
@@ -11,7 +11,7 @@ from app.models.playbook import PlaybookProposal
 from app.routes.admin_auth import get_current_admin
 from app.config import get_settings
 from app.schemas.commercial_quote import StrictModel
-from app.services.playbook_service import (current_proposals, annotate_supplier_cost_reviews, reject_proposal,
+from app.services.playbook_service import (SOURCE, current_proposals, annotate_supplier_cost_reviews, reject_proposal,
     approve_proposal, approve_current_supplier_sources, approve_all_current_supplier_sources,
     list_motherboard_engineering_suggestions, research_playbook_motherboard_specs,
     approve_playbook_motherboard_spec, list_playbook_product_engineering_suggestions,
@@ -98,9 +98,37 @@ class EngineeringSourceApproval(StrictModel):
 
 
 @router.get('/proposals')
-async def proposals(db:AsyncSession=Depends(get_db)):
-    items=await current_proposals(db)
-    return {'items':await annotate_supplier_cost_reviews(db,items)}
+async def proposals(offset:int=Query(default=0,ge=0),limit:int=Query(default=10,ge=1,le=50),
+                    summary:bool=Query(default=True),
+                    db:AsyncSession=Depends(get_db)):
+    items=await current_proposals(db,offset=offset,limit=limit)
+    total=(await db.execute(select(func.count(PlaybookProposal.id)).where(
+        PlaybookProposal.action=='UPDATE',PlaybookProposal.status=='pending',
+        PlaybookProposal.demand_signals['source'].as_string()==SOURCE
+    ))).scalar_one()
+    if summary:
+        items=[_proposal_summary(item) for item in items]
+    else:
+        items=await annotate_supplier_cost_reviews(db,items)
+    return {'items':items,'total':total,
+        'offset':offset,'limit':limit,'has_more':offset+len(items)<total}
+
+
+def _proposal_summary(item):
+    """Return list-card fields only; source evidence stays on detail requests."""
+    return {key:item[key] for key in ('proposal_id','playbook_id','cell_id','segment','tier',
+        'name','description','revision_sha256','blockers','complete_hardware',
+        'required_hardware_count','source_available','compatibility','storefront_sales',
+        'consented_journey') if key in item}
+
+
+@router.get('/proposals/{proposal_id}')
+async def proposal_detail(proposal_id:int,db:AsyncSession=Depends(get_db)):
+    row=await db.get(PlaybookProposal,proposal_id)
+    if (row is None or row.status!='pending' or row.action!='UPDATE'
+            or (row.demand_signals or {}).get('source')!=SOURCE):
+        raise HTTPException(404,'Pending Playbook proposal not found')
+    return (await annotate_supplier_cost_reviews(db,[{'proposal_id':row.id,**(row.proposed_data or {})}]))[0]
 
 
 @router.get('/automation')
@@ -116,7 +144,7 @@ async def automation_status(db:AsyncSession=Depends(get_db)):
         PlaybookRefreshRun.actor_id==0,PlaybookRefreshRun.mode=='rebuild'
     ).order_by(PlaybookRefreshRun.started_at.desc()).limit(1))).scalar_one_or_none()
     manual=(await db.execute(select(PlaybookRefreshRun).where(
-        PlaybookRefreshRun.actor_id!=0,PlaybookRefreshRun.mode=='refresh'
+        PlaybookRefreshRun.actor_id!=0
     ).order_by(PlaybookRefreshRun.started_at.desc()).limit(1))).scalar_one_or_none()
     scheduled_run=await playbook_refresh_job_status(db,scheduled.job_id) if scheduled else None
     scheduled_rebuild_run=await playbook_refresh_job_status(db,scheduled_rebuild.job_id) if scheduled_rebuild else None

@@ -9,6 +9,7 @@ import type {
   CompatibilitySecondOpinion,
   DeliveryProduct,
   PlaybookOffer,
+  PlaybookOfferSummary,
   SupplierLicenceCandidate,
 } from "@/lib/playbook-proposals";
 import ConfigurationCommercialReview from "@/components/playbooks/ConfigurationCommercialReview";
@@ -113,7 +114,8 @@ export default function CommercialReviewWorkspace({
   initialArea?: (typeof reviewAreas)[number][0];
   onUpdated?: () => void;
 }) {
-  const [offers, setOffers] = useState<PlaybookOffer[]>([]);
+  const [offers, setOffers] = useState<PlaybookOfferSummary[]>([]);
+  const [details, setDetails] = useState<Record<number,PlaybookOffer>>({});
   const [cells, setCells] = useState<Array<{id:string;name:string;segment:string;tier:string;playbook_id:number|null}>>([]);
   const [licenceCandidates, setLicenceCandidates] = useState<
     SupplierLicenceCandidate[]
@@ -134,7 +136,7 @@ export default function CommercialReviewWorkspace({
     setError(null);
     try {
       const [data, cellData] = await Promise.all([
-        api.commercialReadiness.proposals(),
+        api.commercialReadiness.proposals(0, 50),
         api.playbooks.curatedCells(),
       ]);
       const visible = contextCellId
@@ -144,6 +146,8 @@ export default function CommercialReviewWorkspace({
         ? cellData.items.filter((item) => item.id === contextCellId)
         : cellData.items);
       setOffers(visible);
+      const detailRows=await Promise.all(visible.map(item=>api.commercialReadiness.proposalDetail(item.proposal_id)));
+      setDetails(Object.fromEntries(detailRows.map(item=>[item.proposal_id,item])));
       setCompatibilityOpinions({});
       setSelected((current) =>
         visible.some((item) => item.cell_id === current)
@@ -244,10 +248,11 @@ export default function CommercialReviewWorkspace({
       // page is open. Reload the current revision before submitting so a
       // harmless background refresh does not turn the review click into an
       // opaque 409. A changed offer is shown for a fresh human decision.
-      const latest = await api.commercialReadiness.proposals();
-      const currentOffer = latest.items.find(
+      const latest = await api.commercialReadiness.proposalDetail(offer.proposal_id);
+      const currentOffer = latest;
+      /*const currentOffer = latest.items.find(
         (item) => item.proposal_id === offer.proposal_id
-      );
+      );*/
       if (!currentOffer || currentOffer.revision_sha256 !== offer.revision_sha256) {
         await load();
         setNotice(currentOffer
@@ -293,10 +298,11 @@ export default function CommercialReviewWorkspace({
     setError(null);
     setNotice(null);
     try {
-      const latest = await api.commercialReadiness.proposals();
-      const currentOffer = latest.items.find(
+      const latest = await api.commercialReadiness.proposalDetail(offer.proposal_id);
+      const currentOffer = latest;
+      /*const currentOffer = latest.items.find(
         (item) => item.proposal_id === offer.proposal_id
-      );
+      );*/
       if (!currentOffer || currentOffer.revision_sha256 !== offer.revision_sha256) {
         await load();
         setNotice("This build changed since it loaded. The current proposal is shown; review it and run the compatibility check again.");
@@ -315,20 +321,21 @@ export default function CommercialReviewWorkspace({
       setBusy(false);
     }
   };
-  const offer = offers.find((item) => item.cell_id === selected);
+  const offerSummary = offers.find((item) => item.cell_id === selected);
+  const offer = offerSummary ? details[offerSummary.proposal_id] : undefined;
   const segmentGroups = useMemo(
     () => Array.from(offers.reduce((groups, item) => groups.set(item.segment, [
       ...(groups.get(item.segment) || []), item,
-    ]), new Map<string, PlaybookOffer[]>())),
+    ]), new Map<string, PlaybookOfferSummary[]>())),
     [offers]
   );
   const completeHardwareCount = offers.filter((item) =>
-    item.components.filter((part) => !part.role.startsWith("os")).length >= item.required_hardware_count
+    (details[item.proposal_id]?.components ?? []).filter((part) => !part.role.startsWith("os")).length >= item.required_hardware_count
   ).length;
-  const compatibilityCount = offers.filter((item) => item.compatibility.verified).length;
+  const compatibilityCount = offers.filter((item) => item.compatibility?.verified).length;
   const auditOffers = cells.map((cell) => ({
     cell,
-    offer: offers.find((item) => item.cell_id === cell.id),
+    offer: details[offers.find((item) => item.cell_id === cell.id)?.proposal_id ?? -1],
   }));
   const auditStatus = (offer: PlaybookOffer | undefined, check: "listings" | "photos" | "model" | "compatibility" | "prices" | "paces" | "keys"): boolean | null => {
     if (!offer) return null;
@@ -489,7 +496,7 @@ export default function CommercialReviewWorkspace({
             {id === "builds"
               ? loading || error ? "" : ` (${offers.length})`
               : id === "suppliers"
-              ? loading || error ? "" : ` (${offers.reduce((count, item) => count + item.components.filter((part) => Boolean(part.listing_id && part.source_url)).length, 0)})`
+              ? loading || error ? "" : ` (${offers.reduce((count, item) => count + (details[item.proposal_id]?.components ?? []).filter((part) => Boolean(part.listing_id && part.source_url)).length, 0)})`
               : id === "compatibility"
               ? loading || error ? "" : ` (${compatibilityCount}/${offers.length})`
               : id === "software"
@@ -588,7 +595,7 @@ export default function CommercialReviewWorkspace({
                             <strong className="block">{item.tier}</strong>
                             <span className="text-sm text-slate-400">
                               {
-                                item.components.filter(
+                                (details[item.proposal_id]?.components ?? []).filter(
                                   (part) =>
                                     part.role !== "os" &&
                                     part.role !== "os_secondary"
@@ -596,7 +603,7 @@ export default function CommercialReviewWorkspace({
                               }
                               /{item.required_hardware_count} hardware
                               components ·{" "}
-                              {item.compatibility.verified
+                              {item.compatibility?.verified
                                 ? "compatibility verified"
                                 : "compatibility pending"}
                             </span>
@@ -1054,7 +1061,7 @@ export default function CommercialReviewWorkspace({
             <div className="overflow-x-auto rounded border border-slate-700">
               <table className="w-full min-w-[800px] text-left text-sm">
                 <thead className="bg-slate-950 text-xs uppercase text-slate-400"><tr><th className="p-3">Segment</th><th className="p-3">Component listing</th><th className="p-3">Listing price</th><th className="p-3">Availability evidence</th><th className="p-3">Captured</th></tr></thead>
-                <tbody>{offers.flatMap((item) => item.components.map((part) => ({ item, part }))).map(({ item, part }) => (
+                <tbody>{Object.values(details).flatMap((item) => item.components.map((part) => ({ item, part }))).map(({ item, part }) => (
                   <tr key={`${item.cell_id}:${part.role}:${part.listing_id}`} className="border-t border-slate-800">
                     <td className="p-3">{item.name}</td>
                     <td className="p-3"><span className="mr-2 text-xs uppercase text-slate-500">{part.role}</span><a href={sourceLink(part.source_observation?.url || part.source_url)} target="_blank" rel="noopener noreferrer" className="text-emerald-300">{part.title}</a></td>

@@ -538,6 +538,31 @@ def test_playbook_refresh_is_queued_and_status_is_admin_only(monkeypatch):
     runner.assert_awaited_once_with('refresh-test',17)
 
 
+def test_playbook_service_proposals_are_paginated_and_count_only_generated_updates(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api import playbook_service as api_module
+    from app.database import get_db
+    from app.routes.admin_auth import get_current_admin
+
+    db=SimpleNamespace(execute=AsyncMock(side_effect=[SimpleNamespace(scalar_one=lambda: 24)]))
+    app=FastAPI();app.include_router(api_module.router)
+    app.dependency_overrides[get_current_admin]=lambda:SimpleNamespace(id=17)
+    app.dependency_overrides[get_db]=lambda:db
+    items=[{'proposal_id':91,'cell_id':'FF-GVG-01'}]
+    monkeypatch.setattr(api_module,'current_proposals',AsyncMock(return_value=items))
+    monkeypatch.setattr(api_module,'annotate_supplier_cost_reviews',AsyncMock(return_value=items))
+
+    with TestClient(app) as client:
+        response=client.get('/playbook-service/proposals?offset=10&limit=5')
+
+    assert response.status_code==200
+    assert response.json()=={'items':items,'total':24,'offset':10,'limit':5,'has_more':True}
+    api_module.current_proposals.assert_awaited_once_with(db,offset=10,limit=5)
+    count_query=db.execute.await_args.args[0]
+    assert 'catalogue_playbook_service_v1' in count_query.compile().params.values()
+
+
 def test_playbook_rebuild_is_queued_as_a_background_job(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
