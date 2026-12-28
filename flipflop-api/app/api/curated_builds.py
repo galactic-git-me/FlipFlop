@@ -1050,10 +1050,30 @@ async def get_curated_builds(db: AsyncSession = Depends(get_db)):
         selected = [item for item in component_rows.values() if item]
         total = sum(item["price"] or 0 for item in selected)
         row["component_cost"] = round(total, 2)
-        if segment.component_cost_snapshot is not None and segment.selling_price is not None:
+        row["component_cost_delta_gbp"] = None
+        row["component_cost_adjusted_price_target_gbp"] = None
+        row["cost_delta_requires_review"] = None
+        row["net_margin_floor_recheck_required"] = None
+        cost_evidence_current = (
+            bool(segment.components)
+            and len(selected) == len(segment.components)
+            and all(
+                item.get("price") is not None and item["status"] == "active"
+                for item in selected
+            )
+        )
+        if (cost_evidence_current and segment.component_cost_snapshot is not None
+                and segment.selling_price is not None):
             delta = total - segment.component_cost_snapshot
-            if abs(delta) >= 0.01 and segment.proposed_selling_price is None:
-                row["proposed_selling_price"] = round(max(0, segment.selling_price + delta), 2)
+            cost_changed = abs(delta) >= 0.01
+            row["component_cost_delta_gbp"] = round(delta, 2)
+            row["component_cost_adjusted_price_target_gbp"] = round(
+                max(0, segment.selling_price + delta), 2
+            )
+            row["cost_delta_requires_review"] = cost_changed
+            # This is a cost-only review target. The existing commercial quote
+            # and publication approval remain responsible for the net-margin floor.
+            row["net_margin_floor_recheck_required"] = cost_changed
         assigned_count = len(segment.components or {})
         if assigned_count == 0:
             row["availability_status"] = "not_configured"
