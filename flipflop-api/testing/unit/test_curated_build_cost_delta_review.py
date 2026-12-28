@@ -1,5 +1,6 @@
 """Read-only curated-build API cost-delta review checks."""
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -42,7 +43,8 @@ class _ReadOnlyDatabase:
 
 
 class CuratedBuildCostDeltaReviewChecks(unittest.IsolatedAsyncioTestCase):
-    async def get_segment_row(self, proposed_selling_price, components=None):
+    async def get_segment_row(self, proposed_selling_price, components=None, last_seen_at=None):
+        last_seen_at = last_seen_at or datetime.now(timezone.utc).isoformat()
         segment = SimpleNamespace(
             customer_type="Gaming",
             budget_min=500,
@@ -67,8 +69,8 @@ class CuratedBuildCostDeltaReviewChecks(unittest.IsolatedAsyncioTestCase):
             if not ids:
                 return {}
             return {
-                1: {"price": 80.0, "status": "active"},
-                2: {"price": 60.0, "status": "active"},
+                1: {"price": 80.0, "status": "active", "last_seen_at": last_seen_at},
+                2: {"price": 60.0, "status": "active", "last_seen_at": last_seen_at},
             }
 
         with patch.object(curated_builds, "_segment_json", side_effect=segment_json), patch.object(
@@ -93,6 +95,15 @@ class CuratedBuildCostDeltaReviewChecks(unittest.IsolatedAsyncioTestCase):
 
     async def test_incomplete_component_cost_evidence_does_not_make_a_target(self):
         _, row, _db = await self.get_segment_row(None, {"cpu": 1, "gpu": 2, "ram": 3})
+
+        self.assertIsNone(row["component_cost_delta_gbp"])
+        self.assertIsNone(row["component_cost_adjusted_price_target_gbp"])
+        self.assertIsNone(row["cost_delta_requires_review"])
+        self.assertIsNone(row["net_margin_floor_recheck_required"])
+
+    async def test_stale_component_price_evidence_does_not_make_a_target(self):
+        stale_last_seen = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        _, row, _db = await self.get_segment_row(None, last_seen_at=stale_last_seen)
 
         self.assertIsNone(row["component_cost_delta_gbp"])
         self.assertIsNone(row["component_cost_adjusted_price_target_gbp"])

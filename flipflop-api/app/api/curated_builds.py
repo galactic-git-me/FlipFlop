@@ -2,7 +2,7 @@
 import asyncio
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -25,6 +25,7 @@ from app.models.benchmark import HardwareBenchmark
 from app.models.part import Part
 from app.models.playbook import Playbook
 from app.services.benchmark_normaliser import normalise_cpu, normalise_gpu
+from app.services.catalogue_service import CURATED_FRESH_WINDOW_HOURS
 from app.services.playbook_book import cell_state, record_segment_event
 from app.routes.admin_auth import get_current_admin
 from app.models.admin_user import AdminUser
@@ -691,6 +692,25 @@ def _segment_json(segment: CuratedBuildSegment) -> dict:
     }
 
 
+def _curated_component_cost_is_fresh(component: dict, *, now: datetime | None = None) -> bool:
+    observed_at = component.get("last_seen_at")
+    if not observed_at:
+        return False
+    try:
+        if isinstance(observed_at, datetime):
+            parsed = observed_at
+        else:
+            parsed = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    else:
+        parsed = parsed.astimezone(timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return parsed >= current - timedelta(hours=CURATED_FRESH_WINDOW_HOURS)
+
+
 async def _validate_approved_upgrades(
     db: AsyncSession, customer_type: str, budget_level: str, upgrades: list[dict]
 ) -> list[dict]:
@@ -1059,6 +1079,7 @@ async def get_curated_builds(db: AsyncSession = Depends(get_db)):
             and len(selected) == len(segment.components)
             and all(
                 item.get("price") is not None and item["status"] == "active"
+                and _curated_component_cost_is_fresh(item)
                 for item in selected
             )
         )
