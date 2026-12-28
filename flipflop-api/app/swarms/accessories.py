@@ -1,3 +1,4 @@
+from app.services.price_text import parse_gbp
 from app.services.browser_pool import managed_playwright
 """
 Accessories Swarm — runs every 24 hours.
@@ -334,7 +335,7 @@ async def _scrape_playwright_accessories(page, term: str, theme: str, site: str,
         rows = await page.evaluate(
             """() => {
                 const data = [];
-                const re = /([£$€])\\s*([\\d,]+\\.?\\d*)/;
+                const re = /(£)\\s*([\\d.,]+)/;
                 const anchors = Array.from(document.querySelectorAll('a[href]')).slice(0, 500);
                 const seen = new Set();
                 for (const a of anchors) {
@@ -346,7 +347,7 @@ async def _scrape_playwright_accessories(page, term: str, theme: str, site: str,
                     const node = a.closest('div,li,article') || a;
                     const scopeText = (node.textContent || '');
                     const m = re.exec(scopeText);
-                    if (m) price = parseFloat((m[2] || '').replace(/,/g, ''));
+                    if (m) price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[2]||'').replace(/[.,]+$/,''));
                     if (!Number.isFinite(price) || price <= 0 || price > 80) continue;
                     const img = (node.querySelector('img')?.src || '');
                     seen.add(href);
@@ -462,5 +463,4 @@ async def _scrape_facebook_accessories(term: str, theme: str) -> list[RawAccesso
 
 
 def _parse_price(text: str) -> float:
-    m = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
-    return float(m.group(0)) if m else 0.0
+    return parse_gbp(text)

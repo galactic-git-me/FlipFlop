@@ -5,6 +5,7 @@ Uses httpx with User-Agent and browser headers instead of Playwright,
 to avoid bot detection while keeping it lightweight.
 """
 
+from app.services.price_text import parse_gbp
 import asyncio
 import httpx
 import structlog
@@ -174,10 +175,11 @@ def _extract_amazon_listings_from_html(
             price_el = result.find("span", {"class": "a-price-whole"})
             if not price_el:
                 continue
-            price_text = price_el.get_text(strip=True).replace("£", "").replace(",", "")
-            try:
-                price = float(price_text)
-            except (ValueError, TypeError):
+            symbol_el = result.find("span", {"class": "a-price-symbol"})
+            if symbol_el and symbol_el.get_text(strip=True) != "£":
+                continue
+            price = parse_gbp(price_el.get_text(strip=True).rstrip("."))
+            if not price:
                 continue
 
             if price <= 0 or not (min_price <= price <= max_price):

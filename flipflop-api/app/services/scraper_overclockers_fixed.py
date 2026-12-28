@@ -1,3 +1,4 @@
+from app.services.price_text import parse_gbp
 import asyncio
 import httpx
 from bs4 import BeautifulSoup
@@ -65,7 +66,7 @@ async def scrape_overclockers_cases_httpx(min_price: float = 10.0, max_price: fl
                             continue
 
                         try:
-                            price = float(price_match.group(1).replace(",", ""))
+                            price = parse_gbp(price_match.group(0))
                         except ValueError:
                             continue
 

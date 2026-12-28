@@ -87,6 +87,7 @@ export default function PlaybookAutomationHealth() {
               Latest scheduled run error: {latest.error}
             </p>
           )}
+          {latest?.progress_stale && <p role="alert" className="mt-1 text-amber-300">Latest scheduled run has stopped reporting progress.</p>}
           <p className="mt-1 text-slate-400">
             Last automatic rebuild after changed supplier facts: {latestRebuild
               ? `${latestRebuild.status} · started ${dateLabel(latestRebuild.started_at)} · ${latestRebuild.phase}`
@@ -97,9 +98,10 @@ export default function PlaybookAutomationHealth() {
               Latest automatic rebuild error: {latestRebuild.error}
             </p>
           )}
+          {latestRebuild?.progress_stale && <p role="alert" className="mt-1 text-amber-300">Latest automatic rebuild has stopped reporting progress.</p>}
           {status.manual_latest && (
             <p className="mt-1 text-slate-500">
-              Last manual source refresh: {status.manual_latest.status} · {dateLabel(status.manual_latest.started_at)}
+              Last manual {status.manual_latest.mode}: {status.manual_latest.status} · {dateLabel(status.manual_latest.started_at)} · {status.manual_latest.phase}
             </p>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-3">

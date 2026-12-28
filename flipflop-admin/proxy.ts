@@ -20,6 +20,20 @@ function expectedRequestOrigin(request: NextRequest): string {
   return publicUrl.origin;
 }
 
+function isLoopbackOrigin(origin: string | null, request: NextRequest): boolean {
+  if (!origin) return false;
+  try {
+    const originUrl = new URL(origin);
+    const requestHost = request.headers.get("host")?.toLowerCase();
+    const hostname = originUrl.hostname.toLowerCase();
+    return originUrl.protocol === "http:" &&
+      (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") &&
+      originUrl.host.toLowerCase() === requestHost;
+  } catch {
+    return false;
+  }
+}
+
 // Page routes stay ungated for development, but /api/* is proxied (see
 // next.config.ts rewrites) straight through to flipflop-api, which requires
 // a Bearer admin token on its admin routers (get_current_admin). The browser
@@ -63,7 +77,8 @@ export async function proxy(request: NextRequest) {
     if (
       stateChanging &&
       !playwrightTestMode &&
-      request.headers.get("origin") !== expectedRequestOrigin(request)
+      request.headers.get("origin") !== expectedRequestOrigin(request) &&
+      !(process.env.NODE_ENV !== "production" && isLoopbackOrigin(request.headers.get("origin"), request))
     ) {
       return finish(NextResponse.json(
         { detail: "Cross-origin request rejected" },

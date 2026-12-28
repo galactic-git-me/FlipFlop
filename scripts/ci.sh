@@ -95,6 +95,7 @@ if [[ "$build_admin" == "1" ]]; then
   (
     cd "$ROOT_DIR/flipflop-admin"
     npm ci
+    npm test -- --run testing/unit/proxy.test.ts
     npm run build
   )
 else

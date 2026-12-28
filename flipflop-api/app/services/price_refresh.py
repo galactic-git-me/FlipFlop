@@ -15,6 +15,7 @@ values and are a reasonable safety net).
 """
 from __future__ import annotations
 
+from app.services.price_text import parse_gbp
 import asyncio
 import json
 import re
@@ -257,10 +258,9 @@ async def _fetch_median_sold(
                 text = price_el.get_text(strip=True)
                 if re.search(r"\bto\b|–|—", text, re.I):
                     continue
-                m = re.search(r"[\d,]+\.?\d*", text.replace(",", ""))
-                if not m:
+                p = parse_gbp(text)
+                if not p:
                     continue
-                p = float(m.group(0))
                 if floor <= p <= ceil:
                     prices.append(p)
 

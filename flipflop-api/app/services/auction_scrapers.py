@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.price_text import parse_gbp
 import asyncio
 import re
 from dataclasses import dataclass
@@ -43,15 +44,7 @@ def _now_utc() -> datetime:
 
 
 def _parse_price(text: str | None) -> float:
-    if not text:
-        return 0.0
-    m = re.search(r"(\d[\d,]*\.?\d*)", text.replace("\xa0", " "))
-    if not m:
-        return 0.0
-    try:
-        return float(m.group(1).replace(",", ""))
-    except ValueError:
-        return 0.0
+    return parse_gbp(text)
 
 
 def _to_datetime(value: str | None) -> Optional[datetime]:
