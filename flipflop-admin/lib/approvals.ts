@@ -73,17 +73,28 @@ const specs: QueueSpec[] = [
     id: "supplier-cost-facts", tab: "playbook", title: "Supplier cost observations",
     description: "Fresh, in-stock exact retail listings ready for explicit approval as Playbook costing evidence.",
     href: "/playbooks/commercial?area=suppliers", loadCount: async () => {
-      const offers = (await api.commercialReadiness.proposals(0, 50)).items;
       const listingIds = new Set<number>();
-      for (const offer of offers) for (const part of offer.components) {
-        const source = part.source_observation;
-        if (source?.fresh && source.commercial_capture_verified && source.active_listing
-          && source.condition === "new" && source.listing_type === "buy_it_now"
-          && source.stock_status === "available" && Boolean(source.stock_evidence)
-          && Boolean(source) && isExactRetailProductPage(source.url) && part.listing_id) {
-          listingIds.add(part.listing_id);
+      let offset = 0;
+      let total = 0;
+      do {
+        const page = await api.commercialReadiness.proposals(offset, 10);
+        total = page.total;
+        for (let index = 0; index < page.items.length; index += 5) {
+          const details = await Promise.all(page.items.slice(index, index + 5)
+            .map((item) => api.commercialReadiness.proposalDetail(item.proposal_id)));
+          for (const offer of details) for (const part of offer.components) {
+            const source = part.source_observation;
+            if (source?.fresh && source.commercial_capture_verified && source.active_listing
+              && source.condition === "new" && source.listing_type === "buy_it_now"
+              && source.stock_status === "available" && Boolean(source.stock_evidence)
+              && isExactRetailProductPage(source.url) && part.listing_id) {
+              listingIds.add(part.listing_id);
+            }
+          }
         }
-      }
+        offset += page.items.length;
+        if (page.items.length === 0) break;
+      } while (offset < total);
       return listingIds.size;
     },
   },
