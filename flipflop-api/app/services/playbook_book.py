@@ -176,11 +176,16 @@ def compact_book_page(cells, total, offset, limit, observed_at):
     """Keep export identity/provenance while omitting large optional evidence."""
     compact_cells = []
     for cell in cells:
+        expected_roles = sorted((cell.get('definition') or {}).get('components', {}))
+        source_offer = cell.get('offer') or cell.get('approved_offer') or {}
+        present_roles = {part.get('role') for part in source_offer.get('components', []) if part.get('role')}
         compact_cells.append({key: cell.get(key) for key in (
             'cell_id', 'playbook_id', 'segment_id', 'customer_type', 'budget_tier',
             'name', 'offer_basis', 'proposal_status', 'proposal_observed_at',
             'is_live', 'checkout_enabled', 'availability_status'
         )} | {
+            'expected_roles': expected_roles,
+            'missing_roles': [role for role in expected_roles if role not in present_roles],
             'offer': _compact_offer(cell.get('offer')),
             'approved_offer': _compact_offer(cell.get('approved_offer')),
         })
