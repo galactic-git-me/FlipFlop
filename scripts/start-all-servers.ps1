@@ -116,7 +116,10 @@ function Assert-DevelopmentPrerequisites {
     $required = @()
     if (-not $NoBackend) { $required += Join-Path $projectRoot 'flipflop-api\.venv\Scripts\python.exe' }
     if (-not $NoAdmin) { $required += Join-Path $projectRoot 'flipflop-admin\package.json' }
-    if (-not $NoFrontend) { $required += Join-Path $storefrontRoot 'package.json' }
+    if (-not $NoFrontend) {
+        $required += Join-Path $storefrontRoot 'package.json'
+        $required += Join-Path $storefrontRoot 'node_modules\.bin\next.cmd'
+    }
     foreach ($path in $required) {
         if (-not (Test-Path -LiteralPath $path)) { throw "Development prerequisite is missing: $path" }
     }
@@ -458,7 +461,8 @@ if (-not $NoAdmin) {
 }
 
 if (-not $NoFrontend) {
-    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $storefrontPort -H 127.0.0.1"
+    $nextCli = Join-Path $storefrontRoot 'node_modules\.bin\next.cmd'
+    $command = "set `"NODE_ENV=development`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && `"$nextCli`" dev --webpack -p $storefrontPort -H 127.0.0.1"
     $servers += Start-DevelopmentServer -Name 'frontend' -WorkingDirectory $storefrontRoot -Command $command -Port $storefrontPort -Color Magenta
 }
 
