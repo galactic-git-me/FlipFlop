@@ -17,6 +17,7 @@ class PlaybookBookPaginationTests(TestCase):
                 'customer_type': 'Gaming',
                 'budget_tier': 'Budget',
                 'name': f'Gaming {index}',
+                'definition': {'components': {role: role for role in ('cpu', 'motherboard', 'ram', 'gpu', 'storage', 'psu', 'cooling', 'case', 'os')}},
                 'offer_basis': 'pending_proposal',
                 'proposal_status': 'pending',
                 'proposal_observed_at': '2026-12-29T00:03:00+00:00',
@@ -75,6 +76,8 @@ class PlaybookBookPaginationTests(TestCase):
             page_ids.extend(cell['cell_id'] for cell in page['cells'])
             cell = page['cells'][0]
             component = cell['offer']['components'][0]
+            self.assertIn('case', cell['expected_roles'])
+            self.assertEqual(cell['missing_roles'], ['case'])
             self.assertEqual(cell['proposal_observed_at'], '2026-12-29T00:03:00+00:00')
             expected_index = int(cell['cell_id'].rsplit('-', 1)[1])
             self.assertEqual(component['listing_id'], expected_index * 100)
