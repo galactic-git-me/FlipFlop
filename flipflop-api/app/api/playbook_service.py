@@ -50,7 +50,8 @@ async def decide_market(playbook_id:int, cell_id:str, body:MarketDecision, db:As
 @router.get('/book')
 async def book(history_limit:int=Query(default=3, ge=1, le=100), db:AsyncSession=Depends(get_db)):
     from app.services.playbook_book import operational_book
-    return await operational_book(db, history_limit=3)
+    # Keep the full-book read bounded by the caller's requested history window.
+    return await operational_book(db, history_limit=history_limit)
 
 
 @router.get('/book/{cell_id}/history')
