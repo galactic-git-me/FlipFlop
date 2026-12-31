@@ -21,6 +21,17 @@ from app.services import ebay_token_manager
 
 
 @pytest.fixture(autouse=True)
+def _test_token_encryption_key(monkeypatch):
+    # APP_ENV=test skips .env files, so the token cipher needs an explicit test key.
+    from app.config import get_settings
+
+    monkeypatch.setenv("EBAY_TOKEN_ENCRYPTION_KEY", "test-only-ebay-token-encryption-key")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _mock_token_lookup(monkeypatch):
     async def token(_environment, *, db=None):
         return "test-token"
