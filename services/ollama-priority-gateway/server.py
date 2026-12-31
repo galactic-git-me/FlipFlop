@@ -18,7 +18,7 @@ from typing import AsyncIterator, Callable
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 
 UPSTREAM = os.getenv("OLLAMA_UPSTREAM_URL", "http://127.0.0.1:11433").rstrip("/")
@@ -94,6 +94,19 @@ class ManagedStreamingResponse(StreamingResponse):
             # An async generator's finally block never runs if it was closed
             # before its first iteration. Close the owner explicitly instead.
             await self.body_iterator.aclose()
+
+
+async def _cancel_submission_and_close_body(
+    submission: asyncio.Task[tuple[int, dict[str, str], ManagedBody]],
+) -> None:
+    """Cancel pending work and release a body whose ownership was transferred."""
+    if not submission.done():
+        submission.cancel()
+    result = (await asyncio.gather(submission, return_exceptions=True))[0]
+    if isinstance(result, tuple) and len(result) == 3:
+        body = result[2]
+        if isinstance(body, ManagedBody):
+            await body.aclose()
 
 
 @dataclass
@@ -357,15 +370,12 @@ class PriorityForwarder:
                     continue
 
                 assert self._client is not None
-                if request.deadline_seconds is None:
-                    request.body = await self.gpu_request_body(request.body)
-                else:
-                    prepared_body = await self._await_or_cancel(
-                        self.gpu_request_body(request.body), request.cancelled
-                    )
-                    if prepared_body is None:
-                        continue
-                    request.body = prepared_body
+                prepared_body = await self._await_or_cancel(
+                    self.gpu_request_body(request.body), request.cancelled
+                )
+                if prepared_body is None:
+                    continue
+                request.body = prepared_body
                 if request.result.done():
                     continue
                 upstream_request = self._client.build_request(
@@ -374,14 +384,11 @@ class PriorityForwarder:
                     content=request.body,
                     headers=request.headers,
                 )
-                if request.deadline_seconds is None:
-                    upstream = await self._client.send(upstream_request, stream=True)
-                else:
-                    upstream = await self._await_or_cancel(
-                        self._client.send(upstream_request, stream=True), request.cancelled
-                    )
-                    if upstream is None:
-                        continue
+                upstream = await self._await_or_cancel(
+                    self._client.send(upstream_request, stream=True), request.cancelled
+                )
+                if upstream is None:
+                    continue
 
                 if request.result.done():
                     continue
@@ -493,13 +500,13 @@ def create_app(priority: int, name: str) -> FastAPI:
                 content=body,
                 headers=headers,
             )
-            return JSONResponse(
-                content=response.json() if response.content else None,
+            return Response(
+                content=response.content,
                 status_code=response.status_code,
-                headers={"content-type": response.headers.get("content-type", "application/json")},
+                headers={"content-type": response.headers.get("content-type", "application/octet-stream")},
             )
 
-        status, response_headers, stream = await forwarder.submit(
+        submission = asyncio.create_task(forwarder.submit(
             priority=priority,
             method=request.method,
             path=route,
@@ -507,7 +514,17 @@ def create_app(priority: int, name: str) -> FastAPI:
             body=body,
             headers=headers,
             deadline_seconds=deadline_seconds,
-        )
+        ))
+        try:
+            while not submission.done():
+                if await request.is_disconnected():
+                    await _cancel_submission_and_close_body(submission)
+                    return Response(status_code=499)
+                await asyncio.sleep(0.05)
+            status, response_headers, stream = submission.result()
+        except BaseException:
+            await _cancel_submission_and_close_body(submission)
+            raise
         return ManagedStreamingResponse(stream, status_code=status, headers=response_headers)
 
     return app

@@ -6,9 +6,9 @@ import { Box, Images } from "lucide-react";
 
 const steps = [
   {
-    href: "/cases-3d-priority",
-    label: "1. Photos & generation",
-    description: "Choose four photos and create the draft",
+    href: "/catalogue/cases",
+    label: "1. Case products",
+    description: "Best sellers first, with photo and model status",
     icon: Images,
   },
   {

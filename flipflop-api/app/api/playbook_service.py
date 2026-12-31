@@ -307,7 +307,7 @@ async def save_mvp_rules(body:MvpRules, background_tasks:BackgroundTasks, db:Asy
     definitions_by_id={row['id']:row for row in definitions()['builds']}
     if any(key not in definitions_by_id or not isfinite(value) or value<=0 for key,value in body.budget_ceilings.items()):
         raise HTTPException(422,'Budget ceilings must be positive finite amounts for existing Playbook cells')
-    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 1)'))
+    await db.execute(text('SELECT pg_advisory_xact_lock(61311, 13)'))
     parents=(await db.execute(select(Playbook).where(Playbook.status=='active').with_for_update())).scalars().all()
     for parent in parents:
         pricing=dict(parent.pricing_model or {})

@@ -15,6 +15,7 @@ Image support:
 """
 from __future__ import annotations
 
+from app.services.price_text import parse_gbp
 import asyncio
 import base64
 import hashlib
@@ -103,8 +104,7 @@ def _make_id(url: str) -> str:
 
 def _clean_price(text: str) -> Optional[float]:
     """Extract a float from a messy price string like '£ 149.99' or 'GBP 149'."""
-    m = re.search(r"[\d,]+\.?\d*", text.replace(",", ""))
-    return float(m.group().replace(",", "")) if m else None
+    return parse_gbp(text) or None
 
 
 def _first_image(soup: BeautifulSoup, base_url: str) -> list[str]:
@@ -468,7 +468,7 @@ def _parse_generic(html: str, url: str, price_override: Optional[float] = None) 
         # Look for price patterns in the page text
         text = soup.get_text(" ")
         matches = re.findall(r"£\s*([\d,]+\.?\d*)", text)
-        candidates = [float(m.replace(",", "")) for m in matches if 5 < float(m.replace(",", "")) < 5000]
+        candidates = [p for p in (parse_gbp("£" + m.rstrip(".,")) for m in matches) if 5 < p < 5000]
         price = candidates[0] if candidates else None
 
     if not price:

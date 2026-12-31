@@ -6,8 +6,18 @@ from app.services.bestseller_catalogue_sync import (
     _importable_bestseller_observation,
     _observation_catalogue_price,
 )
-from app.services.amazon_bestsellers import OPERATING_SYSTEM_BESTSELLER_LIST_NAME
+from app.services.amazon_bestsellers import OPERATING_SYSTEM_BESTSELLER_LIST_NAME, parse_bestseller_money_script
 from app.services.playbook_product_capture import valid_unpriced_os_capture
+
+
+def test_amazon_bestseller_price_parser_rejects_comma_decimal_and_non_gbp():
+    import json
+    import subprocess
+
+    script = parse_bestseller_money_script()
+    result = subprocess.run(['node', '-e', f"const parseMoney={script}; console.log(JSON.stringify([parseMoney('240,49 €'),parseMoney('£240.49'),parseMoney('1 199,60 zł')]));"],
+                            check=True, capture_output=True, text=True)
+    assert json.loads(result.stdout) == [None, 240.49, None]
 
 
 def observation(*, category="os", title="Microsoft Windows 11 Home", price=None,
@@ -135,3 +145,62 @@ def test_playbook_os_capture_rejects_unrelated_legacy_os_products():
     assert not _playbook_os_identity_matches('Microsoft Windows 7 Professional','Microsoft Windows 7 Professional')
     assert not _playbook_os_identity_matches('Linux Mint 21','Linux Mint 21')
     assert _playbook_os_identity_matches('Ubuntu - 24.04 LTS USB Edition','Ubuntu 24.04.1 LTS USB Edition')
+
+
+def _listing(status, last_seen, price=10):
+    return SimpleNamespace(status=status, last_seen_at=last_seen, price=price)
+
+
+def _capture(captured_at, price=49.99):
+    return SimpleNamespace(captured_at=captured_at, price=price)
+
+
+def test_fresh_chart_capture_reactivates_a_listing_the_ghost_job_marked_missing():
+    from datetime import datetime, timedelta
+    from app.services.bestseller_catalogue_sync import _apply_fresh_capture
+    now = datetime(2026, 12, 15)
+    listing = _listing('missing', now - timedelta(days=3))
+    assert _apply_fresh_capture(listing, _capture(now), None) is True
+    assert listing.status == 'active'
+    assert listing.last_seen_at == now and listing.price == 49.99
+
+
+def test_fresh_chart_capture_reactivates_an_enum_missing_status():
+    from datetime import datetime, timedelta
+    from app.models.listing import ListingStatus
+    from app.services.bestseller_catalogue_sync import _apply_fresh_capture
+    now = datetime(2026, 12, 15)
+    listing = _listing(ListingStatus.missing, now - timedelta(days=3))
+    _apply_fresh_capture(listing, _capture(now), None)
+    assert listing.status == 'active'
+
+
+def test_stale_chart_capture_changes_nothing():
+    from datetime import datetime, timedelta
+    from app.services.bestseller_catalogue_sync import _apply_fresh_capture
+    now = datetime(2026, 12, 15)
+    listing = _listing('missing', now)
+    assert _apply_fresh_capture(listing, _capture(now - timedelta(days=1)), None) is False
+    assert listing.status == 'missing' and listing.last_seen_at == now and listing.price == 10
+
+
+def test_fresh_chart_capture_never_revives_sold_or_removed_listings():
+    from datetime import datetime, timedelta
+    from app.services.bestseller_catalogue_sync import _apply_fresh_capture
+    now = datetime(2026, 12, 15)
+    for status in ('removed', 'sold', 'archived'):
+        listing = _listing(status, now - timedelta(days=3))
+        _apply_fresh_capture(listing, _capture(now), None)
+        assert listing.status == status
+
+
+def test_unpriced_capture_keeps_existing_price_and_uses_fallback_only_when_empty():
+    from datetime import datetime, timedelta
+    from app.services.bestseller_catalogue_sync import _apply_fresh_capture
+    now = datetime(2026, 12, 15)
+    kept = _listing('active', now - timedelta(days=1), price=12)
+    _apply_fresh_capture(kept, _capture(now, price=None), 99)
+    assert kept.price == 12
+    empty = _listing('active', now - timedelta(days=1), price=None)
+    _apply_fresh_capture(empty, _capture(now, price=None), 99)
+    assert empty.price == 99

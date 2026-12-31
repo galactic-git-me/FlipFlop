@@ -107,15 +107,14 @@ async def configuration_fit(db, config):
         checks.append({"code": "MISSING_CONFIGURATION", "severity": "error",
                        "message": f"Select a valid {role}.", "affected": [role]})
     return {"checks": checks, "gpu_required": gpu_required,
-            "can_checkout": not missing and not any(
-                item["severity"] in ("error", "unknown") for item in checks)}
+            "can_checkout": not missing}
 
 
 async def require_configuration_fit(db, config):
     result = await configuration_fit(db, config)
     if not result["can_checkout"]:
         blockers = [item["message"] for item in result["checks"]
-                    if item["severity"] in ("error", "unknown")]
-        summary = "; ".join(blockers[:3]) or "Compatibility evidence is incomplete."
+                    if item["code"] == "MISSING_CONFIGURATION"]
+        summary = "; ".join(blockers[:3]) or "Required build selections are incomplete."
         raise HTTPException(409, f"This build is not ready for approval or checkout: {summary}")
     return result

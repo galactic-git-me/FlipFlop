@@ -505,6 +505,15 @@ async def list_cases(db: AsyncSession = Depends(get_db)):
     return result.scalars().all()
 
 
+@router.get("/case-products")
+async def list_case_products(scope: str = "available", db: AsyncSession = Depends(get_db)):
+    """Case products (best sellers first) with their listings, photos and shared 3D model."""
+    from app.services.case_product_view import SCOPES, build_case_products
+    if scope not in SCOPES:
+        raise HTTPException(status_code=422, detail=f"scope must be one of {sorted(SCOPES)}")
+    return await build_case_products(db, scope)
+
+
 @router.post("/cases", response_model=CaseCatalogueOut, status_code=201)
 async def create_case(body: CaseCatalogueCreate, db: AsyncSession = Depends(get_db)):
     now = datetime.utcnow().isoformat()

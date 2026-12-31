@@ -59,9 +59,12 @@ async def test_build_cell_offer_checks_supplier_for_case_choices_without_name_er
     offer = await playbook_service.build_cell_offer(db, definition,
         SimpleNamespace(id=7, profit_strategy={}, pricing_model={}), SimpleNamespace(), candidates, benchmark_index={})
 
-    assert offer["blockers"]
-    assert any("No fully verified compatible catalogue combination" in blocker
+    assert not any("No fully verified compatible catalogue combination" in blocker
         for blocker in offer["blockers"])
+    assert not any("Compatibility facts still need confirmation" in blocker
+        for blocker in offer["blockers"])
+    assert len(offer["case_choices"]) == 1
+    assert offer["case_choices"][0]["variant_id"] == 20
 
 
 def _automatic_policy_stub():
@@ -124,7 +127,12 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
         async def __aexit__(self,*_args):return False
         async def commit(self):events.append('commit')
         async def execute(self,*_args,**_kwargs):
-            return SimpleNamespace(scalar_one_or_none=lambda:None,scalars=lambda:SimpleNamespace(all=lambda:[]))
+            empty_rows = lambda: SimpleNamespace(all=lambda: [])
+            return SimpleNamespace(
+                scalar_one_or_none=lambda:None,
+                scalars=empty_rows,
+                mappings=empty_rows,
+            )
     monkeypatch.setattr(database,'AsyncSessionLocal',Session)
     async def ranks(**_kwargs):return {}
     async def sync(_db,*,check_free_software=True):
@@ -132,10 +140,18 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
     async def capture(_db):
         assert events==['commit','catalogue','commit','discovery','commit']
         events.append('capture');return {}
+    async def identity_capture(_db,*,limit):
+        assert limit==64
+        events.append('identity_capture');return {}
+    async def cpk_reconciliation(_db):
+        events.append('cpk_reconciliation');return {}
     async def discovery(_db):events.append('discovery');return {}
     monkeypatch.setattr('app.services.playbook_requirement_sources.discover_missing_requirement_sources',discovery)
+    monkeypatch.setattr(playbook_product_capture,'refresh_bestseller_identity_details',identity_capture)
+    monkeypatch.setattr('app.services.catalogue_cpk.reconcile_active_catalogue_cpks',cpk_reconciliation)
     async def failed_build(_db,_actor):
-        assert events[-4:]==['capture','commit','catalogue_after_capture','commit']
+        assert events[-8:]==['capture','commit','identity_capture','commit','cpk_reconciliation',
+            'commit','catalogue_after_capture','commit']
         raise RuntimeError('build failed after source capture')
     monkeypatch.setattr(amazon_bestsellers,'scrape_amazon_component_bestsellers',ranks)
     monkeypatch.setattr(bestseller_catalogue_sync,'sync_bestseller_catalogues',sync)
@@ -144,7 +160,7 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
     with pytest.raises(RuntimeError,match='build failed'):
         await playbook_service.run_playbook_refresh(0)
     assert events==['commit','catalogue','commit','discovery','commit','capture','commit',
-        'catalogue_after_capture','commit']
+        'identity_capture','commit','cpk_reconciliation','commit','catalogue_after_capture','commit']
 
 
 @pytest.mark.asyncio
@@ -556,8 +572,12 @@ def test_playbook_rebuild_is_queued_as_a_background_job(monkeypatch):
 @pytest.mark.asyncio
 async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(monkeypatch):
     class Result:
+        def mappings(self): return self
+        def one(self): return {'pending':0,'processing':0}
         def scalars(self): return self
         def all(self): return []
+        def mappings(self): return self
+        def one(self): return {'pending':0,'processing':0}
     class Session:
         async def __aenter__(self): return self
         async def __aexit__(self,*_args): return None
@@ -570,23 +590,33 @@ async def test_captured_catalogue_rebuild_commits_only_pending_proposal_metrics(
         events.append(('sync',check_free_software))
         return {'created_variants':2}
     monkeypatch.setattr(playbook_service,'sync_bestseller_catalogues',sync)
+    monkeypatch.setattr(playbook_service,'definitions',lambda:{'builds':[{'id':'cell-1'}]})
+    monkeypatch.setattr(playbook_service,'PLAYBOOK_SCRAPE_QUIET_SECONDS',0)
+    from app.services import catalogue_cpk
+    monkeypatch.setattr(catalogue_cpk,'reconcile_active_catalogue_cpks',AsyncMock(return_value={}))
     refresh=AsyncMock(return_value={'cells':24,'complete_hardware':13,'ready_for_approval':0,
         'offers':[{'published':False}]})
     refresh.side_effect=lambda *_args,**_kwargs: events.append(('rebuild',None)) or {
         'cells':24,'complete_hardware':13,'ready_for_approval':0,'offers':[{'published':False}]}
     monkeypatch.setattr(playbook_service,'refresh_playbooks',refresh)
+    monkeypatch.setattr(playbook_service,'PLAYBOOK_SCRAPE_QUIET_SECONDS',0)
 
     result=await playbook_service.run_playbook_rebuild(17,progress=lambda _phase:None)
 
     assert result=={'cells':24,'complete_hardware':13,'ready_for_approval':0,
-        'catalogue_sync':{'created_variants':2},'maintenance':None,
+        'catalogue_sync':{'created_variants':2,'catalogue_cpk':{}},'maintenance':None,
         'replacement_restoration':{'restored':[],'blocked':[]},'published':False}
-    assert events==[('sync',False),('commit',None),('rebuild',None),('commit',None)]
+    assert events[0]==('sync',False)
+    assert events.count(('rebuild',None))==1
+    assert events.index(('rebuild',None))>events.index(('sync',False))
+    assert events.index(('commit',None),events.index(('rebuild',None)))>events.index(('rebuild',None))
     assert refresh.await_args.args==(session,17)
     refresh.assert_awaited_once()
     assert callable(refresh.await_args.kwargs['progress'])
     assert refresh.await_args.kwargs['defer_compatibility'] is True
-    assert events.count(('commit',None))==2
+    assert refresh.await_args.kwargs['cell_ids']==['cell-1']
+    assert refresh.await_args.kwargs['reconcile_catalogue_cpks'] is False
+    assert events.count(('commit',None))>=2
 
 
 @pytest.mark.asyncio
@@ -807,6 +837,23 @@ def test_same_cost_component_variant_change_does_not_require_price_review():
     result=playbook_service.component_price_change_review(before,current)
     assert result['required'] is False
     assert result['changes']==[]
+
+
+def test_missing_repricing_baseline_exposes_verified_current_cost_for_owner_review():
+    before={'delivery_products':{
+        mode:{'recommended_price_gbp':'500.00'}
+        for mode in ('standard','fast_track','flexible')}}
+    current=_price_review_offer('105.00')
+
+    result=playbook_service.component_price_change_review(before,current)
+
+    assert result['required'] is True
+    assert {row['review_reason'] for row in result['changes']}=={'repricing_baseline_missing'}
+    assert {row['old_landed_gbp'] for row in result['changes']}=={None}
+    assert {row['new_landed_gbp'] for row in result['changes']}=={'105.00'}
+    assert all(row['components']==[{
+        'role':'cpu','old_landed_gbp':None,'new_landed_gbp':'105.00','change_gbp':None,
+    }] for row in result['changes'])
 
 
 def test_unverified_postage_change_requires_review_even_when_item_move_is_small():

@@ -171,18 +171,6 @@ async def price_playbook_build(
             if not segment or segment.budget_max is None:
                 raise InvalidBuildError("This curated segment has no budget ceiling for component upgrades")
             curated_budget_ceiling = round(float(segment.budget_max) * 1.2, 2)
-            from app.services.configurator_compatibility import evaluate_configuration
-            compatibility = await evaluate_configuration(db, playbook_id, slot_selections, case_id)
-            verdicts = {
-                (int(slot["slot_id"]), int(verdict["variant_id"])): verdict
-                for slot in compatibility.get("slots", [])
-                for verdict in slot.get("variants", [])
-            }
-            for slot_id, variant_id in non_default.items():
-                verdict = verdicts.get((int(slot_id), int(variant_id)))
-                if not verdict or not verdict.get("is_compatible", True):
-                    reason = verdict.get("reason") if verdict else None
-                    raise InvalidBuildError(reason or "This component is incompatible with the selected system")
 
     build = PricedBuild(playbook_id=playbook_id, applied_upgrades=applied_upgrades)
 

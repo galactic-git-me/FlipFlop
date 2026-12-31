@@ -1,6 +1,7 @@
 import importlib.util
 import io
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("dev_launcher", Path(__file__).resolve().parents[1] / "run_dev.py")
 launcher = importlib.util.module_from_spec(spec)
@@ -34,3 +35,12 @@ def test_initial_startup_keeps_all_output(capsys):
     startup = "INFO: Application startup complete.\n2026-10-15 [info     ] scheduler.started\n"
     launcher.relay_output(io.StringIO(startup), [], launcher.time.monotonic())
     assert capsys.readouterr().out == startup
+
+
+def test_api_socket_ready_reports_listener_state():
+    with patch.object(launcher.socket, "create_connection") as connect:
+        assert launcher.api_socket_ready("127.0.0.1", 4311)
+        connect.assert_called_once_with(("127.0.0.1", 4311), timeout=3.0)
+
+    with patch.object(launcher.socket, "create_connection", side_effect=OSError("refused")):
+        assert not launcher.api_socket_ready("127.0.0.1", 4311)

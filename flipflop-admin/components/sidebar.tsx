@@ -42,6 +42,7 @@ const PRIMARY_NAV_GROUPS = [
   { heading: "Stock & Catalogue", items: [
     { href: "/inventory", icon: Warehouse, label: "Inventory" },
     { href: "/catalogue", icon: Library, label: "Catalogue" },
+    { href: "/catalogue/cases", icon: Package, label: "Case Catalogue" },
   ] },
   { heading: "Build & Workshop", items: [
     { href: "/build-hub", icon: Package, label: "Build Queue" },

@@ -15,9 +15,10 @@ Maintain each segment's Fast Track, Standard, and Flexible options using fresh d
 - Ensure at least 15% contribution margin and obey the configured movement cap (10% default, 25% absolute maximum). The approved autonomous policy permits in-cap changes without routine owner approval. If safe policy cannot be met, fail closed and withdraw/hold the affected offer through existing policy mechanisms.
 
 ## Delivery pace
-- Fast Track: supplier estimate at most 2 working days; customer delivery is capped at 5 working days including the 1-day build and 2-day courier.
-- Standard: supplier estimate under 7 working days; customer delivery is capped at 9 working days including the 1-day build and 2-day courier.
-- Flexible: auction window up to 7 days, then cheapest eligible fallback; internal planning estimate is 7 auction + 7 supplier + 1 build + 2 courier = 17 days. Do not promise an exact delivery date unless the existing customer policy permits it.
+- Fast Track: require current listing-specific evidence of supplier arrival within 1 working day. Include the applicable workshop and courier time when checking the full customer promise; retailer-wide defaults or an unverified Prime claim do not qualify.
+- Standard: require current listing-specific evidence of supplier arrival within 5 working days. Include the applicable workshop and courier time when checking the full customer promise.
+- Flexible: no supplier-arrival ceiling and no promised delivery date. Keep internal arrival evidence and landed cost current, and show the actual reason when a required component has no eligible source.
+- A missing or unverifiable ETA disqualifies that source only from the affected capped pace. Do not invent an ETA, stock claim, price or promise. Reuse the canonical rules in `docs/product/catalogues-playbooks-and-fulfilment.md` if any instruction here conflicts.
 
 ## Workflow and audit
 - React to committed extension batches, demand batches, pricing events above 5%, and scheduled reconciliation. Deduplicate work by event and batch identity.

@@ -115,7 +115,8 @@ async def _search_amazon_term(
                         seen.add(key);
 
                         let price = 0;
-                        if (priceW) {
+                        const symbol = item.querySelector('.a-price-symbol')?.textContent.trim();
+                        if (priceW && (!symbol || symbol === '£')) {
                             const whole = priceW.textContent.replace(/[^0-9]/g, '');
                             const frac  = priceF ? priceF.textContent.replace(/[^0-9]/g, '').padEnd(2,'0') : '00';
                             price = parseFloat(whole + '.' + frac.slice(0,2));

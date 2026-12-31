@@ -22,6 +22,7 @@ Fallback chain in resale_scraper.py:
   4. Static CPU-table estimate (last resort)
 """
 
+from app.services.price_text import parse_gbp
 import re
 import asyncio
 import httpx
@@ -167,10 +168,9 @@ async def _fetch_median(
             # Skip ranges ("£50 to £80")
             if re.search(r"\bto\b|–|—", text, re.I):
                 continue
-            m = re.search(r"[\d,]+\.?\d*", text.replace(",", ""))
-            if not m:
+            p = parse_gbp(text)
+            if not p:
                 continue
-            p = float(m.group(0))
             if min_price <= p <= max_price:
                 prices.append(p)
 

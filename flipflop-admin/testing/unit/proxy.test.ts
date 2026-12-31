@@ -106,6 +106,33 @@ describe("admin session proxy", () => {
     expect(response.headers.get("x-middleware-request-authorization")).toBe("Bearer valid-token");
   });
 
+  it.each(["localhost", "127.0.0.1"])("allows local writes from %s when PUBLIC_HOST differs", async hostname => {
+    vi.stubEnv("PUBLIC_HOST", "http://localhost:3000");
+    vi.stubEnv("NODE_ENV", "development");
+    verifyAdminToken.mockResolvedValue({ adminId: 7 });
+    const request = new NextRequest(`http://${hostname}:3000/api/assets-3d`, {
+      method: "POST",
+      headers: { cookie: "admin_session=valid-token", origin: `http://${hostname}:3000` },
+    });
+
+    const response = await proxy(request);
+
+    expect(response.headers.get("x-middleware-request-authorization")).toBe("Bearer valid-token");
+  });
+
+  it("does not accept a different loopback host or a loopback origin in production", async () => {
+    vi.stubEnv("PUBLIC_HOST", "http://localhost:3000");
+    verifyAdminToken.mockResolvedValue({ adminId: 7 });
+    const request = new NextRequest("http://127.0.0.1:3000/api/assets-3d", {
+      method: "POST",
+      headers: { cookie: "admin_session=valid-token", origin: "http://localhost:3000" },
+    });
+
+    expect((await proxy(request)).status).toBe(403);
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await proxy(request)).status).toBe(403);
+  });
+
   it("allows writes from the configured public origin behind an internal proxy", async () => {
     vi.stubEnv("PUBLIC_HOST", "admin.theflipflop.shop");
     verifyAdminToken.mockResolvedValue({ adminId: 7 });

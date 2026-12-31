@@ -104,7 +104,9 @@ class DatedArrivalTests(unittest.TestCase):
         })
         eligibility = component_delivery_eligibility({"source_observation": source}, policy)
         self.assertTrue(eligibility["standard"])
-        self.assertFalse(eligibility["fast_track"])
+        # A 2 working-day arrival fits the Fast Track supplier window (4-day
+        # total less 1 build day and 1 courier day).
+        self.assertTrue(eligibility["fast_track"])
 
     @patch("app.services.playbook_product_capture.datetime", FixedClock)
     def test_unavailable_offer_has_no_dated_arrival_promise(self):

@@ -101,9 +101,11 @@ async def evaluate_studio(body: StudioSelection, db: AsyncSession = Depends(get_
         if verdict and not verdict['is_compatible']:
             checks.append(dict(code=verdict.get('rule_code') or 'COMPATIBILITY', severity='error', message=verdict['reason'], affected=[slot['slot_type']]))
     price = None
+    availability_error = False
     try:
         price = asdict(await price_playbook_build(db, body.playbook_id, body.selections, body.case_id, build_mode=body.build_mode, curated_build_id=body.curated_build_id, upgrade_candidate_indexes=body.upgrade_candidate_indexes))
     except InvalidBuildError as exc:
+        availability_error = True
         checks.append(dict(code='AVAILABILITY', severity='error', message=str(exc), affected=[]))
     recommendations = []
     selected_gpu = any(
@@ -124,7 +126,7 @@ async def evaluate_studio(body: StudioSelection, db: AsyncSession = Depends(get_
         })
     return dict(checks=checks, recommendations=recommendations, gpu_required=gpu_required,
                 price=price, verdicts=legacy['slots'],
-                can_checkout=price is not None and not any(c['severity'] in ('error', 'unknown') for c in checks))
+                can_checkout=price is not None and not missing and not availability_error)
 
 
 @router.post('/performance')

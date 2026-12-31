@@ -3,18 +3,20 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
+import { hasModelFile } from "@/lib/model-file";
+
 type Product = {
   media_scope?: string; product_count?: number;
   variant_id: number; variant_ids: number[]; title: string; category: string; listing_image_urls: string[];
   automatic_media_preparation_enabled?: boolean;
   main_photo_approved?: boolean;
-  asset: { id: number; status: string; glb_ref?: string | null; is_active: boolean; review_batch_id?: string | null } | null;
+  asset: { id: number; status: string; glb_ref?: string | null; model_file_available?: boolean; is_active: boolean; review_batch_id?: string | null } | null;
   asset_media_review?: { generation?: { status?: string; progress?: number; error?: string | null }; media_preparation?: { error?: string | null } } | null;
 };
 type State = "models" | "generating" | "missing" | "attention";
 const running = new Set(["QUEUED", "PREPARING", "STARTING", "RESUMING", "SUBMITTED", "PENDING", "IN_PROGRESS", "PUBLISHING"]);
 function stateOf(product: Product): State {
-  if (product.asset?.glb_ref && product.asset.status !== "rejected") return "models";
+  if (hasModelFile(product.asset)) return "models";
   const generation = product.asset_media_review?.generation;
   if (running.has(generation?.status || "")) return "generating";
   if (product.asset || generation?.error || product.asset_media_review?.media_preparation?.error || generation?.status === "TIMED_OUT" || generation?.status === "FAILED" || generation?.status === "CANCELED" || generation?.status?.startsWith("SUBMIT_") || !product.listing_image_urls.length) return "attention";

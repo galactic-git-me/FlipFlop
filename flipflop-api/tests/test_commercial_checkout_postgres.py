@@ -173,20 +173,24 @@ class CommercialPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("supplier_offer_ids",str(quote))
         self.assertLess(Decimal(quote["modes"]["flexible"]["price_gbp"]), Decimal(quote["modes"]["standard"]["price_gbp"]))
 
-    async def test_quote_creation_requires_reviewed_fit_and_integrated_graphics(self):
+    async def test_quote_creation_allows_unreviewed_fit_when_selections_are_complete(self):
         cpu = self.listings["cpu"]
         original = deepcopy(cpu.raw_specs)
         cpu.raw_specs = {**original, "configurator": {**original["configurator"], "reviewed": False}}
         await self.db.flush()
-        with self.assertRaises(HTTPException) as unreviewed:
-            await create_checkout_quote(self.db, self.config)
-        self.assertEqual(unreviewed.exception.status_code, 409)
+        quote = await create_checkout_quote(self.db, self.config)
+        self.assertTrue(all(mode["offerable"] for mode in quote["modes"].values()))
 
         cpu.raw_specs = {**original, "configurator": {**original["configurator"], "integrated_graphics": False}}
         await self.db.flush()
-        with self.assertRaises(HTTPException) as no_graphics:
+        quote_no_igpu = await create_checkout_quote(self.db, self.config)
+        self.assertTrue(all(mode["offerable"] for mode in quote_no_igpu["modes"].values()))
+
+        self.case.status = "hidden"
+        await self.db.flush()
+        with self.assertRaises(HTTPException) as missing:
             await create_checkout_quote(self.db, self.config)
-        self.assertEqual(no_graphics.exception.status_code, 409)
+        self.assertEqual(missing.exception.status_code, 409)
 
     async def test_acceptance_is_frozen_and_retries_reuse_one_hold(self):
         quote = await create_checkout_quote(self.db,self.config)

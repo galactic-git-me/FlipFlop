@@ -373,7 +373,11 @@ async def _vendor_breakdown_from_db(db, search_id_run_ids: list[tuple[str, set[s
     return breakdown
 
 
-async def snapshot(db, environment: str = "DEV") -> dict:
+async def snapshot(
+    db,
+    environment: str = "DEV",
+    search_ids: set[str] | None = None,
+) -> dict:
     """Everything the dashboard's "Current Scan Run" panel needs in one call.
     Takes a DB session to look up which CPK-assigned listings now have a
     settled market price and classification — that can only be answered by the DB.
@@ -399,6 +403,7 @@ async def snapshot(db, environment: str = "DEV") -> dict:
         (
             state for state in _active.values()
             if any(str(run_id).lower().startswith(run_id_prefix) for run_id in state.search_run_ids)
+            and (search_ids is None or state.search_id in search_ids)
         ),
         key=lambda s: s.started_at,
     )

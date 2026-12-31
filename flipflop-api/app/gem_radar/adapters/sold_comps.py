@@ -10,6 +10,7 @@ in the priority chain (BIN), never fabricating results.
 """
 from __future__ import annotations
 
+from app.services.price_text import parse_gbp
 import re
 import os
 import json
@@ -266,9 +267,7 @@ class LiveSoldCompsAdapter(SoldCompsAdapter):
 
     @staticmethod
     def _parse_price(text: str) -> float:
-        """Extract numeric price from text like '£1,234.56'."""
-        match = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
-        return float(match.group(0)) if match else 0.0
+        return parse_gbp(text)
 
 
 class PlaywrightSoldCompsAdapter(SoldCompsAdapter):

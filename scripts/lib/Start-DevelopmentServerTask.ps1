@@ -22,6 +22,8 @@ function Start-DevelopmentServerTask {
         $taskScript, $repositoryRoot, $storefrontRepository, $AdminPort, $StorefrontPort
     $legacyArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository "C:\CodexWorktrees\FlipFlopRelease\FlipFlop.shop-dev-branch-runtime"' -f `
         $taskScript, $repositoryRoot
+    $legacyArgumentPrefix = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -RepositoryRoot "{1}" -StorefrontRepository ' -f `
+        $taskScript, $repositoryRoot
     $action = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $runtimePath
     $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) `
         -LogonType Interactive -RunLevel Limited
@@ -42,7 +44,11 @@ function Start-DevelopmentServerTask {
         $expectedUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         # Correct the one known previous DEV task action only after validating
         # its executable, exact script, repo root and user. Other drift is kept intact.
-        $sameIdentity = $actualAction.Execute -ceq $powerShell -and
+        # The runner's $PSHOME can be the Windows Store alias folder while the registered task
+        # uses the Program Files install of the same pwsh.exe, so compare the file name and that it exists.
+        $sameExecutable = ([System.IO.Path]::GetFileName($actualAction.Execute) -ceq 'pwsh.exe') -and
+            (Test-Path -LiteralPath $actualAction.Execute -PathType Leaf)
+        $sameIdentity = $sameExecutable -and
             $actualAction.WorkingDirectory -ceq $runtimePath -and
             $actualUserSid -ceq $expectedUserSid -and
             [string]$existing.Principal.LogonType -ceq 'Interactive' -and
@@ -51,7 +57,10 @@ function Start-DevelopmentServerTask {
             throw "Scheduled task '$taskName' exists with a different action or user; refusing to overwrite it."
         }
         if ($actualAction.Arguments -cne $arguments) {
-            if ($actualAction.Arguments -cne $legacyArguments) {
+            $knownLegacyArguments = $actualAction.Arguments -ceq $legacyArguments
+            $sameVerifiedTaskCommand = $actualAction.Arguments.StartsWith($legacyArgumentPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+                $actualAction.Arguments -notmatch '[\r\n]'
+            if (-not ($knownLegacyArguments -or $sameVerifiedTaskCommand)) {
                 throw "Scheduled task '$taskName' has unexpected arguments; refusing to overwrite it."
             }
             Set-ScheduledTask -TaskName $taskName -Action $action | Out-Null

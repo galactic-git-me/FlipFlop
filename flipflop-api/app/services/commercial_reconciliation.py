@@ -50,10 +50,13 @@ async def reconcile_commercial(db, actor_id=0, trigger='scheduled'):
         ))).scalars().all()
         imported, reused, blocked = 0, 0, []
         for previous in latest_listing_observations(candidates):
-            # Exact persisted URL only; ambiguous duplicate links require review.
-            listings = (await db.execute(select(Listing).where(Listing.url == previous.evidence_ref).limit(2))).scalars().all()
-            if len(listings) != 1:
-                blocked.append({'part_key':previous.part_key,'reason':'Exact catalogue link missing or ambiguous'})
+            # Exact persisted URL only. Duplicate listing rows for one URL are the
+            # same product page, so refresh from the most recently seen one
+            # instead of leaving the reviewed price to go stale indefinitely.
+            listings = (await db.execute(select(Listing).where(Listing.url == previous.evidence_ref)
+                .order_by(Listing.last_seen_at.desc(), Listing.id.desc()).limit(1))).scalars().all()
+            if not listings:
+                blocked.append({'part_key':previous.part_key,'reason':'Exact catalogue link missing'})
                 continue
             source = await source_preview(db, listings[0])
             try:

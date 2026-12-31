@@ -1,4 +1,5 @@
 """Pure same-specification delivery economics. No purchasing or provider effects."""
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -105,7 +106,7 @@ def quote_delivery_modes(
                           and part.offer.condition == policy.condition
                           and part.offer.supplier_confidence.is_finite()
                           and Decimal(0) <= part.offer.supplier_confidence <= Decimal(1)
-                          and _aware_recent(part.offer.observed_at, now, timedelta(hours=24))
+                          and _aware_recent(part.offer.observed_at, now, EVIDENCE_FRESHNESS)
                           and all(value.is_finite() and value >= 0 for value in (
                               part.offer.item_gbp, part.offer.delivery_gbp,
                               part.offer.fees_gbp, part.offer.risk_gbp))]
@@ -164,7 +165,7 @@ def quote_delivery_modes(
             now + timedelta(minutes=15),
             *([datetime.fromisoformat(market.observed_at.replace("Z", "+00:00")) + timedelta(days=30)] if market else []),
             *(datetime.fromisoformat(part.offer.observed_at.replace("Z", "+00:00"))
-              + timedelta(hours=24) for part in selected),
+              + EVIDENCE_FRESHNESS for part in selected),
         ]
         if capacity is not None:
             expiry_candidates.append(
