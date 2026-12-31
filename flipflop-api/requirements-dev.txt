@@ -39,6 +39,10 @@ playwright
 python-jose
 redis
 reportlab
+rapidfuzz
+email-validator
+bcrypt
+patchright
 
 # Payment Processing
 stripe

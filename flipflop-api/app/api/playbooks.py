@@ -102,11 +102,11 @@ async def get_active_keywords(db: AsyncSession = Depends(get_db)):
     return sorted(keywords)
 
 
-@router.get("/proposals", response_model=list[ProposalOut])
-async def list_proposals(
-    status: Optional[str] = Query(None, description="pending|approved|rejected"),
-    db: AsyncSession = Depends(get_db),
+async def _list_proposals_impl(
+    status: Optional[str] = None,
+    db: AsyncSession = None,
 ):
+    """Shared implementation for listing proposals (public read-only)."""
     q = (
         select(PlaybookProposal)
         .options(selectinload(PlaybookProposal.playbook))
@@ -127,6 +127,14 @@ async def list_proposals(
             d.playbook_name = (p.proposed_data or {}).get("name")
         out.append(d)
     return out
+
+
+@router.get("/proposals", response_model=list[ProposalOut])
+async def list_proposals(
+    status: Optional[str] = Query(None, description="pending|approved|rejected"),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _list_proposals_impl(status, db)
 
 
 @router.get("/experiments/summary")

@@ -1,0 +1,10 @@
+version: '3.9'
+
+services:
+  storefront:
+    deploy:
+      replicas: 0
+
+  admin:
+    deploy:
+      replicas: 0
