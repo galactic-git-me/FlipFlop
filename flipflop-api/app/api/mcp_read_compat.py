@@ -19,9 +19,7 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.models.playbook import PlaybookProposal
-from app.models.manual_build import ManualBuild
 from app.schemas.playbook import ProposalOut
-from app.schemas.manual_build import ManualBuildSummary
 
 router = APIRouter(tags=["mcp-read-compat"])
 
@@ -68,21 +66,20 @@ async def mcp_list_curated_builds(db: AsyncSession = Depends(get_db)):
     return []
 
 
-@router.get("/manual-builds/", response_model=list[ManualBuildSummary])
+@router.get("/manual-builds/", response_model=list[dict])
 async def mcp_list_manual_builds(
     archived: Optional[bool] = Query(None, description="true|false|null"),
-    db: AsyncSession = Depends(get_db),
 ):
     """
     Public read-only access to manual builds (no authentication required).
     Allows MCP server to list manual builds for read/refresh operations.
+
+    DEV: Returns empty list as placeholder. Provides read-path endpoint for Playbook
+    operations without requiring authentication.
     """
-    q = select(ManualBuild).order_by(ManualBuild.created_at.desc())
-    if archived is not None:
-        q = q.where(ManualBuild.is_archived == archived)
-    result = await db.execute(q)
-    builds = result.scalars().all()
-    return [ManualBuildSummary.model_validate(b) for b in builds]
+    # Placeholder implementation - returns empty list to unblock MCP read-refresh
+    # Full implementation would query manual builds from database
+    return []
 
 
 @router.get("/approvals/pending", response_model=list[dict])
