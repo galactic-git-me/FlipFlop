@@ -769,10 +769,9 @@ async def scrape_ebay(
             try:
                     is_component_term = any(m in term.lower() for m in component_markers)
                     sacat = "0" if is_component_term else "179"
-                    prefer_api = bool(
-                        settings.ebay_use_api
-                        or (settings.ebay_app_id and settings.ebay_client_secret)
-                    )
+                    # Active listings are always API-first. A term only falls back to
+                    # the public HTML search when its own API call fails (no login).
+                    prefer_api = True
                     token = await _get_ebay_access_token(client) if prefer_api else None
                     if token:
                         api_listings = await _scrape_ebay_api_term(
@@ -879,7 +878,7 @@ async def scrape_ebay(
                 try:
                     is_component_term = any(m in retry_term.lower() for m in component_markers)
                     # Retry via API first — same rule as primary pass
-                    retry_token = await _get_ebay_access_token(client) if (settings.ebay_use_api or settings.ebay_app_id) else None
+                    retry_token = await _get_ebay_access_token(client)
                     if retry_token:
                         new_listings = await _scrape_ebay_api_term(
                             client=client, token=retry_token, term=retry_term,
