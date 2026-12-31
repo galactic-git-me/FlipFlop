@@ -312,6 +312,18 @@ class TestOrdersEndpoints:
 class TestPaymentsEndpoints:
     """Test payment API endpoints."""
 
+    @pytest.fixture(autouse=True)
+    def stripe_test_keys(self, monkeypatch):
+        # APP_ENV=test skips .env files, and payment_service captures settings at
+        # import time, so patch its module-level settings with dummy Stripe keys.
+        from app.services import payment_service as payment_module
+
+        dummy_settings = payment_module.settings.model_copy(update={
+            "stripe_secret_key": "sk_test_dummy_for_unit_tests",
+            "stripe_webhook_secret": "whsec_test_dummy_for_unit_tests",
+        })
+        monkeypatch.setattr(payment_module, "settings", dummy_settings)
+
     @patch("app.services.payment_service.stripe.PaymentIntent.create")
     def test_create_payment_intent_response_schema(self, mock_stripe, client):
         """Test payment intent creation response schema."""
