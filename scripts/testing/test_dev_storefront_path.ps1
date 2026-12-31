@@ -27,7 +27,22 @@ try {
         throw "Sibling storefront fallback changed: $actualDefault"
     }
 
-    Write-Output 'PASS: DEV storefront resolver selects its configured checkout and preserves the sibling default.'
+    # A junction must resolve to its real target: Next.js joins its paths onto
+    # the cwd, so a junction path produced C:\...\FlipFlop.shop\D:\... 500s.
+    $realStorefront = Join-Path $testRoot 'real\FlipFlop.shop'
+    $junctionStorefront = Join-Path $testRoot 'junction\FlipFlop.shop'
+    New-Item -ItemType Directory -Path $realStorefront, (Split-Path -Parent $junctionStorefront) -Force | Out-Null
+    New-Item -ItemType Junction -Path $junctionStorefront -Target $realStorefront | Out-Null
+    [Environment]::SetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO', $junctionStorefront)
+    $actualJunction = Resolve-DevStorefrontPath -RepositoryRoot $repository
+    if ($actualJunction -ine (Resolve-Path $realStorefront).Path) {
+        throw "Junctioned storefront did not resolve to its real target: $actualJunction"
+    }
+    if ($actualJunction -match '\\\?\?\\|^\\\\\?\\') {
+        throw "Resolved storefront path kept a reparse-point prefix: $actualJunction"
+    }
+
+    Write-Output 'PASS: DEV storefront resolver selects its configured checkout, preserves the sibling default and resolves junctions to their target.'
 } finally {
     [Environment]::SetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO', $originalOverride)
     if (Test-Path -LiteralPath $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
