@@ -13,8 +13,8 @@ Completion criterion: the relevant router has been read and only the files it po
 ## FlipFlop Git, one-task-branch workflow, and DEV delivery
 
 - The canonical FlipFlop checkout is `C:\Users\mclar\CODING\FlipFlop`.
-- Use GitHub for source control and PRs. Keep `main` as the only long-lived code branch, with exactly one active task branch and one open task PR at a time. Merge or close the current task PR before creating another task branch. Existing release/promotion PRs continue through their guarded workflow.
-- Before creating a task branch, refresh GitHub state and confirm there is no open task PR. Branch from current `main` using `fix/<short-purpose>` or `feat/<short-purpose>`. If a task is already open, continue on that branch; do not make a parallel branch or worktree.
+- Use GitHub for source control and PRs. Keep `main` as the only long-lived code branch. Use one branch and one PR per task. Existing release/promotion PRs continue through their guarded workflow.
+- Refresh GitHub state before creating a task branch. Continue an existing task on its branch. For a new task, branch from current `main` using `fix/<short-purpose>` or `feat/<short-purpose>`.
 - Use this canonical checkout and one DEV server pair for routine work. Do not create a worktree or second server checkout unless isolation is needed to preserve active work. Stop DEV servers before switching branches, then restart them from this checkout.
 - Preserve existing edits and commit only files for the current task. Never sweep unrelated working-tree files into a PR. Push the task branch and open/update its single PR targeting `main`; require checks and never bypass protected branch rules.
 - After merge, verify the exact merged SHA passed DEV deployment. Return the canonical checkout to `main` before starting the next task. Remove an exceptional task worktree only after confirming it is clean.
