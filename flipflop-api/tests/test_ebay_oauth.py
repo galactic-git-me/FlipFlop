@@ -18,6 +18,17 @@ from app.services import ebay_oauth
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 
+@pytest.fixture(autouse=True)
+def token_encryption_key(monkeypatch):
+    # APP_ENV=test skips .env files, so the token cipher needs an explicit test key.
+    from app.config import get_settings
+
+    monkeypatch.setenv("EBAY_TOKEN_ENCRYPTION_KEY", "test-only-ebay-token-encryption-key")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 async def db_session():
     engine = create_async_engine(
