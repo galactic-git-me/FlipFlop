@@ -12,6 +12,9 @@ from app.services import admin_auth_service
 
 LOOPBACK = ("127.0.0.1", 50000)
 REMOTE = ("203.0.113.7", 50000)
+LOCAL_KEY = "synthetic-unit-test-key"
+LOCAL_HEADERS = {"X-FlipFlop-Local-Admin": LOCAL_KEY}
+LOCAL_API = "http://127.0.0.1:4311"
 
 
 class _Result:
@@ -42,10 +45,10 @@ class _FakeDb:
 ADMIN = SimpleNamespace(id=7, email="admin@example.com", name="Dev Admin", role="admin", is_active=True, last_login=None, updated_at=None)
 
 
-def _settings(app_env="dev", loopback_flag=True):
+def _settings(app_env="dev"):
     return SimpleNamespace(
         app_env=app_env,
-        dev_loopback_admin_auth=loopback_flag,
+        dev_loopback_admin_auth=False,
         admin_jwt_secret="x" * 40,
         secret_key="y" * 40,
         jwt_algorithm="HS256",
@@ -54,7 +57,11 @@ def _settings(app_env="dev", loopback_flag=True):
 
 @pytest.fixture
 def make_client(monkeypatch):
-    def _make(settings, admin=ADMIN, client_addr=LOOPBACK):
+    def _make(settings, admin=ADMIN, client_addr=LOOPBACK, listener=LOCAL_API, key=LOCAL_KEY):
+        if key is None:
+            monkeypatch.delenv("FLIPFLOP_LOCAL_ADMIN_KEY", raising=False)
+        else:
+            monkeypatch.setenv("FLIPFLOP_LOCAL_ADMIN_KEY", key)
         monkeypatch.setattr(admin_auth, "get_settings", lambda: settings)
         monkeypatch.setattr(admin_auth_service, "settings", settings)
         app = FastAPI()
@@ -65,7 +72,7 @@ def make_client(monkeypatch):
 
         app.dependency_overrides[get_db] = _db
         transport = httpx.ASGITransport(app=app, client=client_addr)
-        return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+        return httpx.AsyncClient(transport=transport, base_url=listener)
 
     return _make
 
@@ -73,7 +80,7 @@ def make_client(monkeypatch):
 @pytest.mark.asyncio
 async def test_dev_login_issues_token_accepted_by_me_endpoint(make_client):
     async with make_client(_settings()) as client:
-        res = await client.post("/api/admin/auth/dev-login", json={"email": "Admin@example.com"})
+        res = await client.post("/api/admin/auth/dev-login", json={"email": "Admin@example.com"}, headers=LOCAL_HEADERS)
         assert res.status_code == 200
         token = res.json()["access_token"]
         assert token.count(".") == 2  # real JWT, not a placeholder
@@ -86,26 +93,41 @@ async def test_dev_login_issues_token_accepted_by_me_endpoint(make_client):
 @pytest.mark.asyncio
 async def test_dev_login_refused_from_non_loopback(make_client):
     async with make_client(_settings(), client_addr=REMOTE) as client:
-        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email})
+        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email}, headers=LOCAL_HEADERS)
         assert res.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_dev_login_refused_outside_dev_env(make_client):
     async with make_client(_settings(app_env="production")) as client:
-        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email})
+        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email}, headers=LOCAL_HEADERS)
         assert res.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_dev_login_refused_when_flag_off(make_client):
-    async with make_client(_settings(loopback_flag=False)) as client:
-        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email})
+async def test_dev_login_refused_without_launcher_key(make_client):
+    async with make_client(_settings(), key=None) as client:
+        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email}, headers=LOCAL_HEADERS)
         assert res.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_dev_login_unknown_email_is_401(make_client):
     async with make_client(_settings(), admin=None) as client:
-        res = await client.post("/api/admin/auth/dev-login", json={"email": "nobody@example.com"})
+        res = await client.post("/api/admin/auth/dev-login", json={"email": "nobody@example.com"}, headers=LOCAL_HEADERS)
         assert res.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, {"X-FlipFlop-Local-Admin": "wrong"}])
+async def test_dev_login_refused_without_matching_launcher_key(make_client, headers):
+    async with make_client(_settings()) as client:
+        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email}, headers=headers)
+        assert res.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_dev_login_refused_on_other_listener(make_client):
+    async with make_client(_settings(), listener="http://127.0.0.1:8000") as client:
+        res = await client.post("/api/admin/auth/dev-login", json={"email": ADMIN.email}, headers=LOCAL_HEADERS)
+        assert res.status_code == 404

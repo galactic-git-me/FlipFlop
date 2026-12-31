@@ -1,3 +1,6 @@
+import os
+from hmac import compare_digest
+
 import structlog
 from fastapi import APIRouter, HTTPException, Depends, Header, Request
 from pydantic import BaseModel, EmailStr
@@ -67,8 +70,7 @@ async def admin_login_endpoint(
     return AdminTokenResponse(access_token=access_token)
 
 
-LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
-DEV_APP_ENVS = {"dev", "development", "test", "testing"}
+DEV_APP_ENVS = {"dev", "development"}
 
 
 class AdminDevLoginRequest(BaseModel):
@@ -81,19 +83,20 @@ async def admin_dev_login_endpoint(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> AdminTokenResponse:
-    """Dev-only, loopback-only login that issues a real admin JWT without a password.
-
-    Refuses unless the socket is loopback, APP_ENV is a dev environment and
-    DEV_LOOPBACK_ADMIN_AUTH is on. Returns 404 otherwise so the route is not
-    discoverable in other environments.
-    """
+    """Issue a session from the loopback-only DEV launcher."""
     settings = get_settings()
     client_host = request.client.host if request.client else None
+    listener = request.scope.get("server")
+    expected_key = os.environ.get("FLIPFLOP_LOCAL_ADMIN_KEY", "")
+    supplied_key = request.headers.get("x-flipflop-local-admin", "")
     app_env = str(settings.app_env or "").strip().casefold()
     if not (
-        client_host in LOOPBACK_HOSTS
+        client_host == "127.0.0.1"
+        and listener == ("127.0.0.1", 4311)
         and app_env in DEV_APP_ENVS
-        and settings.dev_loopback_admin_auth
+        and expected_key
+        and supplied_key.isascii()
+        and compare_digest(supplied_key, expected_key)
     ):
         raise HTTPException(status_code=404, detail="Not Found")
 
