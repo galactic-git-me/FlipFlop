@@ -3,23 +3,35 @@ import { ADMIN_SESSION_COOKIE } from "@/lib/admin-session";
 
 const backendUrl = process.env.BACKEND_URL ?? "http://localhost:4311";
 
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1"]);
+
 /** Proxies to the real backend login (flipflop-api /api/admin/auth/login) and, on
  * success, stores the returned JWT as an httpOnly cookie on this app's own origin —
  * a browser can't set httpOnly cookies itself, so this route does it server-side. */
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
-  if (!body?.email || !body?.password) {
+  const isLoopback = LOOPBACK_HOSTNAMES.has(request.nextUrl.hostname);
+
+  // Dev-only passwordless sign-in: email only, from loopback, against the
+  // backend's dev-login route (which re-checks loopback, APP_ENV and the flag).
+  const passwordless = isLoopback && Boolean(body?.email) && !body?.password;
+  if (!passwordless && (!body?.email || !body?.password)) {
     return NextResponse.json({ error: "Email and password are required" }, { status: 400 });
   }
 
   let backendResponse: Response;
   try {
-    backendResponse = await fetch(`${backendUrl}/api/admin/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: body.email, password: body.password }),
-      cache: "no-store",
-    });
+    backendResponse = await fetch(
+      `${backendUrl}/api/admin/auth/${passwordless ? "dev-login" : "login"}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          passwordless ? { email: body.email } : { email: body.email, password: body.password },
+        ),
+        cache: "no-store",
+      },
+    );
   } catch (error) {
     console.error("Admin login backend request failed", error);
     return NextResponse.json(
