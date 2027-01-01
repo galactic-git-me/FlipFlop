@@ -3,6 +3,7 @@ import { ADMIN_SESSION_COOKIE, verifyAdminToken } from "@/lib/admin-session";
 import {
   DEV_AUTOLOGIN_COOKIE_OPTIONS,
   isDevAutologinRequest,
+  isDevTailscaleAutologinRequest,
   mintDevAdminToken,
   safeNextPath,
 } from "@/lib/dev-autologin";
@@ -52,8 +53,9 @@ export async function proxy(request: NextRequest) {
   let session = token ? await verifyAdminToken(token) : null;
 
   // Development convenience: a server opened directly as localhost, with the
-  // explicit ADMIN_DEV_AUTOLOGIN opt-in, signs itself in. See lib/dev-autologin.ts.
-  const devAutologin = isDevAutologinRequest(request);
+  // explicit ADMIN_DEV_AUTOLOGIN opt-in, signs itself in. Also a tailnet device
+  // reaching it through `tailscale serve` as an allowlisted login. See lib/dev-autologin.ts.
+  const devAutologin = isDevAutologinRequest(request) || isDevTailscaleAutologinRequest(request);
   let devToken: string | null = null;
   if (devAutologin && !session) {
     devToken = await mintDevAdminToken();

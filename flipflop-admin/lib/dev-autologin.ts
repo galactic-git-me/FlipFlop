@@ -56,6 +56,26 @@ export function isDevAutologinRequest(request: NextRequest): boolean {
   return forwardingLooksLocal(request.headers, host);
 }
 
+const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
+
+/** Tailnet logins (comma-separated, ADMIN_DEV_TAILSCALE_LOGINS) allowed to sign
+ * straight into the dev admin. Empty unless explicitly set. */
+export function devTailscaleLogins(): Set<string> {
+  const raw = process.env.ADMIN_DEV_TAILSCALE_LOGINS ?? "";
+  return new Set(raw.split(",").map(login => login.trim().toLowerCase()).filter(Boolean));
+}
+
+/** True only for a dev server that `tailscale serve` forwards to, for a tailnet
+ * login on the allowlist. `tailscale serve` sets Tailscale-User-Login from the
+ * verified tailnet identity. The dev server binds 127.0.0.1 only, so only serve
+ * (or a process already on this machine) can reach it. Never true in production. */
+export function isDevTailscaleAutologinRequest(request: NextRequest): boolean {
+  if (devAutologinAdminId() === null) return false;
+  const login = request.headers.get(TAILSCALE_LOGIN_HEADER)?.trim().toLowerCase();
+  if (!login) return false;
+  return devTailscaleLogins().has(login);
+}
+
 export const DEV_AUTOLOGIN_COOKIE_OPTIONS = {
   httpOnly: true,
   secure: false,
