@@ -8,6 +8,7 @@ from app.models.commerce_evidence import PriceQuoteSnapshot
 from app.models.catalogue import CatalogueVariant
 from app.models.listing import Listing
 from app.services.curated_build_policy import definitions
+from app.services.playbook_service import required_parts
 from app.services.commercial_quote_evidence import definition_hash
 from app.services.playbook_book_evidence import distribution_evidence, build_market_evidence
 
@@ -176,7 +177,8 @@ def compact_book_page(cells, total, offset, limit, observed_at):
     """Keep export identity/provenance while omitting large optional evidence."""
     compact_cells = []
     for cell in cells:
-        expected_roles = sorted((cell.get('definition') or {}).get('components', {}))
+        definition = cell.get('definition') or {}
+        expected_roles = sorted(required_parts(definition)) if definition.get('components') else []
         source_offer = cell.get('offer') or cell.get('approved_offer') or {}
         present_roles = {part.get('role') for part in source_offer.get('components', []) if part.get('role')}
         compact_cells.append({key: cell.get(key) for key in (

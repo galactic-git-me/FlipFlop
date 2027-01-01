@@ -117,3 +117,46 @@ class PlaybookBookRoutePaginationTests(IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as raised:
             await book(history_limit=3, limit=None, offset=5, db=object())
         self.assertEqual(raised.exception.status_code, 422)
+
+
+class PlaybookBookExpectedRolesTests(TestCase):
+    def _page(self, definition, offer_roles):
+        cell = {
+            'cell_id': 'FF-TEST-ROLES', 'playbook_id': 1, 'segment_id': 1,
+            'definition': definition,
+            'offer': {'components': [{'role': role} for role in offer_roles]},
+        }
+        return compact_book_page([cell], total=1, offset=0, limit=10, observed_at='2026-12-29T00:00:00+00:00')['cells'][0]
+
+    def test_integrated_graphics_does_not_expect_discrete_gpu(self):
+        definition = {'components': {'cpu': 'Ryzen 7 8700G', 'motherboard': 'B650', 'ram': '32GB', 'gpu': 'Integrated Radeon 780M',
+                                     'storage': '1TB NVMe', 'psu': '650W', 'cooling': 'Air', 'case': 'ARGB', 'os': 'Windows 11 Pro'}}
+        cell = self._page(definition, ['cpu', 'motherboard', 'ram', 'storage', 'psu', 'cooling', 'case', 'os'])
+        self.assertNotIn('gpu', cell['expected_roles'])
+        self.assertEqual(cell['missing_roles'], [])
+
+    def test_discrete_gpu_missing_is_reported(self):
+        definition = {'components': {'cpu': 'x', 'motherboard': 'x', 'ram': 'x', 'gpu': 'RTX 4060', 'storage': 'x', 'psu': 'x',
+                                     'cooling': 'x', 'case': 'x', 'os': 'Windows 11 Pro'}}
+        cell = self._page(definition, ['cpu', 'motherboard', 'ram', 'storage', 'psu', 'cooling', 'case', 'os'])
+        self.assertIn('gpu', cell['expected_roles'])
+        self.assertEqual(cell['missing_roles'], ['gpu'])
+
+    def test_secondary_storage_missing_is_reported(self):
+        definition = {'components': {'cpu': 'x', 'motherboard': 'x', 'ram': 'x', 'gpu': 'x', 'storage': '1TB NVMe + 2TB HDD',
+                                     'psu': 'x', 'cooling': 'x', 'case': 'x', 'os': 'Windows 11 Pro'}}
+        cell = self._page(definition, ['cpu', 'motherboard', 'ram', 'gpu', 'storage', 'psu', 'cooling', 'case', 'os'])
+        self.assertIn('storage_secondary', cell['expected_roles'])
+        self.assertEqual(cell['missing_roles'], ['storage_secondary'])
+
+    def test_dual_os_missing_secondary_is_reported(self):
+        definition = {'components': {'cpu': 'x', 'motherboard': 'x', 'ram': 'x', 'gpu': 'x', 'storage': 'x', 'psu': 'x',
+                                     'cooling': 'x', 'case': 'x', 'os': 'Ubuntu 24.04 LTS + Windows 11 Pro'}}
+        cell = self._page(definition, ['cpu', 'motherboard', 'ram', 'gpu', 'storage', 'psu', 'cooling', 'case', 'os'])
+        self.assertIn('os_secondary', cell['expected_roles'])
+        self.assertEqual(cell['missing_roles'], ['os_secondary'])
+
+    def test_cell_without_definition_expects_no_roles(self):
+        cell = self._page(None, [])
+        self.assertEqual(cell['expected_roles'], [])
+        self.assertEqual(cell['missing_roles'], [])
