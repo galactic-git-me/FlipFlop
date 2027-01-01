@@ -17,7 +17,7 @@ from app.services.playbook_service import (SOURCE, current_proposals, annotate_s
     approve_playbook_motherboard_spec, list_playbook_product_engineering_suggestions,
     approve_playbook_product_engineering, gamers_outlet_licence_candidates,
     approve_gamers_outlet_licence_source, start_playbook_refresh_job,
-    playbook_refresh_job_status, run_playbook_refresh_job)
+    list_active_playbook_refresh_jobs, playbook_refresh_job_status, run_playbook_refresh_job)
 
 router=APIRouter(prefix='/playbook-service',dependencies=[Depends(get_current_admin)])
 
@@ -226,6 +226,16 @@ async def rebuild_from_captured_catalogue(background_tasks:BackgroundTasks,
     if job['started']:
         background_tasks.add_task(run_playbook_refresh_job,job['job_id'],admin.id)
     return {key:value for key,value in job.items() if key!='actor_id'}
+
+
+@router.get('/refresh/jobs/active')
+async def active_refresh_jobs(
+    limit: int = Query(20, ge=1, le=50),
+    offset: int = Query(0, ge=0, le=10000),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return a bounded page of queued or running refresh and rebuild jobs."""
+    return await list_active_playbook_refresh_jobs(db, limit=limit, offset=offset)
 
 
 @router.get('/refresh/{job_id}')

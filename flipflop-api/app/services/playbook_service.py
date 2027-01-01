@@ -106,10 +106,38 @@ async def start_playbook_refresh_job(db,actor_id,mode='refresh'):
     return {**_playbook_refresh_run_payload(row),'started':True,'actor_id':actor_id}
 
 
+async def list_active_playbook_refresh_jobs(db, *, limit: int, offset: int):
+    result = await db.execute(
+        select(PlaybookRefreshRun)
+        .where(PlaybookRefreshRun.status.in_(('queued', 'running')))
+        .order_by(PlaybookRefreshRun.started_at.desc(), PlaybookRefreshRun.job_id)
+        .offset(offset)
+        .limit(limit + 1)
+    )
+    rows = result.scalars().all()
+    now = _utcnow()
+    jobs = []
+    for row in rows[:limit]:
+        last_progress = row.heartbeat_at or row.started_at
+        jobs.append({
+            'job_id': row.job_id,
+            'mode': row.mode,
+            'status': row.status,
+            'heartbeat_at': last_progress.replace(tzinfo=timezone.utc).isoformat(),
+            'progress_stale': now - last_progress > PLAYBOOK_REFRESH_STALE_AFTER,
+        })
+    return {'jobs': jobs, 'next_offset': offset + limit if len(rows) > limit else None}
+
+
 async def playbook_refresh_job_status(db,job_id):
     row=await db.get(PlaybookRefreshRun,job_id)
     if row is None:
-        raise HTTPException(404,'Playbook refresh job not found')
+        raise HTTPException(
+            404,
+            'Playbook refresh job not found. Use GET '
+            '/api/commerce-intelligence/playbook-service/refresh/jobs/active '
+            'to find the full ID of an active refresh or rebuild.',
+        )
     payload=_playbook_refresh_run_payload(row)
     last_progress=row.heartbeat_at or row.started_at
     payload['progress_stale']=bool(row.status in {'queued','running'}
