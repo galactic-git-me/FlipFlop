@@ -149,7 +149,7 @@ async def test_refresh_releases_catalogue_locks_before_browser_collection_and_re
     monkeypatch.setattr('app.services.playbook_requirement_sources.discover_missing_requirement_sources',discovery)
     monkeypatch.setattr(playbook_product_capture,'refresh_bestseller_identity_details',identity_capture)
     monkeypatch.setattr('app.services.catalogue_cpk.reconcile_active_catalogue_cpks',cpk_reconciliation)
-    async def failed_build(_db,_actor):
+    async def failed_build(_db,_actor,**_kwargs):
         assert events[-8:]==['capture','commit','identity_capture','commit','cpk_reconciliation',
             'commit','catalogue_after_capture','commit']
         raise RuntimeError('build failed after source capture')

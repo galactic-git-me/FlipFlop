@@ -1482,6 +1482,9 @@ async def refresh_bestseller_identity_details(db, limit=64):
 
     from app.services.browser_pool import managed_playwright
     from app.swarms.cases import _make_pw_context
+    # Same as refresh_selected_product_facts: end the read transaction before the
+    # slow captures, or the idle connection is closed and the final flush fails.
+    await db.commit()
     semaphore = asyncio.Semaphore(3)
 
     async def capture_one(row, browser_runtime):
@@ -1689,6 +1692,10 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
     batch_limit = playbook_capture_batch_limit(
         limit, len(source_roles), explicitly_targeted=listing_ids is not None)
     batch=pending[:batch_limit]
+    # Retailer captures can run for many minutes without touching the database.
+    # End the read transaction first: a connection left idle inside one gets closed,
+    # which then fails every savepoint and the final commit (PendingRollbackError).
+    await db.commit()
     if batch and any((urlsplit(listing.url).hostname or '').lower().endswith('amazon.co.uk')
                      or (urlsplit(listing.url).hostname or '').lower().endswith('gamers-outlet.net')
                      or (urlsplit(listing.url).hostname or '').lower() in {'cclonline.com','www.cclonline.com'}
@@ -1739,6 +1746,10 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                 outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
                     role=source_roles.get(listing.id))
         except Exception as error:
+            if getattr(error,'connection_invalidated',False):
+                # The whole transaction is gone, not one listing. Continuing would
+                # only replace this error with PendingRollbackError at the commit.
+                raise
             outcome='unresolved'
             result={**result,'status':'unresolved','reason':f'Database write failed: {type(error).__name__}'}
         if outcome=='captured':

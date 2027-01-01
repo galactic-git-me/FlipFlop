@@ -298,14 +298,46 @@ async def run_pending_scheduled_playbook_rebuild():
         'cells':(result.get('result') or {}).get('cells',0)}
 
 
+async def _refresh_proposals_by_cell(actor_id,progress=None,**options):
+    """Refresh every authored cell in its own short transaction and time budget.
+
+    The full matrix can exceed both one proposal timeout and the DEV database's
+    idle-transaction lifetime, and either then discards every proposal update
+    from the entire pass.
+    """
+    import asyncio
+    from app.database import AsyncSessionLocal
+    totals={'cells':0,'complete_hardware':0,'ready_for_approval':0}
+    offers=[]
+    maintenance={'published':[],'restored':[],'paused':[],'exceptions':[]}
+    for definition in definitions()['builds']:
+        cell_id=definition['id']
+        if progress:
+            progress(f"Rebuilding {cell_id} from captured catalogue facts")
+        async with AsyncSessionLocal() as db:
+            await db.execute(text("SET LOCAL idle_in_transaction_session_timeout = '15min'"))
+            try:
+                result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,
+                    cell_ids=[cell_id],**options),timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError as error:
+                # wait_for raises without a message, which left failed runs
+                # recording only "TimeoutError:" with no cell or limit.
+                raise TimeoutError(f'{cell_id} proposal did not finish within '
+                    f'{PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS} seconds') from error
+            await db.commit()
+        offers.extend(result['offers'])
+        for key in totals:
+            totals[key]+=result[key]
+        for key,rows in maintenance.items():
+            rows.extend((result.get('maintenance') or {}).get(key) or [])
+    return {**totals,'offers':offers,'maintenance':maintenance}
+
+
 async def run_playbook_rebuild(actor_id=0,progress=None):
     """Recalculate proposals from persisted catalogue facts without remote collection."""
     import asyncio
     from app.database import AsyncSessionLocal
-    definitions_by_id={row['id']:row for row in definitions()['builds']}
-    offers=[]
     catalogue_sync=None
-    cpk_reconciled=False
     # Wait for the durable Gem Radar intake to drain and remain quiet before
     # taking the catalogue identity lock. Each poll uses its own short session
     # so the scrape workers can continue committing listings.
@@ -362,34 +394,13 @@ async def run_playbook_rebuild(actor_id=0,progress=None):
             relinked=await sync_bestseller_catalogues(db,check_free_software=False)
             await db.commit()
         catalogue_sync={**catalogue_sync,'post_identity_catalogue_sync':relinked}
-    cpk_reconciled=True
-    # Keep each segment's three cells in its own short transaction. The full
-    # matrix can exceed the DEV database's idle-transaction lifetime, and a
-    # timeout then discards every proposal update from the entire pass.
-    complete_hardware=0
-    ready_for_approval=0
-    cells=0
-    for definition in definitions_by_id.values():
-        cell_id=definition['id']
-        if progress:
-            progress(f"Rebuilding {cell_id} from captured catalogue facts")
-        async with AsyncSessionLocal() as db:
-            await db.execute(text("SET LOCAL idle_in_transaction_session_timeout = '15min'"))
-            result=await asyncio.wait_for(refresh_playbooks(db,actor_id,progress=progress,
-                catalogue_sync=catalogue_sync,maintain_live_offers=False,defer_compatibility=True,
-                allow_model_identity_extraction=False,reconcile_catalogue_cpks=not cpk_reconciled,
-                import_verified_prices=True,cell_ids=[cell_id]),timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS)
-            await db.commit()
-        cpk_reconciled=True
-        offers.extend(result['offers'])
-        cells+=result['cells']
-        complete_hardware+=result['complete_hardware']
-        ready_for_approval+=result['ready_for_approval']
-        if not catalogue_sync.get('catalogue_cpk') and result.get('catalogue_sync'):
-            catalogue_sync=result['catalogue_sync']
+    proposals=await _refresh_proposals_by_cell(actor_id,progress,catalogue_sync=catalogue_sync,
+        maintain_live_offers=False,defer_compatibility=True,allow_model_identity_extraction=False,
+        reconcile_catalogue_cpks=False,import_verified_prices=True)
+    offers=proposals['offers']
 
-    result={'cells':cells,'complete_hardware':complete_hardware,
-        'ready_for_approval':ready_for_approval,'offers':offers,'catalogue_sync':catalogue_sync}
+    result={'cells':proposals['cells'],'complete_hardware':proposals['complete_hardware'],
+        'ready_for_approval':proposals['ready_for_approval'],'offers':offers,'catalogue_sync':catalogue_sync}
     pending_review_ids=[row['cell_id'] for row in offers
         if (row.get('compatibility_review') or {}).get('status')=='review_pending']
     async with AsyncSessionLocal() as db:
@@ -4423,9 +4434,14 @@ async def run_playbook_refresh(actor_id=0,progress=None):
             lambda:sync_bestseller_catalogues(db,check_free_software=False))
         await db.commit()
         if progress: progress('Rebuilding all segment proposals and compatibility checks')
+        # Identities were reconciled and linked just above, so no cell repeats
+        # that work (or waits for its shared lock) inside its time budget.
         result=await timed_stage('proposal_rebuild_seconds',lambda:
-            asyncio.wait_for(refresh_playbooks(db,actor_id),timeout=PLAYBOOK_PROPOSAL_REBUILD_TIMEOUT_SECONDS))
-        await db.commit()
+            _refresh_proposals_by_cell(actor_id,progress,catalogue_sync=catalogue_sync_after_capture,
+                maintain_live_offers=True,reconcile_catalogue_cpks=False))
+        # The cells were written by their own sessions; do not let the stages
+        # below reuse proposals this session loaded before the rebuild.
+        db.expire_all()
         # Compatibility research is part of Playbook's refresh loop. Store
         # generated motherboard facts only as review-required suggestions; this
         # never marks them verified and cannot publish a build.
