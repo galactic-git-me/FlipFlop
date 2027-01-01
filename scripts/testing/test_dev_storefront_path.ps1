@@ -47,3 +47,27 @@ try {
     [Environment]::SetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO', $originalOverride)
     if (Test-Path -LiteralPath $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
 }
+
+# Supply raw targets to exercise both Windows UNC encodings without a network
+# share and relative symlinks without requiring symlink creation privileges.
+& {
+    function Get-Item {
+        param($LiteralPath, [switch]$Force, $ErrorAction)
+        [pscustomobject]@{ LinkType = 'SymbolicLink'; Target = $case.Target }
+    }
+
+    $linkPath = Join-Path $testRoot 'links\FlipFlop.shop'
+    $cases = @(
+        @{ Target = '..\real\FlipFlop.shop'; Expected = $realStorefront }
+        @{ Target = '\??\UNC\server\share\FlipFlop.shop'; Expected = '\\server\share\FlipFlop.shop' }
+        @{ Target = '\\?\UNC\server\share\FlipFlop.shop'; Expected = '\\server\share\FlipFlop.shop' }
+    )
+    $failures = foreach ($case in $cases) {
+        $actual = Resolve-StorefrontReparsePoint -Path $linkPath
+        if ($actual -cne $case.Expected) {
+            "Target '$($case.Target)' resolved to '$actual', expected '$($case.Expected)'"
+        }
+    }
+    if ($failures) { throw ($failures -join [Environment]::NewLine) }
+    Write-Output 'PASS: relative symlinks and both Windows UNC target prefixes resolve correctly.'
+}

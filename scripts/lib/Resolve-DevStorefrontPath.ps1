@@ -23,6 +23,11 @@ function Resolve-StorefrontReparsePoint {
     }
     $target = @($item.Target)[0]
     if ([string]::IsNullOrWhiteSpace($target)) { return $Path }
-    $target = $target -replace '^\\\?\?\\', '' -replace '^\\\\\?\\', ''
+    $target = $target -replace '^(?:\\\?\?\\|\\\\\?\\)UNC\\', '\\'
+    $target = $target -replace '^(?:\\\?\?\\|\\\\\?\\)', ''
+    if (-not [System.IO.Path]::IsPathRooted($target)) {
+        $linkParent = [System.IO.Path]::GetDirectoryName($Path)
+        $target = [System.IO.Path]::Combine($linkParent, $target)
+    }
     return [System.IO.Path]::GetFullPath($target)
 }
