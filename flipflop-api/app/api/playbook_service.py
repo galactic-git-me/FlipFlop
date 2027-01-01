@@ -48,10 +48,12 @@ async def decide_market(playbook_id:int, cell_id:str, body:MarketDecision, db:As
 
 
 @router.get('/book')
-async def book(history_limit:int=Query(default=3, ge=1, le=100), db:AsyncSession=Depends(get_db)):
+async def book(history_limit:int=Query(default=3, ge=1, le=100), limit:int|None=Query(default=None, ge=1, le=50), offset:int|None=Query(default=None, ge=0, le=10000), db:AsyncSession=Depends(get_db)):
+    if limit is None and offset is not None:
+        raise HTTPException(status_code=422, detail='offset requires limit')
     from app.services.playbook_book import operational_book
     # Keep the full-book read bounded by the caller's requested history window.
-    return await operational_book(db, history_limit=history_limit)
+    return await operational_book(db, history_limit=history_limit, limit=limit, offset=offset or 0)
 
 
 @router.get('/book/{cell_id}/history')

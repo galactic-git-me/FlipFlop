@@ -8,6 +8,7 @@ from app.models.commerce_evidence import PriceQuoteSnapshot
 from app.models.catalogue import CatalogueVariant
 from app.models.listing import Listing
 from app.services.curated_build_policy import definitions
+from app.services.playbook_service import required_parts
 from app.services.commercial_quote_evidence import definition_hash
 from app.services.playbook_book_evidence import distribution_evidence, build_market_evidence
 
@@ -144,11 +145,60 @@ def project_cell(definition, segment, parent, proposals, snapshots, channels, di
         'distribution_coverage': 'Exact curated_build_id links only; no channel presence inferred from customer type'}
 
 
-async def operational_book(db, history_limit=3):
+def paginate_cells(cells, limit, offset):
+    """Return a stable, bounded slice and its continuation metadata."""
+    total = len(cells)
+    selected = cells[offset:offset + limit]
+    next_offset = offset + len(selected) if offset + len(selected) < total else None
+    return selected, {'offset': offset, 'limit': limit, 'total': total, 'next_offset': next_offset}
+
+
+def _compact_component(part):
+    observation = part.get('source_observation') or {}
+    return {key: part.get(key) for key in (
+        'role', 'variant_id', 'listing_id', 'title', 'source_url', 'listing_price_gbp'
+    )} | {'price_observed_at': part.get('price_observed_at') or observation.get('observed_at')}
+
+
+def _compact_offer(offer):
+    if not offer:
+        return None
+    result = {key: offer.get(key) for key in (
+        'proposal_id', 'revision_sha256', 'source_available', 'purchasable',
+        'complete_hardware', 'required_hardware_count', 'blockers',
+        'recommended_selling_price_gbp'
+    )}
+    result['components'] = [_compact_component(part) for part in offer.get('components', [])]
+    result['case_choices'] = [_compact_component(part) for part in offer.get('case_choices', [])]
+    return result
+
+
+def compact_book_page(cells, total, offset, limit, observed_at):
+    """Keep export identity/provenance while omitting large optional evidence."""
+    compact_cells = []
+    for cell in cells:
+        definition = cell.get('definition') or {}
+        expected_roles = sorted(required_parts(definition)) if definition.get('components') else []
+        source_offer = cell.get('offer') or cell.get('approved_offer') or {}
+        present_roles = {part.get('role') for part in source_offer.get('components', []) if part.get('role')}
+        compact_cells.append({key: cell.get(key) for key in (
+            'cell_id', 'playbook_id', 'segment_id', 'customer_type', 'budget_tier',
+            'name', 'offer_basis', 'proposal_status', 'proposal_observed_at',
+            'is_live', 'checkout_enabled', 'availability_status'
+        )} | {
+            'expected_roles': expected_roles,
+            'missing_roles': [role for role in expected_roles if role not in present_roles],
+            'offer': _compact_offer(cell.get('offer')),
+            'approved_offer': _compact_offer(cell.get('approved_offer')),
+        })
+    next_offset = offset + len(compact_cells) if offset + len(compact_cells) < total else None
+    return {'observed_at': observed_at, 'cells': compact_cells,
+            'pagination': {'offset': offset, 'limit': limit, 'total': total, 'next_offset': next_offset}}
+
+
+async def operational_book(db, history_limit=3, limit=None, offset=0):
     parents = (await db.execute(select(Playbook))).scalars().all()
-    segments = (await db.execute(select(CuratedBuildSegment))).scalars().all()
-    proposals = (await db.execute(select(PlaybookProposal).where(
-        PlaybookProposal.action == 'UPDATE').order_by(PlaybookProposal.id.desc()))).scalars().all()
+    segments = (await db.execute(select(CuratedBuildSegment).order_by(CuratedBuildSegment.id))).scalars().all()
     # Fetch only exact-cell audit keys; quote and customer details are never exposed.
     cells = list(definitions()['builds'])
     pairs = {(row.customer_type, row.budget_level): row for row in segments}
@@ -157,7 +207,17 @@ async def operational_book(db, history_limit=3):
         if not any(row['segment'] == segment.customer_type and row['tier'] == segment.budget_level for row in cells):
             cells.append({'id': f'segment:{segment.id}', 'segment': segment.customer_type,
                           'tier': segment.budget_level, 'name': f'{segment.customer_type} {segment.budget_level}', 'components': {}})
-    keys = [key for row in cells for key in (f"playbook-cell:{row['id']}",
+    total_cells = len(cells)
+    page = None
+    if limit is not None:
+        cells, page = paginate_cells(cells, limit, offset)
+    all_cells = cells
+    cell_ids = [row['id'] for row in cells]
+    proposals = (await db.execute(select(PlaybookProposal).where(
+        PlaybookProposal.action == 'UPDATE',
+        PlaybookProposal.proposed_data['cell_id'].as_string().in_(cell_ids),
+    ).order_by(PlaybookProposal.id.desc()))).scalars().all()
+    keys = [key for row in all_cells for key in (f"playbook-cell:{row['id']}",
             f"playbook:{parent_by_name[row['segment']].id}:cell:{row['id']}" if row['segment'] in parent_by_name else '') if key]
     ranked_snapshots = select(
         PriceQuoteSnapshot.id.label('id'),
@@ -185,8 +245,9 @@ async def operational_book(db, history_limit=3):
         .order_by(PriceQuoteSnapshot.id.desc())
     )).scalars().all()
     distribution_records, unassigned = await distribution_evidence(db, cells, parents)
-    market_references = await build_market_evidence(db)
-    assigned_ids = {int(value) for segment in segments for value in (segment.components or {}).values()
+    market_references = [] if limit is not None else await build_market_evidence(db)
+    selected_segments = [pairs.get((row['segment'], row['tier'])) for row in cells]
+    assigned_ids = {int(value) for segment in selected_segments if segment for value in (segment.components or {}).values()
                     if str(value).isdigit()}
     states = {variant_id: (enum_value(variant_status), enum_value(listing_status))
         for variant_id, variant_status, listing_status in (await db.execute(select(
@@ -206,6 +267,8 @@ async def operational_book(db, history_limit=3):
         cell['history'] = [{**event, 'has_diff': bool(event.get('before') or event.get('after')),
                             'before': None, 'after': None} for event in cell['history']]
         projected.append(cell)
+    if limit is not None:
+        return compact_book_page(projected, page['total'], page['offset'], page['limit'], datetime.now(timezone.utc))
     # Pending offers are immutable review snapshots and may predate a linked
     # Listing.price capture. Reuse only the exact listing row's recorded price
     # to fill estimate-only cost gaps; never promote it to supplier evidence.
