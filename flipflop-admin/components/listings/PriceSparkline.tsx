@@ -23,7 +23,7 @@ export function PriceSparkline({
   height = 28,
   className = '',
 }: PriceSparklineProps) {
-  if (!listingPrices || listingPrices.length === 0) {
+  if ((!listingPrices || listingPrices.length === 0) && (!cpkPrices || cpkPrices.length === 0)) {
     return <span className="text-xs text-gray-400">—</span>;
   }
 
@@ -46,6 +46,12 @@ export function PriceSparkline({
   const min = Math.min(...allValues);
   const max = Math.max(...allValues);
   const range = max - min || 1;
+  const medianValues = sortedCpk.length > 0
+    ? sortedCpk.map((p) => p.delivered_price).sort((a, b) => a - b)
+    : sortedListing.map((p) => p.delivered_price).sort((a, b) => a - b);
+  const median = medianValues.length % 2 === 1
+    ? medianValues[Math.floor(medianValues.length / 2)]
+    : (medianValues[medianValues.length / 2 - 1] + medianValues[medianValues.length / 2]) / 2;
 
   // Generate SVG path points for listing prices (blue)
   const listingPoints = (sortedListing.length === 1 ? [sortedListing[0], sortedListing[0]] : sortedListing)
@@ -66,19 +72,26 @@ export function PriceSparkline({
     .join(' ');
 
   // Determine trend color for listing
-  const listingCurrent = sortedListing[sortedListing.length - 1].delivered_price;
-  const listingPrevious = sortedListing[0].delivered_price;
+  const listingCurrent = sortedListing[sortedListing.length - 1]?.delivered_price ?? 0;
+  const listingPrevious = sortedListing[0]?.delivered_price ?? listingCurrent;
   const listingChange = listingCurrent - listingPrevious;
   const listingTrendColor =
     listingChange < -0.01 ? '#3b82f6' : // Blue (price dropped)
     listingChange > 0.01 ? '#3b82f6' : // Blue (stable or up, still this listing)
     '#3b82f6'; // Blue (this listing)
 
+  const formatAxisValue = (value: number) => `£${value.toFixed(0)}`;
+
   return (
     <div
-      className={`flex items-center justify-center ${className}`}
+      className={`flex items-stretch justify-center gap-1 ${className}`}
       title="Blue: this listing | Orange: market average"
     >
+      <div className="flex h-full flex-col justify-between text-[8px] leading-none text-slate-500" aria-hidden="true">
+        <span>{formatAxisValue(max)}</span>
+        <span>{formatAxisValue(median)}</span>
+        <span>{formatAxisValue(min)}</span>
+      </div>
       <svg
         width={width}
         height={height}
@@ -121,14 +134,16 @@ export function PriceSparkline({
         )}
 
         {/* Listing price line (blue) */}
-        <polyline
-          points={listingPoints}
-          fill="none"
-          stroke={listingTrendColor}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {sortedListing.length > 0 && (
+          <polyline
+            points={listingPoints}
+            fill="none"
+            stroke={listingTrendColor}
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
 
         {/* Current listing price dot */}
         {sortedListing.length > 0 && (

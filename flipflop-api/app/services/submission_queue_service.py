@@ -1,5 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, func
+from sqlalchemy import select, desc, func, case
 from datetime import datetime, timedelta
 from ..models.submission_queue import SubmissionQueue
 import json
@@ -17,6 +17,7 @@ class SubmissionQueueService:
         source_url: str,
         max_candidates_for_deep_research: int,
         listings: list,
+        search_tags: list[str] | None = None,
     ) -> SubmissionQueue:
         """Enqueue a submission for async processing"""
         submission = SubmissionQueue(
@@ -24,6 +25,7 @@ class SubmissionQueueService:
             search_id=search_id,
             query=query,
             source_url=source_url,
+            search_tags=search_tags or [],
             max_candidates_for_deep_research=max_candidates_for_deep_research,
             listings_json=listings,
             status="pending",
@@ -248,7 +250,10 @@ class SubmissionQueueService:
         return len(recovered_ids)
 
     @staticmethod
-    async def get_queue_stats(db: AsyncSession) -> dict:
+    async def get_queue_stats(
+        db: AsyncSession,
+        search_run_id_prefix: str | None = None,
+    ) -> dict:
         """Get queue statistics.
 
         Counts only (via SQL COUNT, not fetching+materializing full rows) —
@@ -257,24 +262,50 @@ class SubmissionQueueService:
         including pulling each row's full listings_json blob over the wire
         for no reason.
         """
-        result = await db.execute(
-            select(SubmissionQueue.status, func.count()).group_by(SubmissionQueue.status)
+        stmt = select(
+            func.sum(case((SubmissionQueue.status == "pending", 1), else_=0)),
+            func.sum(case((SubmissionQueue.status == "processing", 1), else_=0)),
+            func.sum(case((SubmissionQueue.status == "completed", 1), else_=0)),
+            func.sum(case((SubmissionQueue.status == "failed", 1), else_=0)),
+            func.min(case((SubmissionQueue.status == "pending", SubmissionQueue.created_at))),
+            func.min(case((SubmissionQueue.status == "processing", SubmissionQueue.last_attempt_at))),
         )
-        counts = dict(result.all())
+        if search_run_id_prefix:
+            stmt = stmt.where(SubmissionQueue.search_run_id.like(search_run_id_prefix))
+        result = await db.execute(stmt)
+        pending, processing, completed, failed, oldest_pending_at, oldest_processing_at = result.one()
+        now = datetime.utcnow()
+
+        def age_seconds(timestamp: datetime | None) -> float | None:
+            return max(0.0, (now - timestamp).total_seconds()) if timestamp else None
+
         return {
-            "pending": counts.get("pending", 0),
-            "processing": counts.get("processing", 0),
-            "completed": counts.get("completed", 0),
-            "failed": counts.get("failed", 0),
+            "pending": pending or 0,
+            "processing": processing or 0,
+            "completed": completed or 0,
+            "failed": failed or 0,
+            "oldest_pending_seconds": age_seconds(oldest_pending_at),
+            "oldest_processing_seconds": age_seconds(oldest_processing_at),
         }
 
     @staticmethod
-    async def get_live_items(db: AsyncSession, limit: int = 100) -> list[SubmissionQueue]:
+    async def get_live_items(
+        db: AsyncSession,
+        limit: int = 100,
+        search_run_id_prefix: str | None = None,
+    ) -> list:
         """Return lightweight metadata for work still visible to operators."""
-        result = await db.execute(
-            select(SubmissionQueue)
+        stmt = (
+            select(SubmissionQueue.id, SubmissionQueue.search_run_id,
+                   SubmissionQueue.search_id, SubmissionQueue.query,
+                   SubmissionQueue.status, SubmissionQueue.last_attempt_at,
+                   SubmissionQueue.first_attempt_at, SubmissionQueue.ingested_new_count,
+                   func.coalesce(func.json_array_length(SubmissionQueue.listings_json), 0).label('listings_count'))
             .where(SubmissionQueue.status.in_(("pending", "processing")))
             .order_by(SubmissionQueue.status.desc(), SubmissionQueue.last_attempt_at)
             .limit(limit)
         )
-        return list(result.scalars().all())
+        if search_run_id_prefix:
+            stmt = stmt.where(SubmissionQueue.search_run_id.like(search_run_id_prefix))
+        result = await db.execute(stmt)
+        return list(result.all())

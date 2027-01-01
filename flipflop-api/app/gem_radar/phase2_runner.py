@@ -1,7 +1,8 @@
 """Phase 2 of the CPK-driven market-price system: classify every CPK-tagged
 listing purely from its % offset against a settled CPK market price (see
 app/gem_radar/cpk_market.py and deal_classification.py) — no LLM, no
-external benchmarks, no outlier filtering.
+external benchmarks. Candidate prices are also checked for conservative,
+CPK-relative extraction outliers before deal classification.
 
 Run automatically by the queue processor once a scan sweep signals
 completion (see app/api/gem_radar.py's /scan-sweep-complete endpoint and
@@ -14,12 +15,14 @@ run_phase2_classification for manual/offline re-runs.
 """
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import re
 
-from sqlalchemy import select, text
+from sqlalchemy import String, and_, bindparam, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gem_radar.cpk_market import robust_active_market
@@ -39,6 +42,8 @@ from app.services.price_alert_emails import send_price_alert_email
 from app.services.ebay_catalog import get_product_reviews
 
 SEARCH_RUN_ID = "cpk-phase2-classify"
+ALERT_EMAIL_OUTBOX_BATCH_SIZE = 50
+ALERT_EMAIL_OUTBOX_STALE_CLAIM_MINUTES = 10
 
 
 @dataclass
@@ -47,6 +52,99 @@ class Phase2Result:
     classified_count: int
     unsettled_count: int
     classification_counts: dict[str, int] = field(default_factory=dict)
+    review_source_count: int = 0
+    review_saved_count: int = 0
+    coverage_errors: list[str] = field(default_factory=list)
+
+
+async def dispatch_pending_component_alert_emails(db: AsyncSession) -> int:
+    """Deliver committed Phase 2 alert events, retaining failed sends for retry.
+
+    The trigger event is written atomically with the alert transition. A
+    separate short claim transaction prevents concurrent sweeps from sending
+    the same event; DB state is committed before any SMTP/network work.
+    """
+    if not is_enabled(FeatureFlags.PRICE_ALERTS_EMAIL_ENABLED):
+        return 0
+
+    now = datetime.utcnow()
+    stmt = (
+        select(PriceAlertEvent)
+        .join(PriceAlert, PriceAlert.id == PriceAlertEvent.alert_id)
+        .where(
+            PriceAlert.alert_type == "component",
+            or_(
+                and_(
+                    PriceAlertEvent.email_delivery_status == "pending",
+                    or_(
+                        PriceAlertEvent.email_delivery_next_attempt_at.is_(None),
+                        PriceAlertEvent.email_delivery_next_attempt_at <= now,
+                    ),
+                ),
+                and_(
+                    PriceAlertEvent.email_delivery_status == "processing",
+                    or_(
+                        PriceAlertEvent.email_delivery_claimed_at.is_(None),
+                        PriceAlertEvent.email_delivery_claimed_at
+                        <= now - timedelta(minutes=ALERT_EMAIL_OUTBOX_STALE_CLAIM_MINUTES),
+                    ),
+                ),
+            ),
+        )
+        .order_by(PriceAlertEvent.id)
+        .limit(ALERT_EMAIL_OUTBOX_BATCH_SIZE)
+        .with_for_update(skip_locked=True, of=PriceAlertEvent)
+    )
+    events = list((await db.execute(stmt)).scalars().all())
+    deliveries = []
+    for event in events:
+        event.email_delivery_status = "processing"
+        event.email_delivery_attempts = (event.email_delivery_attempts or 0) + 1
+        event.email_delivery_claimed_at = now
+        event.email_delivery_next_attempt_at = None
+        event.email_delivery_last_error = None
+        deliveries.append((event.id, event.alert_id, event.price_gbp, event.email_delivery_attempts))
+    # Release row locks and DB connections before reading any alert details or
+    # contacting the email provider.
+    await db.commit()
+
+    for event_id, alert_id, price_gbp, attempts in deliveries:
+        error_message = None
+        sent = False
+        try:
+            alert = await db.get(PriceAlert, alert_id)
+            if alert is None or price_gbp is None:
+                error_message = "The triggered alert or its price is missing."
+            else:
+                sent = await send_price_alert_email(
+                    db,
+                    alert,
+                    Money(float(price_gbp) / 100, "GBP"),
+                    release_db_connection_before_send=True,
+                )
+                if not sent:
+                    error_message = "The email provider did not confirm delivery."
+        except Exception as exc:
+            await db.rollback()
+            error_message = str(exc)
+
+        event = await db.get(PriceAlertEvent, event_id)
+        if event is None:
+            await db.rollback()
+            continue
+        event.email_delivery_claimed_at = None
+        event.email_delivery_last_error = error_message[:1000] if error_message else None
+        if sent:
+            event.email_delivery_status = "sent"
+            event.email_delivery_sent_at = datetime.utcnow()
+            event.email_delivery_next_attempt_at = None
+        else:
+            event.email_delivery_status = "pending"
+            retry_minutes = min(60, 2 ** min(max(attempts - 1, 0), 6))
+            event.email_delivery_next_attempt_at = datetime.utcnow() + timedelta(minutes=retry_minutes)
+        await db.commit()
+
+    return len(deliveries)
 
 
 def component_alert_matches_listing(
@@ -70,21 +168,37 @@ def component_alert_matches_listing(
     )
 
 
-async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews: bool = True) -> Phase2Result:
+async def run_phase2_classification(
+    db: AsyncSession, *, enrich_product_reviews: bool = True, emit_side_effects: bool = True,
+) -> Phase2Result:
+    if emit_side_effects:
+        # Recover notifications committed by an earlier sweep before starting
+        # any new classification work. Triggered alerts are intentionally not
+        # selected as new matches, so their outbox records are the retry path.
+        await dispatch_pending_component_alert_emails(db)
     policy = await load_opportunity_policy(db)
 
     result = await db.execute(
         text(
             """
-            SELECT DISTINCT ON (lo.listing_id)
-                lo.listing_id, lo.title, lo.seller_name, lo.image_url,
+            WITH latest_ids AS (
+                SELECT DISTINCT ON (listing_id) id
+                FROM gem_radar_listing_observations
+                ORDER BY listing_id, observed_at DESC, id DESC
+            )
+            SELECT
+                lo.listing_id, lo.title, lo.seller_name, lo.image_url, lo.image_urls, lo.video_urls,
                 lo.condition_normalised AS condition, lo.item_price, lo.postage_price,
                 lo.delivered_price, lo.source, lo.observed_at,
                 cpk.cpk, cpk.cpk_data, lo.category AS observed_category, lo.bid_count, lo.watch_count,
-                lo.epid, lo.seller_feedback_percent, lo.seller_feedback_count
-            FROM gem_radar_listing_observations lo
+                lo.epid, lo.seller_feedback_percent, lo.seller_feedback_count,
+                lo.delivery_text, lo.delivery_postcode, lo.prime_eligible,
+                lo.delivery_working_days, lo.delivery_estimate_source,
+                lo.review_average_rating, lo.review_count,
+                lo.commercial_source_evidence->>'url' AS captured_url
+            FROM latest_ids latest
+            JOIN gem_radar_listing_observations lo ON lo.id = latest.id
             LEFT JOIN gem_radar_listing_cpk cpk ON lo.listing_id = cpk.listing_id
-            ORDER BY lo.listing_id, lo.observed_at DESC, lo.id DESC
             """
         )
     )
@@ -99,7 +213,9 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
           AND price > 0
     """), {"lookback": policy.sold_lookback_days})).all()
     sold_cohorts: dict[tuple[str, str], list[SoldComparable]] = defaultdict(list)
-    for sold_cpk, sold_condition, sold_price, sold_postage, sold_url, sold_days in sold_rows:
+    for index, (sold_cpk, sold_condition, sold_price, sold_postage, sold_url, sold_days) in enumerate(sold_rows, start=1):
+        if index % 64 == 0:
+            await asyncio.sleep(0)
         sold_cohorts[(sold_cpk, "new" if sold_condition == "new" else "used")].append(
             SoldComparable(float(sold_price), float(sold_postage or 0), sold_url, float(sold_days or 0))
         )
@@ -120,7 +236,9 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
         WHERE p.updated_at >= CURRENT_TIMESTAMP - INTERVAL '14 days' AND p.price > 0
     """))).all()
     active_cohorts: dict[tuple[str, str], list[SoldComparable]] = defaultdict(list)
-    for active_cpk, active_listing_id, active_price, active_source, active_condition in active_rows:
+    for index, (active_cpk, active_listing_id, active_price, active_source, active_condition) in enumerate(active_rows, start=1):
+        if index % 64 == 0:
+            await asyncio.sleep(0)
         active_cohorts[(active_cpk, active_condition)].append(
             SoldComparable(float(active_price), source_url=f"{active_source or 'active'}://{active_listing_id}")
         )
@@ -139,7 +257,7 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
     """))).all()
     velocities = {row[0]: (float(row[1]) if row[1] is not None else None, float(row[2]) if row[2] is not None else None) for row in velocity_rows}
 
-    favourites = (await db.execute(select(Favourite))).scalars().all()
+    favourites = (await db.execute(select(Favourite))).scalars().all() if emit_side_effects else []
     preferred_keys = set((await db.execute(select(PreferredComponent.component_key))).scalars().all())
     component_price_alerts = (await db.execute(select(PriceAlert).where(
         PriceAlert.alert_type == "component",
@@ -149,10 +267,9 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
         PriceAlert.monitoring_status.in_(("pending_evidence", "armed")),
     ))).scalars().all()
     alerts_by_cpk: dict[str, list[PriceAlert]] = defaultdict(list)
-    if is_enabled(FeatureFlags.PRICE_ALERTS_RULES_ENABLED):
+    if emit_side_effects and is_enabled(FeatureFlags.PRICE_ALERTS_RULES_ENABLED):
         for component_alert in component_price_alerts:
             alerts_by_cpk[component_alert.cpk].append(component_alert)
-    triggered_component_alerts: list[tuple[PriceAlert, Money]] = []
     existing_reviews = {
         listing_id: (average, count)
         for listing_id, average, count in (
@@ -167,21 +284,42 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
         if average is not None or count is not None
     }
 
-    await db.execute(text("DELETE FROM gem_radar_scored_listings WHERE search_run_id = :run_id"), {"run_id": SEARCH_RUN_ID})
+    # End the read transaction before per-listing scoring and optional external
+    # review lookups. The session may have read thousands of rows above; keeping
+    # that snapshot open across the scoring pass can block schema migrations.
+    await db.commit()
 
     classified_count = 0
     unsettled_count = 0
     classification_counts: dict[str, int] = {}
+    recent_amazon_count = 0
+    review_source_count = 0
+    review_saved_count = 0
+    classified_listing_ids: set[str] = set()
 
-    for row in listings:
+    for index, row in enumerate(listings, start=1):
+        if index % 32 == 0:
+            await asyncio.sleep(0)
         (
-            listing_id, title, seller_name, image_url, condition,
+            listing_id, title, seller_name, image_url, image_urls, video_urls, condition,
             item_price, postage_price, delivered_price, source, observed_at,
             cpk, cpk_data, observed_category, bid_count, watch_count,
             epid, seller_feedback_percent, seller_feedback_count,
+            delivery_text, delivery_postcode, prime_eligible, delivery_working_days,
+            delivery_estimate_source, observed_review_average, observed_review_count, captured_url,
         ) = row
+        classified_listing_ids.add(listing_id)
+
+        if source == "amazon" and observed_at >= datetime.utcnow() - timedelta(hours=24):
+            recent_amazon_count += 1
+        if observed_review_average is not None and observed_review_count is not None and observed_review_count > 0:
+            review_source_count += 1
 
         title_condition = (title or "").lower()
+        unsuitable_condition = bool((condition or "").lower() in {"parts_only", "for_parts", "untested"} or re.search(
+            r"\b(?:for\s*parts|parts\s*only|not\s*working|spares?\s*(?:or|/)\s*repair)\b",
+            title_condition,
+        ))
         title_marks_non_new = any(term in title_condition for term in ("b grade", "b-grade", "open box", "open-box", "refurbished", "renewed"))
         normalised_condition = "new" if (condition or "").lower() == "new" and not title_marks_non_new else "used"
         category = (cpk_data or {}).get("category") or observed_category
@@ -206,64 +344,26 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
                 if market is None:
                     unsettled_count += 1
 
-        # Record demand snapshot for velocity tracking (Phase 2 enhancement).
-        await record_demand_snapshot(
-            db, listing_id, SEARCH_RUN_ID,
-            watch_count, bid_count, delivered_price
-        )
-        for alert in alerts_by_cpk.get(cpk, []):
-            alert.last_evaluated_at = datetime.utcnow()
-            if not component_alert_matches_listing(
-                alert, listing_cpk=cpk, listing_condition=normalised_condition,
-                observed_at=observed_at,
-            ):
-                continue
-            if alert.monitoring_status == "pending_evidence" and market is not None:
-                alert.market_reference_price_gbp = round(float(market.median) * 100)
-                alert.reference_basis = "market_median"
-                alert.target_price_gbp = round(float(market.median) * (1 - (alert.discount_threshold_pct or 15) / 100) * 100)
-                alert.reference_evidence_json = {
-                    "cpk": cpk, "basis": market.basis, "median_gbp": market.median,
-                    "sample_size": market.sample_size, "confidence": market.confidence,
-                    "captured_at": datetime.utcnow().isoformat(),
-                }
-                alert.monitoring_status = "armed"
-            if alert.monitoring_status != "armed" or alert.target_price_gbp is None:
-                continue
-            current_pennies = round(float(delivered_price) * 100)
-            if current_pennies <= alert.target_price_gbp:
-                # Only sources with reconstructable exact item URLs may fire.
-                # Search-page fallbacks are evidence discovery, not listings.
-                if source not in {"ebay", "amazon", "vinted"}:
-                    continue
-                exact_url = fallback_listing_url(listing_id, source, title)
-                if not exact_url:
-                    continue
-                alert.triggered_at = datetime.utcnow()
-                alert.triggered_price_gbp = current_pennies
-                alert.triggered_listing_url = exact_url
-                alert.monitoring_status = "triggered"
-                alert.triggered_evidence_json = {
-                    "listing_id": listing_id, "url": exact_url, "title": title,
-                    "cpk": cpk, "source": source, "condition": normalised_condition,
-                    "item_price_gbp": float(item_price), "postage_gbp": float(postage_price or 0),
-                    "delivered_price_gbp": float(delivered_price),
-                    "observed_at": observed_at.isoformat(),
-                }
-                db.add(PriceAlertEvent(
-                    alert_id=alert.id,
-                    event_type="triggered",
-                    price_gbp=current_pennies,
-                    notes=f"{title} reached at least {alert.discount_threshold_pct or 15:.0f}% below its market reference",
-                ))
-                triggered_component_alerts.append((alert, Money(float(delivered_price), "GBP")))
-
         sold_count = len({_source.source_url or f"price:{_source.delivered_price}" for _source in sold_comps})
         active_count = max(0, len(active_cohorts.get((cpk, normalised_condition), [])) - 1)
         sell_through_rate = sell_through_rate_pct(sold_count, active_count) if cpk else None
         preferred = cpk in preferred_keys
         watch_velocity, bid_velocity = velocities.get(listing_id, (None, None))
-        if cpk:
+        if unsuitable_condition:
+            # Persist a terminal result so these listings do not remain blank
+            # in the Scores gauge after the sweep finishes.
+            opportunity = OpportunityResult(
+                classification="INELIGIBLE", decision="IGNORE", score=0.0,
+                expected_profit=None, roi_pct=None, walk_away_price=None,
+                liquidity_score=None, desirability_score=None,
+                risk_score=0.0, market=None, eligible=False,
+                reasons=["Listing is for parts, repair, or untested."],
+                risk_flags=["parts_or_untested"],
+                evidence_status="INELIGIBLE",
+                evidence_reason="parts_or_untested",
+                evidence_confidence={},
+            )
+        elif cpk:
             opportunity = score_opportunity(
                 listing_price=delivered_price, title=title, cpk_data=cpk_data,
                 market=market, sold_count_90d=sold_count, active_count=active_count,
@@ -310,11 +410,77 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
         # cached, see services/ebay_catalog.py) — only worth paying for on
         # the tier the user actually acts on. OK_DEAL/AVERAGE_DEAL/POOR_DEAL
         # listings never fetch it.
-        review_average_rating, review_count = existing_reviews.get(listing_id, (None, None))
+        # Preserve review data extracted from the source listing.  The
+        # product-review API is an optional enrichment (and is only queried
+        # for GEM/SUPER_GEM eBay items), so using only existing_reviews here
+        # silently discarded Amazon/Google Shopping/etc. review values before
+        # they could be aggregated at CPK level.
+        existing_average, existing_count = existing_reviews.get(listing_id, (None, None))
+        review_average_rating = observed_review_average if observed_review_average is not None else existing_average
+        review_count = observed_review_count if observed_review_count is not None else existing_count
         if enrich_product_reviews and classification in ("GEM", "SUPER_GEM") and epid:
             reviews = await get_product_reviews(epid)
-            review_average_rating = reviews.average_rating
-            review_count = reviews.review_count
+            if reviews.average_rating is not None and reviews.review_count is not None:
+                review_average_rating = reviews.average_rating
+                review_count = reviews.review_count
+        if review_average_rating is not None and review_count is not None and review_count > 0:
+            review_saved_count += 1
+
+        # Start database writes only after all per-listing external I/O is done.
+        # This keeps the transaction below to one listing even when the review
+        # provider is slow.
+        if emit_side_effects:
+            await record_demand_snapshot(
+                db, listing_id, SEARCH_RUN_ID,
+                watch_count, bid_count, delivered_price
+            )
+        for alert in alerts_by_cpk.get(cpk, []):
+            alert.last_evaluated_at = datetime.utcnow()
+            if not component_alert_matches_listing(
+                alert, listing_cpk=cpk, listing_condition=normalised_condition,
+                observed_at=observed_at,
+            ):
+                continue
+            if alert.monitoring_status == "pending_evidence" and market is not None:
+                alert.market_reference_price_gbp = round(float(market.median) * 100)
+                alert.reference_basis = "market_median"
+                alert.target_price_gbp = round(float(market.median) * (1 - (alert.discount_threshold_pct or 15) / 100) * 100)
+                alert.reference_evidence_json = {
+                    "cpk": cpk, "basis": market.basis, "median_gbp": market.median,
+                    "sample_size": market.sample_size, "confidence": market.confidence,
+                    "captured_at": datetime.utcnow().isoformat(),
+                }
+                alert.monitoring_status = "armed"
+            if alert.monitoring_status != "armed" or alert.target_price_gbp is None:
+                continue
+            current_pennies = round(float(delivered_price) * 100)
+            if current_pennies <= alert.target_price_gbp:
+                # Only sources with reconstructable exact item URLs may fire.
+                # Search-page fallbacks are evidence discovery, not listings.
+                if source not in {"ebay", "amazon", "vinted"}:
+                    continue
+                exact_url = captured_url or fallback_listing_url(listing_id, source, title)
+                if not exact_url:
+                    continue
+                alert.triggered_at = datetime.utcnow()
+                alert.triggered_price_gbp = current_pennies
+                alert.triggered_listing_url = exact_url
+                alert.monitoring_status = "triggered"
+                alert.triggered_evidence_json = {
+                    "listing_id": listing_id, "url": exact_url, "title": title,
+                    "cpk": cpk, "source": source, "condition": normalised_condition,
+                    "item_price_gbp": float(item_price), "postage_gbp": float(postage_price or 0),
+                    "delivered_price_gbp": float(delivered_price),
+                    "observed_at": observed_at.isoformat(),
+                }
+                db.add(PriceAlertEvent(
+                    alert_id=alert.id,
+                    event_type="triggered",
+                    price_gbp=current_pennies,
+                    notes=f"{title} reached at least {alert.discount_threshold_pct or 15:.0f}% below its market reference",
+                    email_delivery_status="pending",
+                    email_delivery_attempts=0,
+                ))
 
         decision = opportunity.decision
 
@@ -330,12 +496,15 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
             listing_id=listing_id,
             search_run_id=SEARCH_RUN_ID,
             source=source,
-            url=fallback_listing_url(listing_id, source, title),
+            url=captured_url or fallback_listing_url(listing_id, source, title),
             title=title,
             seller_name=seller_name,
             image_url=image_url,
+            image_urls=image_urls or ([image_url] if image_url else []),
+            video_urls=video_urls or [],
             condition=condition,
             category=category,
+            canonical_model_id=(cpk_data or {}).get("model") if category in {"cpu", "gpu"} else None,
             epid=epid,
             seller_feedback_percent=seller_feedback_percent,
             seller_feedback_count=seller_feedback_count,
@@ -344,6 +513,11 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
             actual_listing_price=item_price,
             postage_price=postage_price,
             delivered_price=delivered_price,
+            delivery_text=delivery_text,
+            delivery_postcode=delivery_postcode,
+            prime_eligible=prime_eligible,
+            delivery_working_days=delivery_working_days,
+            delivery_estimate_source=delivery_estimate_source,
             bid_count=bid_count,
             watch_count=watch_count,
             classification=classification,
@@ -423,8 +597,8 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
                 .order_by(GemRadarDecisionEvent.created_at.desc())
                 .limit(1)
             )
-        ).scalar_one_or_none()
-        if (
+        ).scalar_one_or_none() if emit_side_effects else None
+        if emit_side_effects and (
             latest_decision is None
             or latest_decision.classification != classification
             or latest_decision.decision != decision
@@ -451,14 +625,35 @@ async def run_phase2_classification(db: AsyncSession, *, enrich_product_reviews:
                 matched_fav.last_matched_at = datetime.utcnow()
                 db.add(matched_fav)
 
+        # Each listing is an idempotent replacement and commits atomically.
+        # A failed sweep can resume/retry without retaining a transaction over
+        # the next listing's CPU work or external review request.
+        await db.commit()
+
+    # Preserve the previous sweep until all listings have been rebuilt. Only
+    # remove stale Phase 2 rows after the full pass succeeds.
+    stale_cleanup = text(
+        "DELETE FROM gem_radar_scored_listings "
+        "WHERE search_run_id = :run_id AND NOT (listing_id = ANY(:listing_ids))"
+    ).bindparams(bindparam("listing_ids", type_=ARRAY(String())))
+    await db.execute(
+        stale_cleanup,
+        {"run_id": SEARCH_RUN_ID, "listing_ids": sorted(classified_listing_ids)},
+    )
     await db.commit()
 
-    for alert, trigger_price in triggered_component_alerts:
-        await send_price_alert_email(db, alert, trigger_price)
+    if emit_side_effects:
+        await dispatch_pending_component_alert_emails(db)
 
     return Phase2Result(
         total_cpk_tagged=len(listings),
         classified_count=classified_count,
         unsettled_count=unsettled_count,
         classification_counts=classification_counts,
+        review_source_count=review_source_count,
+        review_saved_count=review_saved_count,
+        coverage_errors=(
+            ["Amazon listings are present but no rated review observations were captured"]
+            if recent_amazon_count and review_source_count == 0 else []
+        ) + (["Review observations were captured but none survived scoring"] if review_source_count and review_saved_count == 0 else []),
     )

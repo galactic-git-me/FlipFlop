@@ -4,456 +4,693 @@
       "id": "FF-GVG-01",
       "segment": "Great-value Gaming",
       "tier": "Budget",
-      "name": "Atlas Essential",
+      "name": "Galileo",
       "description": "1080p performance without cutting corners.",
       "use": "1080p gaming, esports and first gaming PC",
       "components": {
-        "cpu": "AMD Ryzen 5 5600",
-        "motherboard": "MSI B550M PRO-VDH WIFI",
-        "ram": "32GB (2x16GB) DDR4-3200",
-        "gpu": "NVIDIA GeForce RTX 5050 8GB",
+        "cpu": "AMD Ryzensets 5 5600X Processor",
+        "motherboard": "ASUS TUF Gaming B550-PLUS",
+        "ram": "32GB (2x16GB) DDR4-3200 CL16",
+        "gpu": "Gigabyte GeForce RTX 5060 GAMING OC V2 8G Graphics Card - 8G",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "Montech AIR 100 ARGB",
-        "psu": "Corsair CX650 650W 80+ Bronze",
-        "cooling": "Thermalright Assassin X 120 SE",
+        "case": "MSI MAG FORGE 112R Mid-Tower PC Case",
+        "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
+        "cooling": "TR-Thermalright Assassin X 120R SE ARGB CPU Cooler-4 Heat",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14883,
+        "motherboard": 15038,
+        "ram": 21418,
+        "gpu": 20826,
+        "storage": 20817,
+        "cooling": 15714,
+        "psu": 15128
       }
     },
     {
       "id": "FF-GVG-02",
       "segment": "Great-value Gaming",
       "tier": "Mid-range",
-      "name": "Atlas Pulse",
+      "name": "Cerritos",
       "description": "High-refresh 1440p, built around real value.",
       "use": "1440p gaming, streaming and longevity",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "ASRock B850 Steel Legend WiFi",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9060 XT 16GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Asrock Radeon RX 9060 XT Challenger OC 16GB GDDR6",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Montech SKY TWO GX",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Thermalright Peerless Assassin 120 SE",
+        "case": "Lian Li Lancool 207",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "gpu": 17409,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15150,
+        "case": 20551
       }
     },
     {
       "id": "FF-GVG-03",
       "segment": "Great-value Gaming",
       "tier": "High-end",
-      "name": "Atlas Apex",
+      "name": "Voyager",
       "description": "Premium 1440p and confident 4K value.",
       "use": "High-refresh 1440p and entry 4K",
       "components": {
-        "cpu": "AMD Ryzen 7 9800X3D",
-        "motherboard": "ASUS TUF Gaming X870-PLUS WIFI",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9070 16GB",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Lian Li LANCOOL 207",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 240",
+        "case": "Lian Li Lancool 207",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14926,
+        "motherboard": 15080,
+        "ram": 20765,
+        "gpu": 13950,
+        "storage": 21394,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 20551
       }
     },
     {
       "id": "FF-HPG-01",
       "segment": "High-performance Gaming",
       "tier": "Budget",
-      "name": "Vortex Start",
+      "name": "Columbus",
       "description": "Serious frame rates with a productivity-capable CPU.",
       "use": "1440p gaming, DLSS 4 and creator side-projects",
       "components": {
-        "cpu": "Intel Core Ultra 5 250K Plus",
-        "motherboard": "MSI Z890 GAMING PLUS WIFI",
-        "ram": "32GB (2x16GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "Intel Core Ultra 5 Processor 250K Plus",
+        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "NZXT H5 Flow",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Thermalright Phantom Spirit 120 SE",
+        "case": "NZXT H6 Flow",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14937,
+        "motherboard": 17153,
+        "ram": 20765,
+        "gpu": 16021,
+        "storage": 15349,
+        "cooling": 14845,
+        "psu": 15150,
+        "case": 20502
       }
     },
     {
       "id": "FF-HPG-02",
       "segment": "High-performance Gaming",
       "tier": "Mid-range",
-      "name": "Prometheus ChromaFlair",
+      "name": "Defiant",
       "description": "Beautiful machines, built to be admired.",
       "use": "Premium 1440p/4K gaming and showcase build",
       "components": {
-        "cpu": "AMD Ryzen 7 7800X3D",
-        "motherboard": "ASUS PRIME X870-P",
-        "ram": "32GB (2x16GB) Lexar DDR5-6400 CL38",
-        "gpu": "AMD Radeon RX 9070 XT 16GB",
-        "storage": "1TB PCIe 3.0 NVMe SSD",
-        "case": "APNX Creator C1 ChromaFlair",
-        "psu": "Corsair RM750i 750W modular",
-        "cooling": "Thermalright Aqua Elite 240 V3",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS PRIME X870-P WIFI AMD ATX motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
+        "storage": "2TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14926,
+        "motherboard": 15078,
+        "ram": 20765,
+        "gpu": 13950,
+        "storage": 21394,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 21415
       }
     },
     {
       "id": "FF-HPG-03",
       "segment": "High-performance Gaming",
       "tier": "High-end",
-      "name": "Vortex Titan",
+      "name": "Titan",
       "description": "No-compromise 4K performance.",
       "use": "4K high-refresh gaming, VR and heavy creation",
       "components": {
-        "cpu": "AMD Ryzen 7 9850X3D",
-        "motherboard": "ASUS ROG Crosshair X870E Hero",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "NVIDIA GeForce RTX 5090 32GB",
+        "cpu": "AMD RYZEN™ 7 9850X3D",
+        "motherboard": "GIGABYTE X870E AORUS ELITE WIFI7 Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design North XL",
-        "psu": "Corsair HX1200i 1200W 80+ Platinum",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "case": "Fractal Design North XL Full Tower Charcoal Black Case",
+        "psu": "CORSAIR RM1000e 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14934,
+        "motherboard": 15666,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 15149,
+        "case": 17497
       }
     },
     {
       "id": "FF-STU-01",
       "segment": "Student Hybrid",
       "tier": "Budget",
-      "name": "Campus AI Mini",
-      "description": "Small, quiet and genuinely useful every day.",
-      "use": "Study, office, media, coding and NPU-assisted apps",
+      "name": "Copernicus",
+      "description": "A serviceable everyday study desktop.",
+      "use": "Study, office, media and coding",
       "components": {
-        "cpu": "AMD Ryzen AI 5 340 (integrated)",
-        "motherboard": "OEM compact APU mainboard (included)",
-        "ram": "32GB LPDDR5X",
-        "gpu": "AMD Radeon 840M integrated",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "AMD Radeon integrated graphics",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "ASUS NUC 14 Pro-style compact chassis",
-        "psu": "External 120W power adapter",
-        "cooling": "Integrated low-noise cooling",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "Gigabyte P650G PG5 80 Plus Gold 650w PCIe 5.1 650W",
+        "cooling": "ARCTIC Freezer 36",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "storage": 20817,
+        "cooling": 14842,
+        "psu": 20570,
+        "case": 20760
       }
     },
     {
       "id": "FF-STU-02",
       "segment": "Student Hybrid",
       "tier": "Mid-range",
-      "name": "Campus Studio",
+      "name": "Equinox",
       "description": "Study by day, 1440p play by night.",
       "use": "University work, coding, media and value gaming",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI B850 GAMING PLUS WIFI",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "Intel Arc B580 12GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "ASRock Intel Arc B570 Challenger OC 10GB GDDR6 Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Pop Air",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Thermalright Assassin X 120 SE",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "gpu": 20807,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 20760
       }
     },
     {
       "id": "FF-STU-03",
       "segment": "Student Hybrid",
       "tier": "High-end",
-      "name": "Campus Pro",
+      "name": "Discovery",
       "description": "For design courses, code and serious downtime.",
       "use": "Design, engineering coursework, Adobe and 1440p gaming",
       "components": {
-        "cpu": "Intel Core Ultra 7 270K Plus",
-        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5070 Ti 16GB",
+        "cpu": "AMD RYZEN ™ 7 9800X 3D Desktop Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "MSI GeForce RTX 5070 12G VENTUS 2X OC Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Lian Li LANCOOL 207",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 240",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14926,
+        "motherboard": 15080,
+        "ram": 19831,
+        "gpu": 13451,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15143,
+        "case": 20760
       }
     },
     {
       "id": "FF-BOF-01",
       "segment": "Business & Office",
       "tier": "Budget",
-      "name": "Deskwise Essential",
+      "name": "Hawking",
       "description": "Fast, tidy and ready for work.",
       "use": "Office, bookkeeping, browsers and multi-monitor work",
       "components": {
-        "cpu": "AMD Ryzen 5 5600G",
-        "motherboard": "MSI B550M PRO-VDH WIFI",
-        "ram": "32GB (2x16GB) DDR4-3200",
+        "cpu": "Intel Core i3-14100 processor 12 MB Smart Cache Box",
+        "motherboard": "ASUS Prime H610M-A WIFI D4 Intel H610",
+        "ram": "32GB (2x16GB) DDR4-3200 CL16",
         "gpu": "Radeon Vega integrated",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Core 1100",
-        "psu": "Corsair CX550 550W 80+ Bronze",
-        "cooling": "AMD Wraith Stealth",
+        "case": "Lian Li VECTOR V100R MINI Micro-ATX Gaming PC Case",
+        "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
+        "cooling": "TR-Thermalright Assassin X 120R SE ARGB CPU Cooler-4 Heat",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14911,
+        "motherboard": 15051,
+        "ram": 21418,
+        "storage": 20817,
+        "cooling": 15714,
+        "psu": 15128,
+        "case": 17401
       }
     },
     {
       "id": "FF-BOF-02",
       "segment": "Business & Office",
       "tier": "Mid-range",
-      "name": "Deskwise Pro",
+      "name": "Reliant",
       "description": "A quiet professional desktop with modern AI capability.",
       "use": "Teams, Excel, operational systems and dual displays",
       "components": {
-        "cpu": "Intel Core Ultra 5 250K Plus",
-        "motherboard": "ASUS Pro Q870M-C-CSM",
-        "ram": "32GB (2x16GB) DDR5-6400",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
         "gpu": "Intel integrated graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Define 7 Compact",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Noctua NH-U12S redux",
+        "case": "Fractal Design Define R5",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 14755
       }
     },
     {
       "id": "FF-BOF-03",
       "segment": "Business & Office",
       "tier": "High-end",
-      "name": "Deskwise Executive",
-      "description": "Power for demanding local workloads without gaming aesthetics.",
-      "use": "Executive office, local NPU features and travel-friendly workspace",
+      "name": "Excelsior",
+      "description": "A serviceable office workstation for demanding multitasking.",
+      "use": "Large spreadsheets, office multitasking and local business applications",
       "components": {
-        "cpu": "AMD Ryzen AI 7 350 (integrated)",
-        "motherboard": "OEM compact APU mainboard (included)",
-        "ram": "64GB LPDDR5X",
-        "gpu": "AMD Radeon 860M integrated",
+        "cpu": "AMD Ryzensets 7 9700X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "AMD Radeon integrated graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Premium compact aluminium mini-PC chassis",
-        "psu": "External 180W power adapter",
-        "cooling": "Integrated low-noise cooling",
+        "case": "Fractal Design Define R5",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "ARCTIC Freezer 36",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14919,
+        "motherboard": 15040,
+        "ram": 19831,
+        "storage": 21394,
+        "cooling": 14842,
+        "psu": 15950,
+        "case": 14755
       }
     },
     {
       "id": "FF-CCR-01",
       "segment": "Content Creation",
       "tier": "Budget",
-      "name": "Creator Forge",
+      "name": "Goddard",
       "description": "A practical production desk in one box.",
       "use": "Photoshop, Premiere, 4K editing and streaming",
       "components": {
-        "cpu": "Intel Core Ultra 5 250K Plus",
-        "motherboard": "MSI Z890 GAMING PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "Intel Core Ultra 5 Processor 250K Plus",
+        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Corsair 3500X",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 240",
+        "case": "CORSAIR 3500X Mid-Tower ATX PC Case",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14937,
+        "motherboard": 17153,
+        "ram": 19831,
+        "gpu": 16021,
+        "storage": 21394,
+        "cooling": 14855,
+        "psu": 15150,
+        "case": 20761
       }
     },
     {
       "id": "FF-CCR-02",
       "segment": "Content Creation",
       "tier": "Mid-range",
-      "name": "Creator Signal",
+      "name": "Stargazer",
       "description": "Fast timelines, fast renders, no compromises on storage.",
       "use": "4K/6K editing, After Effects, Blender and client work",
       "components": {
-        "cpu": "Intel Core Ultra 7 270K Plus",
-        "motherboard": "ASUS ProArt Z890-CREATOR WIFI",
-        "ram": "64GB (2x32GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5080 16GB",
+        "cpu": "Intel Core Ultra 7 Processor 270K Plus",
+        "motherboard": "ASUS ROG Strix Z890-F Gaming WiFi Intel® LGA 1851",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "ASUS ProArt PA602",
-        "psu": "Corsair RM1000x 1000W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM1000e 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14938,
+        "motherboard": 15083,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 15149,
+        "case": 21415
       }
     },
     {
       "id": "FF-CCR-03",
       "segment": "Content Creation",
       "tier": "High-end",
-      "name": "Creator Nova",
+      "name": "Odyssey",
       "description": "Your own post-production workstation.",
       "use": "8K editing, 3D, VFX, rendering and AI-assisted production",
       "components": {
-        "cpu": "AMD Ryzen 9 9950X",
-        "motherboard": "ASUS ProArt X870E-Creator WiFi",
-        "ram": "128GB (4x32GB) DDR5-5600",
-        "gpu": "NVIDIA GeForce RTX 5090 32GB",
-        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB project SSD",
-        "case": "Fractal Design Define 7 XL",
-        "psu": "Corsair HX1200i 1200W 80+ Platinum",
-        "cooling": "Arctic Liquid Freezer III 420",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
+        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR RM1000x Fully Modular Low-Noise ATX Power Supply 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 420",
         "os": "Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 21537,
+        "psu": 16177,
+        "case": 17154,
+        "storage_secondary": 15951
       }
     },
     {
       "id": "FF-AIW-01",
       "segment": "AI Workstation",
       "tier": "Budget",
-      "name": "Localhost 16",
+      "name": "Chaffee",
       "description": "Your first genuinely useful private AI machine.",
       "use": "Ollama, coding assistants and small/quantised local LLMs",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI MAG B850 Tomahawk MAX WiFi",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI MAG B850 TOMAHAWK WIFI Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Meshify 2 Compact",
-        "psu": "Corsair RM750e 750W 80+ Gold",
-        "cooling": "Thermalright Peerless Assassin 120 SE",
+        "case": "Lian Li Lancool 216 RGB ATX Mid Tower Gaming",
+        "psu": "CORSAIR RM750e 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Pro + Ubuntu option"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 16445,
+        "ram": 19831,
+        "gpu": 16021,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15150,
+        "case": 17211
       }
     },
     {
       "id": "FF-AIW-02",
       "segment": "AI Workstation",
       "tier": "Mid-range",
-      "name": "Localhost 32",
+      "name": "Rhode Island",
       "description": "High-VRAM local AI without workstation-server excess.",
       "use": "High-VRAM inference, ROCm-compatible workloads and data work",
       "components": {
-        "cpu": "AMD Ryzen 9 9950X",
-        "motherboard": "ASUS ProArt X870E-Creator WiFi",
-        "ram": "128GB (4x32GB) DDR5-5600",
-        "gpu": "ASRock AMD Radeon AI PRO R9700 Creator 32GB",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Asrock Radeon AI Pro R9700 Creator 32GB GDDR6 PCI-Express",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Meshify 2 XL",
-        "psu": "Corsair RM1000x 1000W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR RM1000e 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Ubuntu 24.04 LTS + Windows 11 Pro dual-boot"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 20964,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 15149,
+        "case": 17154
       }
     },
     {
       "id": "FF-AIW-03",
       "segment": "AI Workstation",
       "tier": "High-end",
-      "name": "Localhost 48",
+      "name": "Enterprise",
       "description": "A serious private AI server for continuous work.",
       "use": "48GB local models, continuous inference and multi-GPU expansion",
       "components": {
-        "cpu": "AMD Ryzen Threadripper PRO 7975WX",
-        "motherboard": "ASUS Pro WS WRX90E-SAGE SE",
-        "ram": "256GB (8x32GB) DDR5 ECC RDIMM",
-        "gpu": "NVIDIA RTX 6000 Ada 48GB",
-        "storage": "4TB PCIe 4.0 NVMe SSD + 8TB data SSD",
-        "case": "Corsair 9000D Airflow",
-        "psu": "Corsair AX1600i 1600W 80+ Titanium",
-        "cooling": "Noctua NH-U14S TR5-SP6",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Asrock Radeon AI Pro R9700 Creator 32GB GDDR6 PCI-Express",
+        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR HX1200i 1200W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 420",
         "os": "Ubuntu 24.04 LTS + Windows 11 Pro"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 20964,
+        "storage": 15951,
+        "cooling": 21537,
+        "psu": 20489,
+        "case": 17154,
+        "storage_secondary": 15951
       }
     },
     {
       "id": "FF-SWD-01",
       "segment": "Software Development",
       "tier": "Budget",
-      "name": "Codebase",
+      "name": "Sakharov",
       "description": "Fast builds, containers and plenty of RAM.",
       "use": "VS Code, Docker, local databases and occasional GPU work",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "MSI B850 GAMING PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "Intel Arc B580 12GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASRock Intel Arc B570 Challenger OC 10GB GDDR6 Graphics",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Pop Air",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Thermalright Peerless Assassin 120 SE",
+        "case": "Fractal Design Pop Air Black",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Pro + WSL2"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 19831,
+        "gpu": 20807,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 20760
       }
     },
     {
       "id": "FF-SWD-02",
       "segment": "Software Development",
       "tier": "Mid-range",
-      "name": "Compiler",
+      "name": "Protostar",
       "description": "A local development lab that still looks sharp.",
       "use": "Large codebases, containers, local AI assistants and virtual machines",
       "components": {
-        "cpu": "Intel Core Ultra 7 270K Plus",
-        "motherboard": "ASUS ProArt Z890-CREATOR WIFI",
-        "ram": "96GB (2x48GB) DDR5-6400",
-        "gpu": "NVIDIA GeForce RTX 5060 Ti 16GB",
+        "cpu": "Intel Core Ultra 7 Processor 270K Plus",
+        "motherboard": "ASUS TUF GAMING Z890-PLUS WIFI Intel ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "ASUS NVIDIA GeForce RTX 5060 Ti DUAL OC 16GB",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design North",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Noctua NH-D15 G2",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Pro + Ubuntu VM"
+      },
+      "pins": {
+        "cpu": 14938,
+        "motherboard": 17153,
+        "ram": 19831,
+        "gpu": 16021,
+        "storage": 15951,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 21415
       }
     },
     {
       "id": "FF-SWD-03",
       "segment": "Software Development",
       "tier": "High-end",
-      "name": "Shipyard",
+      "name": "Prometheus",
       "description": "Build, test and run locally at scale.",
       "use": "Compiling, multiple VMs, AI-assisted development and GPU compute",
       "components": {
-        "cpu": "AMD Ryzen 9 9950X",
-        "motherboard": "ASUS ProArt X870E-Creator WiFi",
-        "ram": "128GB (4x32GB) DDR5-5600",
-        "gpu": "NVIDIA GeForce RTX 5080 16GB",
-        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB build-cache SSD",
-        "case": "Fractal Design Define 7 XL",
-        "psu": "Corsair RM1000x 1000W 80+ Gold",
-        "cooling": "Arctic Liquid Freezer III 360",
+        "cpu": "AMD Ryzensets 9 9950X Processor",
+        "motherboard": "ASUS ProArt X870E-Creator WiFi AMD AM5 ATX Content Creator",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Palit GeForce RTX 5080 Infinity 3 16GB GDDR7 PCI-Express",
+        "storage": "4TB PCIe 4.0 NVMe SSD + 4TB PCIe 4.0 NVMe SSD",
+        "case": "Fractal Design Define 7 XL Black Brushed Aluminum/Steel E-ATX",
+        "psu": "CORSAIR RM1000x Fully Modular Low-Noise ATX Power Supply 1000W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 360 A-RGB",
         "os": "Windows 11 Pro + Ubuntu 24.04 dual-boot"
+      },
+      "pins": {
+        "cpu": 14922,
+        "motherboard": 15046,
+        "ram": 19831,
+        "gpu": 19690,
+        "storage": 15951,
+        "cooling": 14856,
+        "psu": 16177,
+        "case": 17154,
+        "storage_secondary": 15951
       }
     },
     {
       "id": "FF-FAM-01",
       "segment": "Family & Home",
       "tier": "Budget",
-      "name": "Hearth",
+      "name": "Cochrane",
       "description": "The reliable household computer.",
       "use": "Homework, video calls, browsing, photos and light games",
       "components": {
-        "cpu": "AMD Ryzen 5 5600G",
-        "motherboard": "MSI B550M PRO-VDH WIFI",
-        "ram": "32GB (2x16GB) DDR4-3200",
+        "cpu": "Intel Core i3-14100 processor 12 MB Smart Cache Box",
+        "motherboard": "ASUS Prime H610M-A WIFI D4 Intel H610",
+        "ram": "32GB (2x16GB) DDR4-3200 CL16",
         "gpu": "Radeon Vega integrated",
         "storage": "1TB PCIe 4.0 NVMe SSD",
-        "case": "Fractal Design Core 1100",
-        "psu": "Corsair CX550 550W 80+ Bronze",
-        "cooling": "AMD Wraith Stealth",
+        "case": "CiT Level 5 Gaming PC Case",
+        "psu": "CORSAIR CX650 80 PLUS Bronze Non Modular Low-Noise ATX 650W",
+        "cooling": "TR-Thermalright Assassin X 120R SE ARGB CPU Cooler-4 Heat",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14911,
+        "motherboard": 15051,
+        "ram": 21418,
+        "storage": 20817,
+        "cooling": 15714,
+        "psu": 15128,
+        "case": 14807
       }
     },
     {
       "id": "FF-FAM-02",
       "segment": "Family & Home",
       "tier": "Mid-range",
-      "name": "Haven",
+      "name": "Grissom",
       "description": "The home computer that also plays properly.",
       "use": "Family media, school work, photo storage and 1440p gaming",
       "components": {
-        "cpu": "AMD Ryzen 5 9600X",
-        "motherboard": "ASRock B850 Steel Legend WiFi",
-        "ram": "32GB (2x16GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9060 XT 16GB",
+        "cpu": "AMD Ryzensets 5 9600X Processor",
+        "motherboard": "MSI B850 GAMING PLUS WIFI6E Motherboard",
+        "ram": "32GB (2x16GB) DDR5-6000 CL38",
+        "gpu": "Asrock Radeon RX 9060 XT Challenger OC 16GB GDDR6",
         "storage": "2TB PCIe 4.0 NVMe SSD",
-        "case": "Montech AIR 100 ARGB",
-        "psu": "Corsair RM650e 650W 80+ Gold",
-        "cooling": "Thermalright Assassin X 120 SE",
+        "case": "MSI MAG FORGE 320R AIRFLOW Mid-Tower PC Case",
+        "psu": "Gigabyte UD750GM PG5 V2 80 Plus Gold Fully Modular 750W",
+        "cooling": "Thermalright Peerless Assassin 120 SE CPU Air Cooler",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 12047,
+        "motherboard": 15040,
+        "ram": 20765,
+        "gpu": 17409,
+        "storage": 21394,
+        "cooling": 14845,
+        "psu": 15950,
+        "case": 14771
       }
     },
     {
       "id": "FF-FAM-03",
       "segment": "Family & Home",
       "tier": "High-end",
-      "name": "Horizon",
+      "name": "Galaxy",
       "description": "A beautiful shared home hub with proper power.",
       "use": "Family photo/video hub, 4K media, home office and gaming",
       "components": {
-        "cpu": "AMD Ryzen 7 9700X",
-        "motherboard": "ASUS TUF Gaming X870-PLUS WIFI",
-        "ram": "64GB (2x32GB) DDR5-6000 CL30",
-        "gpu": "AMD Radeon RX 9070 16GB",
+        "cpu": "AMD Ryzensets 7 9700X Processor",
+        "motherboard": "ASUS TUF GAMING X870-PLUS WIFI AMD ATX motherboard",
+        "ram": "64GB (2x32GB) DDR5-6000 CL40",
+        "gpu": "Gigabyte Radeon RX 9070 XT GAMING OC 16G Graphics",
         "storage": "4TB PCIe 4.0 NVMe SSD",
-        "case": "APNX Creator C1 ChromaFlair",
-        "psu": "Corsair RM850e 850W 80+ Gold",
-        "cooling": "Thermalright Aqua Elite 240 V3",
+        "case": "Fractal Design North Tempered Glass Mid Tower Case",
+        "psu": "CORSAIR RM850e 850W",
+        "cooling": "ARCTIC Liquid Freezer III Pro 240",
         "os": "Windows 11 Home"
+      },
+      "pins": {
+        "cpu": 14919,
+        "motherboard": 15080,
+        "ram": 19831,
+        "gpu": 13950,
+        "storage": 15951,
+        "cooling": 14855,
+        "psu": 15143,
+        "case": 21415
       }
     }
   ],
@@ -489,7 +726,7 @@
       "model": "y60"
     },
     {
-      "name": "CORSAIR 3000D RGB AIRFLOW Mid-Tower PC Case \u2013 3x AR120 RGB Fans \u2013 Three-Slot GPU Support \u2013 Fits up to 8x 120mm Fans \u2013 High-Airflow Design \u2013 Black",
+      "name": "CORSAIR 3000D RGB AIRFLOW Mid-Tower PC Case â€“ 3x AR120 RGB Fans â€“ Three-Slot GPU Support â€“ Fits up to 8x 120mm Fans â€“ High-Airflow Design â€“ Black",
       "brand": "corsair",
       "model": "3000d"
     },
@@ -589,7 +826,7 @@
       "model": "c8"
     },
     {
-      "name": "Lian Li V100 Mid Tower Case \u2013 Black, ATX Support, Mesh Front Panel, Tempered Glass, USB-C, Tool-Free Side Panel",
+      "name": "Lian Li V100 Mid Tower Case â€“ Black, ATX Support, Mesh Front Panel, Tempered Glass, USB-C, Tool-Free Side Panel",
       "brand": "lian",
       "model": "v100"
     },
@@ -599,7 +836,7 @@
       "model": "jet"
     },
     {
-      "name": "CORSAIR AIR 5400 RS-R ARGB Triple-Chamber Mid-Tower Panoramic PC Case \u2013 3x Pre-Installed Reverse-Rotor RS120-R ARGB Fans, Low-Noise, High Airflow Ducts, Reverse Motherboard Support \u2013 Black | 3 pre-ins",
+      "name": "CORSAIR AIR 5400 RS-R ARGB Triple-Chamber Mid-Tower Panoramic PC Case â€“ 3x Pre-Installed Reverse-Rotor RS120-R ARGB Fans, Low-Noise, High Airflow Ducts, Reverse Motherboard Support â€“ Black | 3 pre-ins",
       "brand": "corsair",
       "model": "5400"
     },
@@ -609,7 +846,7 @@
       "model": "600"
     },
     {
-      "name": "Lian Li LANCOOL 217 Infinity Mid-Tower PC Case \u2013 Tempered Glass Infinity Mirror Front Panel, Dual 170mm ARGB Fans, Modular PSU Mount, 380mm GPU Clearance, SSI-EEB Support, Adjustable I/O Black",
+      "name": "Lian Li LANCOOL 217 Infinity Mid-Tower PC Case â€“ Tempered Glass Infinity Mirror Front Panel, Dual 170mm ARGB Fans, Modular PSU Mount, 380mm GPU Clearance, SSI-EEB Support, Adjustable I/O Black",
       "brand": "lian",
       "model": "217"
     },
@@ -629,7 +866,7 @@
       "model": "207"
     },
     {
-      "name": "FOIFKIN F1 ATX PC Case - Pre-installed 6 PWM ARGB Fans, Mid-Tower Computer Case, Gaming PC Case full tower, 270\u00b0 Panorama Tempered Glass, with Type-C, ATX Case Black(Black, F1)",
+      "name": "FOIFKIN F1 ATX PC Case - Pre-installed 6 PWM ARGB Fans, Mid-Tower Computer Case, Gaming PC Case full tower, 270Â° Panorama Tempered Glass, with Type-C, ATX Case Black(Black, F1)",
       "brand": "foifkin",
       "model": "f1"
     },
@@ -659,12 +896,12 @@
       "model": "kz08"
     },
     {
-      "name": "CORSAIR 2500X Small-Tower mATX Dual Chamber PC Case \u2013 Panoramic Tempered Glass \u2013 Reverse Connection Motherboard Compatible \u2013 No Fans Included \u2013 Black",
+      "name": "CORSAIR 2500X Small-Tower mATX Dual Chamber PC Case â€“ Panoramic Tempered Glass â€“ Reverse Connection Motherboard Compatible â€“ No Fans Included â€“ Black",
       "brand": "corsair",
       "model": "2500x"
     },
     {
-      "name": "CORSAIR FRAME 4500X RS-R ARGB Panoramic Glass Mid-Tower PC Case \u2013 InfiniRail Mounting System, Fits Dual 360mm Radiators, GPU Anti-Sag, 3x RS120R Fans Included \u2013 Black",
+      "name": "CORSAIR FRAME 4500X RS-R ARGB Panoramic Glass Mid-Tower PC Case â€“ InfiniRail Mounting System, Fits Dual 360mm Radiators, GPU Anti-Sag, 3x RS120R Fans Included â€“ Black",
       "brand": "corsair",
       "model": "4500x"
     },
@@ -684,7 +921,7 @@
       "model": "li"
     },
     {
-      "name": "ANSAITE PC Case Pre-Installed 6 \u00d7 120mm PWM ARGB Fan, ATX Mid Tower PC Gaming Case, Computer case with Panoramic View Tempered Glass Front & Side Panel, Type C Port, Black",
+      "name": "ANSAITE PC Case Pre-Installed 6 Ã— 120mm PWM ARGB Fan, ATX Mid Tower PC Gaming Case, Computer case with Panoramic View Tempered Glass Front & Side Panel, Type C Port, Black",
       "brand": "ansaite",
       "model": "6"
     },
@@ -704,12 +941,12 @@
       "model": "mid"
     },
     {
-      "name": "PC CASE ATX 5 Fans Pre-Installed, Type-C Mid Tower Computer Case with Full-View Dual Tempered Glass, Gaming PC Case,Black,K4\uff082026 Update Version\uff09",
+      "name": "PC CASE ATX 5 Fans Pre-Installed, Type-C Mid Tower Computer Case with Full-View Dual Tempered Glass, Gaming PC Case,Black,K4ï¼ˆ2026 Update Versionï¼‰",
       "brand": "pc",
       "model": "5"
     },
     {
-      "name": "ARGB Panoramic Mid-Tower PC Case \u2013 7x Pre-Installed Fans, Mid Tower Computer Case with Full-View Dual Tempered Glass, ATX Gaming PC Case,Black,P4",
+      "name": "ARGB Panoramic Mid-Tower PC Case â€“ 7x Pre-Installed Fans, Mid Tower Computer Case with Full-View Dual Tempered Glass, ATX Gaming PC Case,Black,P4",
       "brand": "argb",
       "model": "panoramic"
     },
@@ -729,7 +966,7 @@
       "model": "vsk-4000b-u3/u2"
     },
     {
-      "name": "CORSAIR 2500D AIRFLOW Small-Tower mATX Dual Chamber PC Case \u2013 Tempered Glass \u2013 Reverse Connection Motherboard Compatible \u2013 No Fans Included \u2013 Black",
+      "name": "CORSAIR 2500D AIRFLOW Small-Tower mATX Dual Chamber PC Case â€“ Tempered Glass â€“ Reverse Connection Motherboard Compatible â€“ No Fans Included â€“ Black",
       "brand": "corsair",
       "model": "2500d"
     },
@@ -744,7 +981,7 @@
       "model": "100l"
     },
     {
-      "name": "ASUS A31 White ATX Mid-Tower Gaming Case, Dual-Sided Tempered Glass, Frameless Design, BTF Hidden Connectors, 360 AIO Support, 8\u00b0 Angled Base, ARGB Ready, Optimized Airflow, Seamless Cable Management",
+      "name": "ASUS A31 White ATX Mid-Tower Gaming Case, Dual-Sided Tempered Glass, Frameless Design, BTF Hidden Connectors, 360 AIO Support, 8Â° Angled Base, ARGB Ready, Optimized Airflow, Seamless Cable Management",
       "brand": "asus",
       "model": "a31"
     },
@@ -799,12 +1036,12 @@
       "model": "atx"
     },
     {
-      "name": "ANSAITE ATX PC Case Pre-Installed 9 \u00d7 120mm PWM ARGB Fan,Mid Tower Computer Case with Full-View Dual Tempered Glass, Gaming PC Case With Type-C,420mm Radiator Support,Black,K9",
+      "name": "ANSAITE ATX PC Case Pre-Installed 9 Ã— 120mm PWM ARGB Fan,Mid Tower Computer Case with Full-View Dual Tempered Glass, Gaming PC Case With Type-C,420mm Radiator Support,Black,K9",
       "brand": "ansaite",
       "model": "9"
     },
     {
-      "name": "ANSAITE Mid-Tower PC Case - 7 \u00d7 Pre-Installed 120mm PWM ARGB Fans,Panoramic Tempered Glass Computer Case with Type-C,360mm Radiator Support,Fits up to 10x 120mm Fans,Black",
+      "name": "ANSAITE Mid-Tower PC Case - 7 Ã— Pre-Installed 120mm PWM ARGB Fans,Panoramic Tempered Glass Computer Case with Type-C,360mm Radiator Support,Fits up to 10x 120mm Fans,Black",
       "brand": "ansaite",
       "model": "7"
     },
@@ -864,7 +1101,7 @@
       "model": "atx"
     },
     {
-      "name": "Phanteks XT V3 Micro-ATX PC Case with Dual Tempered Glass Panels, Front PSU Mount, 360mm Radiator Support, Reverse Airflow Fans Included, 430mm GPU Clearance \u2013 Black",
+      "name": "Phanteks XT V3 Micro-ATX PC Case with Dual Tempered Glass Panels, Front PSU Mount, 360mm Radiator Support, Reverse Airflow Fans Included, 430mm GPU Clearance â€“ Black",
       "brand": "phanteks",
       "model": "v3"
     },
@@ -899,7 +1136,7 @@
       "model": "p1"
     },
     {
-      "name": "Mars Gaming MC-VIEW Pink, Micro-ATX Mini Gaming Tower Case, Frameless 90\u00b0 Tempered Glass, Modular Dual-Chamber Frame, Full Liquid Cooling Support",
+      "name": "Mars Gaming MC-VIEW Pink, Micro-ATX Mini Gaming Tower Case, Frameless 90Â° Tempered Glass, Modular Dual-Chamber Frame, Full Liquid Cooling Support",
       "brand": "mars",
       "model": "gaming"
     },
@@ -934,7 +1171,7 @@
       "model": "magnetic"
     },
     {
-      "name": "FOIFKIN F100 Micro-ATX PC Case with 3 ARGB Fans, Black MicroATX Case, Gaming PC Case, Mini-Tower Computer Case, 240mm Radiator Support, 270\u00b0 Panoramic Tempered Glass",
+      "name": "FOIFKIN F100 Micro-ATX PC Case with 3 ARGB Fans, Black MicroATX Case, Gaming PC Case, Mini-Tower Computer Case, 240mm Radiator Support, 270Â° Panoramic Tempered Glass",
       "brand": "foifkin",
       "model": "f100"
     },
@@ -959,12 +1196,12 @@
       "model": "2"
     },
     {
-      "name": "Phanteks Evolv Series S2 Mid-Tower PC Case \u2013 Silver & Black, Tempered Glass Showcase Design, Integrated D-RGB Lighting, E-ATX/ATX Support",
+      "name": "Phanteks Evolv Series S2 Mid-Tower PC Case â€“ Silver & Black, Tempered Glass Showcase Design, Integrated D-RGB Lighting, E-ATX/ATX Support",
       "brand": "phanteks",
       "model": "s2"
     },
     {
-      "name": "DIY Open Frame PC Case \u2013 Test Bench Chassis for ATX/M-ATX/ITX Motherboards, Stackable Mining Rig & Desktop Open Air Computer",
+      "name": "DIY Open Frame PC Case â€“ Test Bench Chassis for ATX/M-ATX/ITX Motherboards, Stackable Mining Rig & Desktop Open Air Computer",
       "brand": "diy",
       "model": "open"
     },
@@ -979,7 +1216,7 @@
       "model": "destroyer"
     },
     {
-      "name": "CiT Eclipse Mini mATX Gaming PC Case \u2013 Dual Chamber Design - Panoramic Tempered Glass - including 3 x 120mm ARGB Fans, 6-Port PWM Hub, AIO Support, USB 3.0, USB 2.0, HD Audio | White",
+      "name": "CiT Eclipse Mini mATX Gaming PC Case â€“ Dual Chamber Design - Panoramic Tempered Glass - including 3 x 120mm ARGB Fans, 6-Port PWM Hub, AIO Support, USB 3.0, USB 2.0, HD Audio | White",
       "brand": "cit",
       "model": "eclipse"
     },
@@ -1024,7 +1261,7 @@
       "model": "is3"
     },
     {
-      "name": "Jonsbo D41 Standard ATX PC Case \u2013 White, Tempered Glass",
+      "name": "Jonsbo D41 Standard ATX PC Case â€“ White, Tempered Glass",
       "brand": "jonsbo",
       "model": "d41"
     },
@@ -1049,7 +1286,7 @@
       "model": "tk-1"
     },
     {
-      "name": "Jonsbo D31 Standard Micro-ATX PC Case \u2013 White, Tempered Glass",
+      "name": "Jonsbo D31 Standard Micro-ATX PC Case â€“ White, Tempered Glass",
       "brand": "jonsbo",
       "model": "d31"
     },
@@ -1169,7 +1406,7 @@
       "model": "kz02"
     },
     {
-      "name": "Corsair 6500D AIRFLOW Mid-Tower Dual Chamber PC Case \u2013 White CC-9011260-WW",
+      "name": "Corsair 6500D AIRFLOW Mid-Tower Dual Chamber PC Case â€“ White CC-9011260-WW",
       "brand": "corsair",
       "model": "6500d"
     },
@@ -1189,7 +1426,7 @@
       "model": "500"
     },
     {
-      "name": "Jonsbo MOD-3 Mini Micro-ATX PC Showcase \u2013 White Tempered Glass",
+      "name": "Jonsbo MOD-3 Mini Micro-ATX PC Showcase â€“ White Tempered Glass",
       "brand": "jonsbo",
       "model": "mod-3"
     },
@@ -1354,7 +1591,7 @@
       "model": "420mm"
     },
     {
-      "name": "ANSAITE ARGB Mid-Tower ATX PC Case \u2013 Panoramic Tempered Glass \u2013 7 x 120mm Fans Included, 360mm Radiator Support \u2013 Reverse Connection Motherboard Compatible \u2013 White Gaming desktop Computer",
+      "name": "ANSAITE ARGB Mid-Tower ATX PC Case â€“ Panoramic Tempered Glass â€“ 7 x 120mm Fans Included, 360mm Radiator Support â€“ Reverse Connection Motherboard Compatible â€“ White Gaming desktop Computer",
       "brand": "ansaite",
       "model": "argb"
     },

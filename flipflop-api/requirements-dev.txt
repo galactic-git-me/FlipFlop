@@ -1,6 +1,8 @@
 # Dev requirements — no strict pins, resolves cleanly
-fastapi
+# Keep development/test installs aligned with the production compatibility cap.
+fastapi>=0.115.5,<0.142
 uvicorn[standard]
+watchfiles>=1.0,<2.0
 python-dotenv
 
 # Database — SQLite for local dev, PostgreSQL for prod
@@ -42,3 +44,7 @@ reportlab
 
 # Payment Processing
 stripe
+
+# Test runner
+pytest
+pytest-asyncio

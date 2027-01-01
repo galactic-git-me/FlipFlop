@@ -19,6 +19,14 @@ from urllib.parse import quote_plus, unquote, urlparse
 # already-known source.
 _ASIN_PATTERN = re.compile(r"^B0[A-Z0-9]{8}$")
 _AWD_PROMO_BADGE_TITLE = re.compile(r"^save\s+\d+(?:\.\d+)?\s*%$", re.IGNORECASE)
+_PARTS_OR_NON_WORKING_TITLE = re.compile(
+    r"\b(?:broken|not[-\s]+working|parts?\s+only)\b", re.IGNORECASE
+)
+
+# AliExpress search cards can expose a variant, coupon, or "from" price
+# rather than the price for the product in the title. Such values are not
+# actionable complete-component offers and must not influence CPK prices.
+_ALIEXPRESS_MIN_ACTIONABLE_PRICE_GBP = 10.00
 
 _DOMAIN_TO_MARKETPLACE: dict[str, str] = {
     "ebay.co.uk": "ebay",
@@ -26,6 +34,7 @@ _DOMAIN_TO_MARKETPLACE: dict[str, str] = {
     "vinted.co.uk": "vinted",
     "vinted.com": "vinted",
     "overclockers.co.uk": "overclockers",
+    "corsair.com": "corsair",
     "temu.com": "temu",
     # Amazon was missing entirely despite being one of the 5 marketplaces
     # the extension actually scrapes — every Amazon-sourced observation
@@ -47,6 +56,7 @@ _DOMAIN_TO_MARKETPLACE: dict[str, str] = {
     "bargainhardware.co.uk": "bargain_hardware",
     "newegg.com": "newegg_uk",
     "ebuyer.com": "ebuyer",
+    "gamers-outlet.net": "gamers_outlet",
     "google.com": "google_shopping",
     "google.co.uk": "google_shopping",
 }
@@ -76,6 +86,26 @@ def infer_marketplace(url: str | None) -> str | None:
     for domain, marketplace in _DOMAIN_TO_MARKETPLACE.items():
         if host == domain or host.endswith(f".{domain}"):
             return marketplace
+    return None
+
+
+def infer_listing_source(url: str | None, listing_id: str | None = None) -> str | None:
+    """Infer the source, including synthetic IDs used by aggregator cards.
+
+    Google Shopping results link to the merchant page rather than a Google
+    URL, so URL-only inference incorrectly classified them as unknown. The
+    extension's stable synthetic ID preserves that origin. A small number of
+    eBuyer cards can likewise have ``void(0)`` as their URL, while the
+    vendor-qualified ID still identifies the source.
+    """
+    source = infer_marketplace(url)
+    if source is not None:
+        return source
+    value = (listing_id or "").lower()
+    if value.startswith(("google-shopping:", "google_shopping:")):
+        return "google_shopping"
+    if value.startswith("ebuyer:"):
+        return "ebuyer"
     return None
 
 
@@ -124,6 +154,22 @@ _FALLBACK_SEARCH_TEMPLATES: dict[str, str] = {
     "bargain_hardware": "https://www.bargainhardware.co.uk/catalogsearch/result/?q={query}",
     "google_shopping": "https://www.google.com/search?tbm=shop&q={query}",
 }
+
+
+def is_parts_or_non_working_listing(title: str | None) -> bool:
+    """Reject listings explicitly advertised as broken, non-working, or parts only."""
+    return bool(_PARTS_OR_NON_WORKING_TITLE.search(title or ""))
+
+
+def is_implausibly_low_aliexpress_listing(
+    url: str | None, delivered_price: float | None
+) -> bool:
+    """Reject AliExpress promotional/variant prices, not low prices elsewhere."""
+    return bool(
+        infer_marketplace(url) == "aliexpress"
+        and delivered_price is not None
+        and 0 < delivered_price < _ALIEXPRESS_MIN_ACTIONABLE_PRICE_GBP
+    )
 
 
 def _google_shopping_embedded_url(listing_id: str) -> str | None:

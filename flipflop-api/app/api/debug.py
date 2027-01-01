@@ -14,12 +14,13 @@ GET /debug/resale
 These endpoints are read-only and never modify the database.
 """
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Depends
+from app.routes.admin_auth import get_current_admin
 from app.services.resale_scraper import get_resale_audit, SoldComp, ResaleAudit
 from app.database import AsyncSessionLocal
 from app.services.submission_queue_service import SubmissionQueueService
 
-router = APIRouter(prefix="/debug", tags=["debug"])
+router = APIRouter(prefix="/debug", tags=["debug"], dependencies=[Depends(get_current_admin)])
 
 
 def _comp_dict(c: SoldComp) -> dict:

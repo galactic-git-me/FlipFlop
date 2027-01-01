@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import statistics
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import TypedDict
 
 import httpx
@@ -55,6 +57,20 @@ def _is_accessory(title: str) -> bool:
     tl = title.lower()
     return any(tok in tl for tok in _ACCESSORY_TOKENS)
 
+
+def _extract_listing_image_url(item: dict) -> str | None:
+    image = item.get("image") or {}
+    if isinstance(image, dict) and image.get("imageUrl"):
+        return image["imageUrl"]
+    # Browse search can omit the primary `image` while still returning
+    # product thumbnails/additional images.
+    candidates = [*(item.get("thumbnailImages") or []), *(item.get("additionalImages") or [])]
+    return next(
+        (candidate.get("imageUrl") for candidate in candidates
+         if isinstance(candidate, dict) and candidate.get("imageUrl")),
+        None,
+    )
+
 # Global semaphore — Browse API has per-app rate limits
 _API_SEM = asyncio.Semaphore(1)
 
@@ -81,20 +97,46 @@ _EBAY_API_MAX_RETRIES = 1
 _ebay_api_lock = asyncio.Lock()
 _last_ebay_api_request_at = 0.0
 
-# Circuit breaker: retry-with-backoff only helps against a transient burst
-# limit. If eBay's quota is fully exhausted for the day, every retry still
-# 429s and the backoff per listing is pure wasted latency, multiplied across
-# every listing in a scan. After enough consecutive failures we stop
-# retrying and fail immediately for a cooldown window, then let one request
-# through to check whether the quota recovered. Kept low (2, not 5) for the
-# same client-timeout reason as _EBAY_API_MAX_RETRIES above — a scan right
-# after a reset/observation-clear can have many rare models in a row with no
-# batch/history match, and each one pays the retry cost until the breaker
-# trips; tripping after 2 failures instead of 5 caps that startup cost.
-_CIRCUIT_BREAKER_THRESHOLD = 10
-_CIRCUIT_BREAKER_COOLDOWN_S = 60  # 1 minute
+# Circuit breaker: when Browse API returns 429, stop calling eBay during its
+# retry window and surface that window so the extension can use its own browser
+# scraper. Honor Retry-After when present; otherwise grow the cooldown from
+# one minute to at most one hour. A successful Browse API response clears it.
+_RATE_LIMIT_BACKOFF_BASE_S = 60
+_RATE_LIMIT_BACKOFF_MAX_S = 60 * 60
+_RATE_LIMIT_RETRY_AFTER_MAX_S = 24 * 60 * 60
 _consecutive_429_failures = 0
 _circuit_open_until = 0.0
+
+
+class EbayRateLimitedError(RuntimeError):
+    """A Browse API throttle is not an empty search result."""
+
+    def __init__(self, retry_after_seconds: float, *, status_code: int = 429):
+        self.retry_after_seconds = max(1.0, retry_after_seconds)
+        self.status_code = status_code
+        super().__init__(
+            f"eBay Browse API rate limited (HTTP {status_code}); "
+            f"retry in {self.retry_after_seconds:.0f}s"
+        )
+
+
+def _parse_retry_after(value: str | None, *, now: datetime | None = None) -> float | None:
+    """Parse Retry-After as seconds or an HTTP date, with a one-day safety cap."""
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            seconds = (retry_at - (now or datetime.now(timezone.utc))).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if seconds <= 0:
+        return None
+    return min(seconds, _RATE_LIMIT_RETRY_AFTER_MAX_S)
 
 
 async def _wait_for_api_slot() -> None:
@@ -143,7 +185,7 @@ class ComponentPrices(TypedDict):
     new_min: float | None
 
 
-async def _search(token: str, query: str, condition_filter: str, limit: int = 50, min_price: float = 10.0, offset: int = 0) -> list[EbayListing]:
+async def _search(token: str, query: str, condition_filter: str, limit: int = 50, min_price: float = 10.0, offset: int = 0, category_id: str | None = None) -> list[EbayListing]:
     """
     Search eBay Buy Browse API for BIN listings of a given condition.
     condition_filter examples: 'NEW|LIKE_NEW', 'USED|EXCELLENT|VERY_GOOD|GOOD|ACCEPTABLE'
@@ -163,45 +205,68 @@ async def _search(token: str, query: str, condition_filter: str, limit: int = 50
         "fieldgroups": "MATCHING_ITEMS",
     }
 
+    if category_id:
+        params['category_ids'] = category_id
     global _consecutive_429_failures, _circuit_open_until
 
     if time.time() < _circuit_open_until:
+        remaining = _circuit_open_until - time.time()
         log.warning(
             "ebay_browse.circuit_open", query=query,
-            resumes_in_s=round(_circuit_open_until - time.time(), 1),
+            resumes_in_s=round(remaining, 1),
         )
-        return []
+        raise EbayRateLimitedError(remaining)
 
     resp: httpx.Response | None = None
     async with _API_SEM:
+        remaining = _circuit_open_until - time.time()
+        if remaining > 0:
+            log.warning("ebay_browse.circuit_open", query=query, resumes_in_s=round(remaining, 1))
+            raise EbayRateLimitedError(remaining)
         async with httpx.AsyncClient(timeout=20) as client:
             for attempt in range(_EBAY_API_MAX_RETRIES + 1):
                 await _wait_for_api_slot()
                 resp = await client.get(url, headers=headers, params=params)
                 if resp.status_code != 429 or attempt == _EBAY_API_MAX_RETRIES:
                     break
-                retry_after = resp.headers.get("Retry-After")
-                try:
-                    backoff = float(retry_after) if retry_after else 2.0 * (2 ** attempt)
-                except ValueError:
-                    backoff = 2.0 * (2 ** attempt)
+                # Don't hold a scan open waiting through an eBay quota window.
+                # The final response below opens the cooldown and lets the
+                # extension switch to its own browser scraper immediately.
+                backoff = _parse_retry_after(resp.headers.get("Retry-After")) or 2.0 * (2 ** attempt)
                 log.warning(
                     "ebay_browse.rate_limited", query=query, attempt=attempt + 1,
                     max_attempts=_EBAY_API_MAX_RETRIES, backoff_s=backoff,
                 )
-                await asyncio.sleep(backoff)
-
-    if resp is not None and resp.status_code == 429:
-        _consecutive_429_failures += 1
-        if _consecutive_429_failures >= _CIRCUIT_BREAKER_THRESHOLD:
-            _circuit_open_until = time.time() + _CIRCUIT_BREAKER_COOLDOWN_S
-            log.warning(
-                "ebay_browse.circuit_opened",
-                consecutive_failures=_consecutive_429_failures,
-                cooldown_s=_CIRCUIT_BREAKER_COOLDOWN_S,
-            )
-    elif resp is not None and resp.status_code == 200:
-        _consecutive_429_failures = 0
+                if backoff <= 2.0:
+                    await asyncio.sleep(backoff)
+                else:
+                    break
+            if resp is not None and resp.status_code == 429:
+                _consecutive_429_failures += 1
+                retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+                delay = retry_after or min(
+                    _RATE_LIMIT_BACKOFF_MAX_S,
+                    _RATE_LIMIT_BACKOFF_BASE_S * (2 ** (_consecutive_429_failures - 1)),
+                )
+                _circuit_open_until = max(_circuit_open_until, time.time() + delay)
+                log.warning(
+                    "ebay_browse.circuit_opened",
+                    consecutive_failures=_consecutive_429_failures,
+                    cooldown_s=round(delay),
+                )
+                retry_after_seconds = max(1.0, _circuit_open_until - time.time())
+                log.warning(
+                    "ebay_browse.rate_limited",
+                    query=query,
+                    status=resp.status_code,
+                    retry_after_s=round(retry_after_seconds),
+                )
+                # Set the shared cooldown before releasing the semaphore so
+                # queued requests cannot slip through and hit eBay again.
+                raise EbayRateLimitedError(retry_after_seconds, status_code=resp.status_code)
+            if resp is not None and resp.status_code == 200:
+                _consecutive_429_failures = 0
+                _circuit_open_until = 0.0
 
     if resp is None or resp.status_code != 200:
         status = resp.status_code if resp is not None else None
@@ -227,12 +292,14 @@ async def _search(token: str, query: str, condition_filter: str, limit: int = 50
         # checkout with no value yet; both default to 0 (best-effort — this
         # will slightly favour listings with unstated/calculated shipping).
         shipping_cost = 0.0
+        shipping_cost_known = False
         for option in item.get("shippingOptions") or []:
             cost = (option or {}).get("shippingCost") or {}
             if cost.get("currency", "GBP") != "GBP":
                 continue
             try:
                 shipping_cost = float(cost.get("value") or 0)
+                shipping_cost_known = cost.get('value') is not None
             except (ValueError, TypeError):
                 shipping_cost = 0.0
             break  # first shipping option is eBay's default/cheapest one
@@ -255,7 +322,7 @@ async def _search(token: str, query: str, condition_filter: str, limit: int = 50
         if any(x in condition for x in defect_conditions):
             continue
 
-        image = item.get("image") or {}
+        image_url = _extract_listing_image_url(item)
         # Extract canonical identifiers from productSummary if available. These are stable,
         # canonical identifiers that consolidate the same product across title
         # variants ("9800X3D" vs "Ryzen 9 9800X3D" vs "AMD Ryzen 9 9800X3D" all
@@ -283,9 +350,10 @@ async def _search(token: str, query: str, condition_filter: str, limit: int = 50
         results.append({
             "title": title,
             "price": price,
+            "delivery_cost_known": shipping_cost_known,
             "condition": condition,
             "url": item_url,
-            "image_url": image.get("imageUrl"),
+            "image_url": image_url,
             "epid": item.get("epid"),
             "gtin": gtin,
             "mpn": mpn,
@@ -362,7 +430,7 @@ async def get_component_prices(model_name: str, force_refresh: bool = False, min
 
 
 async def search_active_listings(
-    query: str, condition_filter: str = "USED|EXCELLENT|VERY_GOOD|GOOD|ACCEPTABLE", limit: int = 50, min_price: float = 20.0, offset: int = 0
+    query: str, condition_filter: str = "USED|EXCELLENT|VERY_GOOD|GOOD|ACCEPTABLE", limit: int = 50, min_price: float = 20.0, offset: int = 0, category_id: str | None = None
 ) -> list[EbayListing]:
     """Public entry point for a raw free-text active-BIN-listing search (e.g.
     a whole finished-PC query like "gaming pc ryzen 5 5600x rtx 3070 32gb"),
@@ -373,7 +441,7 @@ async def search_active_listings(
     if not token:
         log.warning("ebay_browse.no_token")
         return []
-    return await _search(token, query, condition_filter, limit=limit, min_price=min_price, offset=offset)
+    return await _search(token, query, condition_filter, limit=limit, min_price=min_price, offset=offset, category_id=category_id)
 
 
 def _empty() -> ComponentPrices:

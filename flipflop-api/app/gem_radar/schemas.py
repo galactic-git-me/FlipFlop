@@ -10,7 +10,7 @@ from datetime import datetime
 from hashlib import sha256
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _to_camel(snake: str) -> str:
@@ -31,6 +31,14 @@ ConfidenceBand = Literal["high", "medium", "low"]
 
 
 class ExtractedListing(CamelModel):
+    source_currency: Optional[Literal['EUR', 'GBP']] = None
+    source_item_price: Optional[float] = Field(default=None, gt=0)
+    exchange_rate: Optional[float] = Field(default=None, gt=0)
+    exchange_rate_date: Optional[str] = None
+    exchange_rate_source: Optional[str] = None
+    price_is_range: bool = False
+    stock_status: Literal['available', 'unavailable', 'unknown'] = 'unknown'
+    stock_evidence: Optional[str] = Field(default=None, max_length=1000)
     listing_id: str
     url: str
     title: str
@@ -49,6 +57,8 @@ class ExtractedListing(CamelModel):
     watch_count: Optional[int] = None
     auction_end_at: Optional[datetime]
     image_url: Optional[str]
+    image_urls: Optional[list[str]] = None
+    video_urls: Optional[list[str]] = None
     # Populated by FlipflopXtension only for Amazon PC-case searches. Keeping
     # this optional preserves the existing payload for every other category.
     image_urls: Optional[list[str]] = None
@@ -69,6 +79,7 @@ class ExtractedListing(CamelModel):
     # "Ryzen 9 9800X3D" vs "AMD Ryzen 9 9800X3D" all have the same GTIN).
     # Only populated for listings sourced via eBay Browse API with productSummary.
     gtin: Optional[str] = None
+    brand: Optional[str] = None
     # Manufacturer Part Number — another stable, canonical identifier for the
     # same product across title variants. Used alongside GTIN for consolidating
     # listings into a single price bucket. Only populated via eBay Browse API.
@@ -77,6 +88,7 @@ class ExtractedListing(CamelModel):
     # Stable across title variants and a primary consolidation key after GTIN/MPN.
     # Example: "100-10000108​4WOF" for AMD Ryzen 9 9800X3D.
     model_number: Optional[str] = None
+    vendor_product_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
     # Product review rating (0-5) and review count. eBay: only populated for
     # GEM/SUPER_GEM-classified listings via the Catalog API (see
     # services/ebay_catalog.py), gated + 7-day cached since it's a per-epid
@@ -89,6 +101,10 @@ class ExtractedListing(CamelModel):
     prime_eligible: Optional[bool] = None
     delivery_text: Optional[str] = None
     delivery_postcode: Optional[str] = None
+    search_tags: list[str] = Field(default_factory=list)
+    delivery_cost_known: Optional[bool] = None
+    sold_confirmed: Optional[bool] = None
+    sold_date_text: Optional[str] = None
 
     @field_validator("listing_id", mode="before")
     @classmethod
@@ -124,9 +140,28 @@ class ExtractedListing(CamelModel):
         if not isinstance(value, str):
             return None
         image_url = value.strip()
-        if len(image_url) > 1000 or not image_url.lower().startswith(("https://", "http://")):
+        from app.services.curated_media import media_urls
+        if len(image_url) > 1000 or not media_urls([image_url]):
             return None
         return image_url
+
+    @field_validator("image_urls", mode="before")
+    @classmethod
+    def keep_storable_image_urls(cls, value: object) -> list[str]:
+        from app.services.curated_media import media_urls
+        if not isinstance(value, list):
+            return []
+        return media_urls([url for url in value if isinstance(url, str)])[:12]
+
+    @model_validator(mode="after")
+    def require_usable_product_image(self) -> "ExtractedListing":
+        from app.services.curated_media import media_urls
+        images = media_urls([self.image_url, *(self.image_urls or [])])
+        if not images:
+            raise ValueError("A usable product image is required for each scraped listing")
+        self.image_url = images[0]
+        self.image_urls = images[:12]
+        return self
 
 
 class ScanSubmitRequest(CamelModel):
@@ -134,8 +169,39 @@ class ScanSubmitRequest(CamelModel):
     search_id: str
     query: str
     source_url: str
+    tags: list[str] = Field(default_factory=list)
     max_candidates_for_deep_research: int
     listings: list[ExtractedListing]
+
+
+class ScanPairOutcomeIn(CamelModel):
+    search_id: str = Field(min_length=1, max_length=255)
+    search_run_id: str | None = Field(default=None, max_length=255)
+    marketplace: str = Field(min_length=1, max_length=40)
+    condition: Literal["new", "used"] | None = None
+    outcome: Literal["SUCCESS", "PARTIAL", "FAILED", "BLOCKED"]
+    listing_count: int = Field(ge=0)
+    api_accepted_count: int = Field(ge=0)
+    api_rejected_count: int = Field(ge=0)
+    dropped_count: int = Field(ge=0)
+    api_submission_status: Literal["accepted", "not_required", "partial", "failed"]
+    error_message: str | None = Field(default=None, max_length=2000)
+    completed_at: datetime
+
+    @model_validator(mode="after")
+    def api_acceptance_matches_counts(self):
+        if self.api_submission_status == "not_required":
+            if self.listing_count != 0 or self.api_accepted_count != 0 or self.api_rejected_count != 0:
+                raise ValueError("not_required is only valid for a zero-listing scan")
+        elif self.listing_count == 0:
+            raise ValueError("zero-listing scans must use not_required API status")
+        if self.api_submission_status == "accepted" and (
+            self.api_accepted_count != self.listing_count
+            or self.api_rejected_count != 0
+            or self.dropped_count != 0
+        ):
+            raise ValueError("accepted status requires every extracted listing to be accepted")
+        return self
 
 
 class ScanRunHistorySubmitRequest(CamelModel):
@@ -148,6 +214,84 @@ class ScanRunHistorySubmitRequest(CamelModel):
     run_by: Literal["Manual", "Automatic"]
     duration_seconds: float
     occurred_at: datetime
+    sweep_id: str | None = Field(default=None, min_length=1, max_length=120)
+    pair_outcome: ScanPairOutcomeIn | None = None
+
+    @model_validator(mode="after")
+    def pair_outcome_requires_sweep(self):
+        if (self.sweep_id is None) != (self.pair_outcome is None):
+            raise ValueError("sweep_id and pair_outcome must be provided together")
+        return self
+
+
+class ScanSweepPlannedPair(CamelModel):
+    search_id: str = Field(min_length=1, max_length=255)
+    label: str = Field(min_length=1, max_length=400)
+    marketplace: str = Field(min_length=1, max_length=40)
+    condition: Literal["new", "used"] | None = None
+
+
+class ScanSweepStartRequest(CamelModel):
+    sweep_id: str = Field(min_length=1, max_length=120)
+    environment: Literal["DEV", "LIVE"]
+    run_by: Literal["Manual", "Automatic"]
+    extension_version: str | None = Field(default=None, max_length=80)
+    started_at: datetime
+    planned_pairs: list[ScanSweepPlannedPair] = Field(min_length=1, max_length=2500)
+
+    @model_validator(mode="after")
+    def planned_pairs_are_unique(self):
+        keys = [
+            (pair.search_id, pair.marketplace, pair.condition or "")
+            for pair in self.planned_pairs
+        ]
+        if len(keys) != len(set(keys)):
+            raise ValueError("planned_pairs must have unique search/marketplace/condition keys")
+        return self
+
+
+class ScanSweepOutcomeBatchIn(CamelModel):
+    outcomes: list[ScanPairOutcomeIn] = Field(min_length=1, max_length=2500)
+
+
+class ScanSweepStartResponse(CamelModel):
+    sweep_id: str
+    planned_pair_count: int
+    already_registered: bool = False
+
+
+class ScanSweepCoveragePair(CamelModel):
+    search_id: str
+    label: str
+    marketplace: str
+    condition: Literal["new", "used"] | None = None
+    outcome: Literal["SUCCESS", "PARTIAL", "FAILED", "BLOCKED"] | None = None
+    listing_count: int = 0
+    api_accepted_count: int = 0
+    api_rejected_count: int = 0
+    dropped_count: int = 0
+    api_submission_status: Literal["accepted", "not_required", "partial", "failed"] | None = None
+    search_run_id: str | None = None
+    error_message: str | None = None
+    completed_at: datetime | None = None
+
+
+class ScanSweepCoverageResponse(CamelModel):
+    sweep_id: str
+    environment: Literal["DEV", "LIVE"]
+    run_by: Literal["Manual", "Automatic"]
+    extension_version: str | None = None
+    started_at: datetime
+    completed_at: datetime | None = None
+    planned_pair_count: int
+    reported_pair_count: int
+    successful_pair_count: int
+    partial_pair_count: int
+    failed_pair_count: int
+    blocked_pair_count: int
+    pending_pair_count: int
+    api_acceptance_complete: bool
+    pairs: list[ScanSweepCoveragePair]
 
 
 class ScanRunHistoryOut(CamelModel):
@@ -160,6 +304,20 @@ class ScanRunHistoryOut(CamelModel):
     occurred_at: datetime
     is_legacy: bool = False
     completion_known: bool = True
+    # Optional run-scoped metrics. These are populated for the dashboard's
+    # latest completed run from durable observations; they are deliberately
+    # separate from the market-wide snapshot metrics.
+    metrics_known: bool = False
+    ingested_count: int = 0
+    cpk_assigned_count: int = 0
+    market_priced_count: int = 0
+    classified_count: int = 0
+    gem_count: int = 0
+    super_gem_count: int = 0
+    avg_gem_score: float = 0.0
+    avg_super_gem_score: float = 0.0
+    bin_prices_count: int = 0
+    sold_prices_count: int = 0
 
 
 class SoldCompSubmitRequest(CamelModel):

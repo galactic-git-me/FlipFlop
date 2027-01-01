@@ -10,9 +10,14 @@ node_modules/
 
 # testing
 coverage/
+__pycache__/
+*.py[cod]
 
 # next.js
 .next/
+**/.next-*/
+# Never version generated Next.js builds or caches (including environment
+# snapshots such as .next-prod and .next-dev).
 out/
 
 # production
@@ -24,6 +29,7 @@ build/
 .DS_Store
 *.pem
 .claude/
+.playwright-cli/
 
 # debug
 npm-debug.log*
@@ -33,6 +39,7 @@ yarn-error.log*
 
 # runtime logs and state (never commit these)
 .run-logs/
+logs/scan-schema-recovery-*.json
 *.log
 *.log.*
 flipflop.db
@@ -43,9 +50,22 @@ flipflop.db-wal
 pc-flipper-backend/flipflop.db*
 pc-flipper-backend/data/ebay_playwright_state.json
 pc-flipper-backend/data/scheduler_state.json
+flipflop-api/data/ebay_playwright_state.json
+flipflop-api/data/ebay_sandbox_token_cache.json
+tmp/pdfs/
+policies/.~lock.policies.ods#
+flipflop-api/data/scheduler_state.json
+flipflop-api/data/term_cycle_state.json
+flipflop-api/data/ai_generated_builds.json
+flipflop-api/data/component-manual-discovery.json
+flipflop-api/data/runtime-state/
 
 # env files
 .env*
+# Local source recovery snapshots are not project releases.
+.snapshots/
+# Production-only runtime secrets live outside the repository history.
+/runtime/admin-auth.env
 
 # vercel
 .vercel
@@ -57,3 +77,33 @@ Benchmarking/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Generated runtime state and release-transfer payloads are not source.
+**/output/
+**/tmp/
+.pytest_cache/
+*.db-shm
+*.db-wal
+flipflop-api/data/3d-media/
+flipflop-api/data/storefront-business-details.json
+flipflop-api/tmp_pricing_diagnosis.py
+# Preserve large diagnostic exports locally; keep authored reports in Git.
+docs/playbook/**/search-matching*before-snapshot.json
+docs/playbook/specifications/2026-10-22/release/reconstructed-readiness-*.json
+
+**/.next/
+/meshy-v2-migration/
+
+# Local browser artifacts and generated runtime state
+**/.playwright-cli/
+**/playwright-report/
+**/test-results/
+**/.ebay-profile*/
+**/ebay_playwright_state.json
+**/ebay_*_token_cache.json
+**/ai_generated_builds.json
+**/ram_watch_seen.json
+**/scheduler_state.json
+# Production runtime data written at run time; curated definitions stay tracked.
+runtime/api-data/*.json
+!runtime/api-data/curated_build_definitions.json

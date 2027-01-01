@@ -1,0 +1,53 @@
+name: Single active task branch
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited]
+    branches: [main]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  enforce-one-task-pr:
+    if: >-
+      startsWith(github.event.pull_request.head.ref, 'feat/') ||
+      startsWith(github.event.pull_request.head.ref, 'feature/') ||
+      startsWith(github.event.pull_request.head.ref, 'fix/') ||
+      startsWith(github.event.pull_request.head.ref, 'chore/') ||
+      startsWith(github.event.pull_request.head.ref, 'docs/') ||
+      startsWith(github.event.pull_request.head.ref, 'codex/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for another open task pull request
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const current = context.payload.pull_request;
+            const taskPrefixes = ['feat/', 'feature/', 'fix/', 'chore/', 'docs/', 'codex/'];
+            const isTaskBranch = (name) => taskPrefixes.some((prefix) => name.startsWith(prefix));
+            const isExemptReleaseBranch = (name) =>
+              name.startsWith('promote/') || name.startsWith('release/');
+            const openPulls = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              base: 'main',
+              per_page: 100,
+            });
+            const otherTaskPull = openPulls.find((pull) =>
+              pull.number !== current.number &&
+              pull.base.ref === current.base.ref &&
+              pull.head.repo?.full_name === context.repo.owner + '/' + context.repo.repo &&
+              isTaskBranch(pull.head.ref) && !isExemptReleaseBranch(pull.head.ref)
+            );
+
+            if (otherTaskPull) {
+              core.setFailed(
+                `Only one task branch may be open at a time. ` +
+                `Merge or close #${otherTaskPull.number} (${otherTaskPull.head.ref}) ` +
+                `before opening another task PR.`
+              );
+              return;
+            }
+
+            core.info('No other open task pull request targets main.');

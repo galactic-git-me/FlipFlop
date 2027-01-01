@@ -10,7 +10,7 @@ build made of 4 SUPER_GEM parts beats one with 3 SUPER_GEM + 1 GEM part even
 if the latter is nominally more profitable.
 
 Runs on a schedule (see app.workers.scheduler) and persists results to
-data/ai_generated_builds.json so the PC Builder "AI-Generated" tab loads
+data/runtime-state/ai_generated_builds.json so the PC Builder "AI-Generated" tab loads
 instantly instead of hitting eBay on every page view — mirrors the pattern
 already used by app.services.price_refresh for data/price_benchmarks.json.
 
@@ -30,7 +30,6 @@ import statistics
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import structlog
 from sqlalchemy import select
@@ -41,10 +40,11 @@ from app.gem_radar.identity import resolve_identity
 from app.gem_radar.marketplace import fallback_listing_url
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
 from app.services.ebay_browse import search_active_listings
+from app.services.runtime_state import runtime_state_path
 
 log = structlog.get_logger(__name__)
 
-_OUTPUT_FILE = Path(__file__).resolve().parents[2] / "data" / "ai_generated_builds.json"
+_OUTPUT_FILE = runtime_state_path("ai_generated_builds.json")
 
 _LOOKBACK_DAYS = 7
 _TOP_BUILDS = 6

@@ -1,0 +1,34 @@
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\lib\Resolve-DevStorefrontPath.ps1')
+
+$testRoot = Join-Path ([System.IO.Path]::GetTempPath()) "flipflop-storefront-path-$([guid]::NewGuid().ToString('N'))"
+$repository = Join-Path $testRoot 'FlipFlop'
+$defaultStorefront = Join-Path $testRoot 'FlipFlop.shop'
+$configuredStorefront = Join-Path $testRoot 'separate\FlipFlop.shop'
+$originalOverride = [Environment]::GetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO')
+$tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+$testRootFull = [System.IO.Path]::GetFullPath($testRoot).TrimEnd('\') + '\'
+if (-not $testRootFull.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Test fixture path escaped the temporary directory: $testRootFull"
+}
+
+try {
+    New-Item -ItemType Directory -Path $repository, $defaultStorefront, $configuredStorefront -Force | Out-Null
+
+    [Environment]::SetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO', $configuredStorefront)
+    $actualOverride = Resolve-DevStorefrontPath -RepositoryRoot $repository
+    if ($actualOverride -ine (Resolve-Path $configuredStorefront).Path) {
+        throw "Configured storefront override was not selected: $actualOverride"
+    }
+
+    [Environment]::SetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO', $null)
+    $actualDefault = Resolve-DevStorefrontPath -RepositoryRoot $repository
+    if ($actualDefault -ine (Resolve-Path $defaultStorefront).Path) {
+        throw "Sibling storefront fallback changed: $actualDefault"
+    }
+
+    Write-Output 'PASS: DEV storefront resolver selects its configured checkout and preserves the sibling default.'
+} finally {
+    [Environment]::SetEnvironmentVariable('FLIPFLOP_DEV_STOREFRONT_REPO', $originalOverride)
+    if (Test-Path -LiteralPath $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
+}
