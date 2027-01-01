@@ -266,6 +266,9 @@ class Settings(BaseSettings):
     # Admin JWTs use a dedicated key so enabling admin sessions does not reuse
     # the customer/portal signing key or its licence-encryption dependency.
     admin_jwt_secret: str = ""
+    # Opt-in credential for the DEV Playbook read connector. It opens only the
+    # reads listed in app/routes/admin_auth.py and is refused outside DEV.
+    admin_read_token: str = ""
     # Local admin impersonation is disabled unless a developer explicitly
     # opts in for a throwaway local environment.
     dev_loopback_admin_auth: bool = False

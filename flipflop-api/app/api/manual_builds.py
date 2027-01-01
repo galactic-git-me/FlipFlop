@@ -139,7 +139,7 @@ import structlog
 
 log = structlog.get_logger(__name__)
 from app.config import get_settings
-from app.routes.admin_auth import get_current_admin
+from app.routes.admin_auth import READ_TOKEN_ROLE, get_current_admin
 
 router = APIRouter(prefix="/manual-builds", tags=["manual-builds"], dependencies=[Depends(get_current_admin)])
 
@@ -3126,7 +3126,11 @@ async def review_dispatch_evidence(
 
 
 @router.get("/{build_id}", response_model=ManualBuildOut)
-async def get_build(build_id: int, db: AsyncSession = Depends(get_db)):
+async def get_build(
+    build_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+):
     result = await db.execute(select(ManualBuild).where(ManualBuild.id == build_id))
     build = result.scalar_one_or_none()
     if not build:
@@ -3188,6 +3192,11 @@ async def get_build(build_id: int, db: AsyncSession = Depends(get_db)):
         # historical eBay state in ebay_listing_status instead.
         build.status = "built"
 
+    if getattr(admin, "role", None) == READ_TOKEN_ROLE:
+        # The read token needs parts and prices, never the buyer's identity.
+        return ManualBuildOut.model_validate(build).model_copy(
+            update={"buyer_name": None, "buyer_address_json": None}
+        )
     return build
 
 
