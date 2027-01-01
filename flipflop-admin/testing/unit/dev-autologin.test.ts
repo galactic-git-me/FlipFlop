@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   isDevAutologinRequest,
+  isDevTailscaleAutologinRequest,
   mintDevAdminToken,
   safeNextPath,
 } from "../../lib/dev-autologin.ts";
@@ -24,6 +25,72 @@ const at = (url: string, headers: Record<string, string> = {}) =>
   new NextRequest(url, { headers: { host: new URL(url).host, ...headers } });
 const local = (path = "/", headers: Record<string, string> = {}) =>
   at(`http://localhost:4312${path}`, headers);
+
+const TAILNET_HOST = "http://prometheus-ts.tail0862d0.ts.net";
+const ALLOWED_LOGIN = "Owner@Example.test";
+// What `tailscale serve` forwards: the tailnet host name and the verified login.
+const tailnet = (path = "/", headers: Record<string, string> = {}) =>
+  at(`${TAILNET_HOST}${path}`, { "tailscale-user-login": ALLOWED_LOGIN, ...headers });
+
+describe("tailnet admin auto-login", () => {
+  beforeEach(() => { vi.unstubAllEnvs(); delete process.env.PLAYWRIGHT_TEST; });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  const allowlist = () => vi.stubEnv("ADMIN_DEV_TAILSCALE_LOGINS", "owner@example.test, other@example.test");
+
+  it("applies to an allowlisted tailnet login, case-insensitively", () => {
+    enable();
+    allowlist();
+    expect(isDevTailscaleAutologinRequest(tailnet())).toBe(true);
+  });
+
+  it("does not apply to a tailnet login that is not on the allowlist", () => {
+    enable();
+    allowlist();
+    expect(isDevTailscaleAutologinRequest(tailnet("/", { "tailscale-user-login": "stranger@example.test" }))).toBe(false);
+  });
+
+  it("does not apply without a tailscale identity header", () => {
+    enable();
+    allowlist();
+    expect(isDevTailscaleAutologinRequest(at(`${TAILNET_HOST}/`))).toBe(false);
+  });
+
+  it("does not apply when the allowlist is empty or unset", () => {
+    enable();
+    expect(isDevTailscaleAutologinRequest(tailnet())).toBe(false);
+    vi.stubEnv("ADMIN_DEV_TAILSCALE_LOGINS", " , ");
+    expect(isDevTailscaleAutologinRequest(tailnet())).toBe(false);
+  });
+
+  it.each([
+    ["autologin flag off", () => vi.stubEnv("ADMIN_DEV_AUTOLOGIN", "")],
+    ["production build", () => vi.stubEnv("NODE_ENV", "production")],
+    ["no admin id", () => vi.stubEnv("ADMIN_DEV_AUTOLOGIN_ID", "")],
+  ])("never applies on the tailnet when %s", (_name, breakIt) => {
+    enable();
+    allowlist();
+    breakIt();
+    expect(isDevTailscaleAutologinRequest(tailnet())).toBe(false);
+  });
+
+  it("signs an allowlisted tailnet device straight in, with no login redirect", async () => {
+    enable();
+    allowlist();
+    const response = await proxy(tailnet("/playbooks"));
+    expect(response.headers.get("location")).toBeNull();
+    const cookie = response.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain("admin_session=");
+    expect(cookie.toLowerCase()).toContain("httponly");
+  });
+
+  it("still sends a non-allowlisted tailnet device to the login page", async () => {
+    enable();
+    allowlist();
+    const response = await proxy(tailnet("/playbooks", { "tailscale-user-login": "stranger@example.test" }));
+    expect(response.headers.get("location")).toContain("/login?reason=session_missing");
+  });
+});
 
 describe("localhost admin auto-login", () => {
   beforeEach(() => { vi.unstubAllEnvs(); delete process.env.PLAYWRIGHT_TEST; });
