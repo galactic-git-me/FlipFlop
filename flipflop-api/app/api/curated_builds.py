@@ -2,7 +2,8 @@
 import asyncio
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,9 +24,10 @@ from app.models.gem_radar_listing_cpk import GemRadarListingCpk
 from app.models.flip import Flip, FlipStage
 from app.models.benchmark import HardwareBenchmark
 from app.models.part import Part
-from app.models.playbook import Playbook
+from app.models.playbook import Playbook, PlaybookProposal
 from app.services.benchmark_normaliser import normalise_cpu, normalise_gpu
-from app.services.playbook_book import cell_state, record_segment_event
+from app.services.catalogue_service import CURATED_FRESH_WINDOW_HOURS
+from app.services.playbook_book import cell_state, definition_for_segment, record_segment_event
 from app.routes.admin_auth import get_current_admin
 from app.models.admin_user import AdminUser
 
@@ -691,6 +693,66 @@ def _segment_json(segment: CuratedBuildSegment) -> dict:
     }
 
 
+def _curated_component_cost_is_fresh(observed_at: str | datetime | None) -> bool:
+    if not observed_at:
+        return False
+    try:
+        if isinstance(observed_at, datetime):
+            parsed = observed_at
+        else:
+            parsed = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    else:
+        parsed = parsed.astimezone(timezone.utc)
+    now = datetime.now(timezone.utc)
+    return now - timedelta(hours=CURATED_FRESH_WINDOW_HOURS) <= parsed <= now
+
+
+def _proposal_landed_cost(offer: dict, *, require_fresh: bool) -> tuple[dict, Decimal] | None:
+    scope = {}
+    total = Decimal(0)
+    for part in offer.get("components") or []:
+        role = part.get("role")
+        variant_id = part.get("variant_id")
+        quantity = part.get("quantity") or 1
+        if not role or role in scope or variant_id is None or type(quantity) is not int or quantity < 1:
+            return None
+        source = part.get("source_observation") or {}
+        if require_fresh and not (
+            source.get("fresh") and source.get("active_listing")
+            and _curated_component_cost_is_fresh(source.get("observed_at"))
+        ):
+            return None
+        try:
+            landed = Decimal(str(part.get("landed_gbp")))
+        except InvalidOperation:
+            return None
+        if not landed.is_finite() or landed < 0:
+            return None
+        scope[role] = (variant_id, quantity)
+        total += landed
+    return (scope, total) if scope else None
+
+
+def _curated_landed_cost_delta(segment, approved: dict, pending: dict) -> Decimal | None:
+    if segment.component_cost_snapshot is None or segment.selling_price is None:
+        return None
+    if not approved.get("revision_sha256") or approved.get("approved_revision_sha256") != approved["revision_sha256"]:
+        return None
+    baseline = _proposal_landed_cost(approved, require_fresh=False)
+    current = _proposal_landed_cost(pending, require_fresh=True)
+    if baseline is None or current is None:
+        return None
+    old_scope, old_total = baseline
+    new_scope, new_total = current
+    if old_scope != new_scope or {role: pair[0] for role, pair in old_scope.items()} != segment.components:
+        return None
+    return new_total - old_total
+
+
 async def _validate_approved_upgrades(
     db: AsyncSession, customer_type: str, budget_level: str, upgrades: list[dict]
 ) -> list[dict]:
@@ -1031,14 +1093,27 @@ async def get_curated_builds(db: AsyncSession = Depends(get_db)):
     customer_types = {segment.customer_type for segment in segments}
     playbooks = (await db.execute(select(Playbook).where(Playbook.name.in_(customer_types)))).scalars().all() if customer_types else []
     playbooks_by_name = {playbook.name.casefold(): playbook for playbook in playbooks}
+    pending_offers = {}
+    managed_playbook_ids = [playbook.id for playbook in playbooks
+                            if (playbook.pricing_model or {}).get("managed_offers")]
+    if managed_playbook_ids:
+        proposals = (await db.execute(select(PlaybookProposal).where(
+            PlaybookProposal.playbook_id.in_(managed_playbook_ids),
+            PlaybookProposal.status == "pending",
+            PlaybookProposal.action == "UPDATE",
+            PlaybookProposal.demand_signals["source"].as_string() == "catalogue_playbook_service_v1",
+        ).order_by(PlaybookProposal.id.desc()))).scalars().all()
+        for proposal in proposals:
+            offer = proposal.proposed_data or {}
+            pending_offers.setdefault((proposal.playbook_id, offer.get("cell_id")), offer)
     ids = {int(value) for segment in segments for value in (segment.components or {}).values() if str(value).isdigit()}
     context = await _component_context(db, ids)
     payload = []
     for segment in segments:
         row = _segment_json(segment)
+        playbook = playbooks_by_name.get(segment.customer_type.casefold())
         if segment.software_profile is None:
             from app.services.software_catalogue import effective_software_profile_for_playbook
-            playbook = playbooks_by_name.get(segment.customer_type.casefold())
             row["effective_software_profile"] = effective_software_profile_for_playbook(
                 segment.customer_type,
                 playbook.software_profile if playbook else None,
@@ -1050,10 +1125,28 @@ async def get_curated_builds(db: AsyncSession = Depends(get_db)):
         selected = [item for item in component_rows.values() if item]
         total = sum(item["price"] or 0 for item in selected)
         row["component_cost"] = round(total, 2)
-        if segment.component_cost_snapshot is not None and segment.selling_price is not None:
-            delta = total - segment.component_cost_snapshot
-            if abs(delta) >= 0.01 and segment.proposed_selling_price is None:
-                row["proposed_selling_price"] = round(max(0, segment.selling_price + delta), 2)
+        row["component_cost_delta_gbp"] = None
+        row["component_cost_adjusted_price_target_gbp"] = None
+        row["cost_delta_requires_review"] = None
+        row["net_margin_floor_recheck_required"] = None
+        definition = definition_for_segment(segment) if playbook and pending_offers else None
+        delta = None
+        if definition and len(selected) == len(segment.components) and all(
+            item["status"] == "active" for item in selected
+        ):
+            cell_id = definition["id"]
+            approved = ((playbook.pricing_model or {}).get("managed_offers") or {}).get(cell_id) or {}
+            pending = pending_offers.get((playbook.id, cell_id)) or {}
+            delta = _curated_landed_cost_delta(segment, approved, pending)
+        if delta is not None:
+            cost_changed = abs(delta) >= Decimal("0.01")
+            row["component_cost_delta_gbp"] = float(round(delta, 2))
+            target = Decimal(str(segment.selling_price)) + delta
+            row["component_cost_adjusted_price_target_gbp"] = float(round(max(Decimal(0), target), 2))
+            row["cost_delta_requires_review"] = cost_changed
+            # This is a cost-only review target. The existing commercial quote
+            # and publication approval remain responsible for the net-margin floor.
+            row["net_margin_floor_recheck_required"] = cost_changed
         assigned_count = len(segment.components or {})
         if assigned_count == 0:
             row["availability_status"] = "not_configured"
