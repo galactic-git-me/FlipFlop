@@ -48,7 +48,10 @@ def serve(host: str, port: int) -> None:
 
     import uvicorn
 
-    uvicorn.run("app.main:app", host=host, port=port, reload=False)
+    local_admin = bool(os.environ.get("FLIPFLOP_LOCAL_ADMIN_KEY"))
+    if local_admin and (host, port) != ("127.0.0.1", 4311):
+        raise RuntimeError("Local admin sign-in requires the dedicated loopback API listener")
+    uvicorn.run("app.main:app", host=host, port=port, reload=False, proxy_headers=not local_admin)
 
 
 def start_memory_diagnostics() -> None:

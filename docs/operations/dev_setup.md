@@ -23,6 +23,13 @@ This will:
 
 ### Admin Dashboard
 - **URL:** http://localhost:4312
+
+For passwordless admin sign-in on the Windows workstation, start both services
+with `scripts/start-all-servers.ps1 -LocalAdminSignIn` and open the local Admin
+URL printed by the launcher. Sign in with an active DEV admin email. This mode
+binds both listeners to loopback and uses a per-run key between them. Keep this
+instance off reverse proxies and tunnels. Start without the switch for LAN
+access and password sign-in.
 - **Hot Reload:** ✅ Enabled (next dev)
 - **Auto-restarts on:** .tsx, .ts, .css file changes
 

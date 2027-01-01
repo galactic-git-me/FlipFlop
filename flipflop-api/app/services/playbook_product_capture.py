@@ -1151,8 +1151,8 @@ async def _overlay_amazon_api_offer(captured,url):
 
     The page capture cannot see Prime. The competitive summary lists each new
     offer's Prime eligibility, so a NATIONAL Prime offer at the captured price
-    takes the Prime default arrival. Any API failure leaves the page capture
-    unchanged.
+    is marked Prime. It takes the Prime default arrival only when the product
+    page gave no estimate. Any API failure leaves the page capture unchanged.
     """
     if not (urlsplit(url).hostname or '').lower().endswith('amazon.co.uk'):
         return captured
@@ -1168,9 +1168,9 @@ async def _overlay_amazon_api_offer(captured,url):
         responses=(await api.get_competitive_summaries([asin.group(1).upper()])).get('responses') or []
         offer=prime_offer_from_summary(responses[0],float(captured['item_gbp'])) if responses else None
         if offer:
-            result={**captured,'prime_eligible':True,'prime_eligible_source':'sp_api_competitive_summary_national',
-                'page_delivery_working_days':captured.get('delivery_working_days'),
-                'delivery_working_days':1,'delivery_estimate_source':'prime_default'}
+            result={**captured,'prime_eligible':True,'prime_eligible_source':'sp_api_competitive_summary_national'}
+            if captured.get('delivery_working_days') is None:
+                result.update(delivery_working_days=1,delivery_estimate_source='prime_default')
             if captured.get('stock_status') not in {'available','in_stock'}:
                 # The page showed no usable stock; a live new Prime offer at this
                 # price is the API's evidence that the product can be bought.
@@ -1482,6 +1482,9 @@ async def refresh_bestseller_identity_details(db, limit=64):
 
     from app.services.browser_pool import managed_playwright
     from app.swarms.cases import _make_pw_context
+    # Same as refresh_selected_product_facts: end the read transaction before the
+    # slow captures, or the idle connection is closed and the final flush fails.
+    await db.commit()
     semaphore = asyncio.Semaphore(3)
 
     async def capture_one(row, browser_runtime):
@@ -1689,6 +1692,10 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
     batch_limit = playbook_capture_batch_limit(
         limit, len(source_roles), explicitly_targeted=listing_ids is not None)
     batch=pending[:batch_limit]
+    # Retailer captures can run for many minutes without touching the database.
+    # End the read transaction first: a connection left idle inside one gets closed,
+    # which then fails every savepoint and the final commit (PendingRollbackError).
+    await db.commit()
     if batch and any((urlsplit(listing.url).hostname or '').lower().endswith('amazon.co.uk')
                      or (urlsplit(listing.url).hostname or '').lower().endswith('gamers-outlet.net')
                      or (urlsplit(listing.url).hostname or '').lower() in {'cclonline.com','www.cclonline.com'}
