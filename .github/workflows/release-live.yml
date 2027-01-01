@@ -1,0 +1,72 @@
+name: Release to LIVE
+
+# The only workflow that creates a LIVE release tag. It never runs on a push.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type RELEASE-LIVE to release the current main commit to LIVE"
+        required: true
+        type: string
+
+concurrency:
+  group: flipflop-release-live
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  checks: read
+  contents: write
+
+jobs:
+  tag-live-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main and explicit confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" || "$CONFIRM" != "RELEASE-LIVE" ]]; then
+            echo "Run this workflow from main and type RELEASE-LIVE to confirm." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - name: Require a successful DEV deployment of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-dev-deployment.sh "$GITHUB_SHA"
+      - name: Tag the commit and start the LIVE deployment
+        uses: actions/github-script@v7
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const notice = (message) => core.notice(`[${new Date().toISOString()}] ${message}`);
+            const sha = process.env.RELEASE_SHA;
+            const tags = await github.paginate(github.rest.repos.listTags, { ...context.repo, per_page: 100 });
+            const versions = tags
+              .map((tag) => ({ tag, match: /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag.name) }))
+              .filter(({ match }) => match)
+              .map(({ tag, match }) => ({ name: tag.name, sha: tag.commit.sha, parts: match.slice(1).map(Number) }))
+              .sort((a, b) => b.parts[0] - a.parts[0] || b.parts[1] - a.parts[1] || b.parts[2] - a.parts[2]);
+            const existing = versions.find((version) => version.sha === sha);
+            const [major, minor, patch] = versions[0]?.parts ?? [1, 0, -1];
+            const tag = existing?.name ?? `v${major}.${minor}.${patch + 1}`;
+            if (existing) {
+              notice(`Reusing release tag ${tag} at ${sha}.`);
+            } else {
+              await github.rest.git.createRef({ ...context.repo, ref: `refs/tags/${tag}`, sha });
+              notice(`Created ${tag} at ${sha}.`);
+            }
+            // Tags created with GITHUB_TOKEN do not start workflows, so dispatch them.
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo, workflow_id: 'release-checks.yml', ref: tag, inputs: { tag },
+            });
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo, workflow_id: 'deploy-production.yml', ref: 'main',
+              inputs: { tag, confirm: 'DEPLOY-PRODUCTION' },
+            });
+            notice(`Started release checks and the LIVE deployment for ${tag}.`);

@@ -355,7 +355,7 @@ function Start-DevelopmentServer {
 
 if (-not $StopOnly) { Assert-DevelopmentPrerequisites }
 $sourceBranch = (@(& git -C $projectRoot branch --show-current 2>$null) -join '').Trim()
-$sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'dev' } else { $sourceBranch }
+$sourceBranch = if ([string]::IsNullOrWhiteSpace($sourceBranch) -and $AllowDetachedDev) { 'main' } else { $sourceBranch }
 $sourceCommit = (@(& git -C $projectRoot rev-parse HEAD 2>$null) -join '').Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) {
     throw 'Could not determine the validated source commit for this DEV checkout.'

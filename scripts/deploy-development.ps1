@@ -5,8 +5,8 @@ param(
 
     [string]$RepositoryRoot = $env:FLIPFLOP_WORKTREE_REPO,
 
-    [ValidateSet('dev', 'main')]
-    [string]$SourceBranch = 'dev'
+    [ValidateSet('main')]
+    [string]$SourceBranch = 'main'
 )
 
 $ErrorActionPreference = 'Stop'
