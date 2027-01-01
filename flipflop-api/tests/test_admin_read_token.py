@@ -65,12 +65,20 @@ async def test_detail_reads_pass_authentication(client, path):
 
 @pytest.mark.asyncio
 async def test_build_detail_hides_the_buyer_from_the_read_token(client, db):
-    db.add(ManualBuild(id=1, name="Sold build", buyer_name="Buyer", buyer_address_json={"line1": "1 Street"}))
+    private = {
+        "buyer_name": "Buyer",
+        "buyer_address_json": {"line1": "1 Street"},
+        "shipping_label_url": "https://labels.example/1.pdf",
+        "tracking_number": "TRACK-1",
+        "ebay_order_id": "ORDER-1",
+        "parcel2go_order_id": "P2G-1",
+    }
+    db.add(ManualBuild(id=1, name="Shipped build", **private))
     await db.commit()
     signed_in = (await client.get("/api/manual-builds/1", headers=bearer(create_admin_access_token(7)))).json()
     connector = (await client.get("/api/manual-builds/1", headers=bearer(READ_TOKEN))).json()
-    assert (signed_in["buyer_name"], signed_in["buyer_address_json"]) == ("Buyer", {"line1": "1 Street"})
-    assert connector == {**signed_in, "buyer_name": None, "buyer_address_json": None}
+    assert {key: signed_in[key] for key in private} == private
+    assert connector == {**signed_in, **dict.fromkeys(private)}
 
 
 @pytest.mark.asyncio

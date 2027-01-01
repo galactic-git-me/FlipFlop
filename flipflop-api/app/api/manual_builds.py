@@ -3125,6 +3125,13 @@ async def review_dispatch_evidence(
     }
 
 
+# Fields that name the buyer or lead to their delivery details.
+BUYER_FIELDS = (
+    "buyer_name", "buyer_address_json", "shipping_label_url",
+    "tracking_number", "ebay_order_id", "parcel2go_order_id",
+)
+
+
 @router.get("/{build_id}", response_model=ManualBuildOut)
 async def get_build(
     build_id: int,
@@ -3195,7 +3202,7 @@ async def get_build(
     if getattr(admin, "role", None) == READ_TOKEN_ROLE:
         # The read token needs parts and prices, never the buyer's identity.
         return ManualBuildOut.model_validate(build).model_copy(
-            update={"buyer_name": None, "buyer_address_json": None}
+            update=dict.fromkeys(BUYER_FIELDS)
         )
     return build
 

@@ -41,8 +41,8 @@ approvals and refresh status without a browser should send its own read token:
 
 The token works however the API was started, because it is read from
 `.env.local`. It opens only the GET paths in `READ_TOKEN_PATHS`
-(`flipflop-api/app/routes/admin_auth.py`), hides buyer details, and is refused
-when `APP_ENV` is not a DEV or test value. Any other route answers 403.
+(`flipflop-api/app/routes/admin_auth.py`), hides buyer and delivery details,
+and is refused when `APP_ENV` is not a DEV or test value. Any other route answers 403.
 
 ### Database
 - **Type:** PostgreSQL 16
