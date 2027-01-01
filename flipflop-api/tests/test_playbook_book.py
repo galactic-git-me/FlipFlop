@@ -128,6 +128,18 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
 
+class PlaybookBookRouteTests(IsolatedAsyncioTestCase):
+    async def test_book_forwards_requested_history_limit(self):
+        from app.api.playbook_service import book
+        db = object()
+        expected = {'items': []}
+        with patch('app.services.playbook_book.operational_book',
+                   AsyncMock(return_value=expected)) as operational_book:
+            result = await book(history_limit=1, db=db)
+        self.assertEqual(result, expected)
+        operational_book.assert_awaited_once_with(db, history_limit=1)
+
+
 class PlaybookRebuildTests(IsolatedAsyncioTestCase):
     async def test_stored_fact_rebuild_reuses_sync_and_never_runs_the_remote_default_sync(self):
         from app.services.playbook_service import run_playbook_rebuild
