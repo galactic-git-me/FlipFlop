@@ -22,6 +22,7 @@ from app.schemas.catalogue import (
     PlaybookSlotUpdate,
     RejectBody,
 )
+from app.services.case_product_view import build_case_products
 from app.services.catalogue_service import approve_variant, reject_variant
 from app.services.hardware_performance import enrich_listing_performance, load_benchmark_context
 from app.services.product_reviews import aggregate_cpk_reviews
@@ -34,6 +35,14 @@ router = APIRouter(prefix="/catalogue", tags=["catalogue"], dependencies=[Depend
 # Shopping reporting it as used. Keep the stale cached result out of the
 # catalogue until its observation is replaced by a verified condition.
 KNOWN_NON_CATALOGUE_LISTING_IDS = {"206450130546"}
+
+
+@router.get("/case-products")
+async def list_case_products(
+    scope: str = Query("available", pattern="^(available|all)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    return await build_case_products(db, scope)
 
 
 @router.get("/review-queue")

@@ -1021,11 +1021,6 @@ async def get_curated_builds(db: AsyncSession = Depends(get_db)):
             row["availability_status"] = "not_configured"
         else:
             row["availability_status"] = "out_of_stock" if len(selected) != assigned_count or any(item["status"] != "active" for item in selected) else "in_stock"
-        if row["availability_status"] != "in_stock" and segment.is_live:
-            before = cell_state(segment)
-            segment.is_live = False
-            row["is_live"] = False
-            record_segment_event(db, segment, "taken_offline", "Selected catalogue listings are unavailable", before)
         payload.append(row)
     return {"segments": payload, "components": list((await _component_context(db, {
         row[0].id for row in (await db.execute(
@@ -1084,8 +1079,6 @@ async def upsert_segment(body: SegmentInput, db: AsyncSession = Depends(get_db),
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
     if "approved_upgrades" in body.model_fields_set:
-        if segment.is_live and not body.approved_upgrades:
-            raise HTTPException(status_code=409, detail="Unpublish this Playbook cell before removing its reviewed component offers")
         try:
             segment.approved_upgrades = await _validate_approved_upgrades(
                 db, segment.customer_type, segment.budget_level, body.approved_upgrades or []

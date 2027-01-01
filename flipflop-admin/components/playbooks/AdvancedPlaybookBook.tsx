@@ -365,11 +365,6 @@ function CellPage({
           {!upgrades.length && (
             <Evidence>No assessed alternatives recorded.</Evidence>
           )}
-        </>
-      );
-    case "upsell-economics":
-      return (
-        <>
           <Evidence>
             Exact upgraded whole-build prices, not component price deltas.
           </Evidence>
@@ -684,16 +679,6 @@ function pageNeedsAttention(
             quote.estimated_total_cost_gbp != null;
         });
       });
-    case "upsell-economics":
-      return cells.some((cell) =>
-        cell.offer?.upsells.some((item) =>
-          item.publication_eligible && deliveryModes.some(([mode]) => {
-            const quote = item.delivery_products[mode];
-            return !quote?.available || quote.recommended_price_gbp == null ||
-              quote.estimated_total_cost_gbp == null;
-          })
-        )
-      );
     case "supply":
       return cells.some((cell) =>
         (cell.offer?.components ?? []).some(
@@ -706,7 +691,13 @@ function pageNeedsAttention(
       return cells.some((cell) =>
         cell.offer?.upsells.some(
           // Fit is a deterministic gate; performance evidence is advisory.
-          (item) => !item.compatibility_verified
+          (item) => !item.compatibility_verified || (
+            item.publication_eligible && deliveryModes.some(([mode]) => {
+              const quote = item.delivery_products[mode];
+              return !quote?.available || quote.recommended_price_gbp == null ||
+                quote.estimated_total_cost_gbp == null;
+            })
+          )
         )
       );
     case "media":
@@ -1153,7 +1144,6 @@ export default function PlaybookBook({
             "supply",
             "software",
             "economics",
-            "upsell-economics",
           ].includes(page) && (
             <CommercialReviewWorkspace
               key={`${current.cell_id}:${page}`}

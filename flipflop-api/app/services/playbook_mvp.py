@@ -157,6 +157,10 @@ async def prepare_candidates(db, parent, candidates, *, reconcile_prices=True):
         key = f"case:{part['case_catalogue_id']}" if part["role"] == "case" and part.get("case_catalogue_id") else f"variant:{part['variant_id']}"
         if reconcile_prices:
             await import_current_catalogue_prices(db, [{"role":part["role"], "part_key":key, "source":part.get("source_observation")}], 0)
+            # Each import takes a transaction-scoped advisory lock. Commit per part
+            # so the lock is released now, not held open for the whole candidate
+            # loop, which blocked the scheduled commercial reconciliation.
+            await db.commit()
     await db.flush()
     if reconcile_prices:
         return eligible

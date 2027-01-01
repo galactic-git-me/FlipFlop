@@ -188,6 +188,45 @@ async def playbook_market_capture(body:PlaybookMarketCapture,db:AsyncSession=Dep
     from app.services.playbook_extension import ingest
     return await ingest(db,body)
 
+
+class MarketplaceSourcingResults(CamelModel):
+    job_id: str = Field(min_length=1, max_length=255)
+    marketplace: str = Field(min_length=1, max_length=40)
+    listings: list[dict] = Field(max_length=100)
+
+
+@router.post('/sourcing/results', status_code=202)
+async def submit_marketplace_sourcing_results(
+    body: MarketplaceSourcingResults,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+):
+    """Persist bounded extension-captured discovery and verified variant evidence."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from app.models.gem_radar_marketplace_sourcing_result import GemRadarMarketplaceSourcingResult
+
+    rows = []
+    for item in body.listings:
+        listing_id = item.get('marketplaceListingId')
+        if not isinstance(listing_id, str) or not listing_id.strip():
+            raise HTTPException(status_code=422, detail='Each sourcing result requires marketplaceListingId')
+        rows.append({
+            'job_id': body.job_id,
+            'marketplace': body.marketplace,
+            'marketplace_listing_id': listing_id[:255],
+            'result_json': item,
+        })
+
+    if rows:
+        statement = pg_insert(GemRadarMarketplaceSourcingResult).values(rows)
+        statement = statement.on_conflict_do_update(
+            constraint='uq_gem_radar_sourcing_job_market_listing',
+            set_={'result_json': statement.excluded.result_json, 'received_at': func.now()},
+        )
+        await db.execute(statement)
+        await db.commit()
+    return {'accepted': len(rows), 'jobId': body.job_id, 'marketplace': body.marketplace}
+
 # Phase 2 can persist temporary/non-actionable classifications while identity
 # resolution is still running (for example ``IDENTITY_PENDING``).  Those
 # statuses are useful to pipeline monitoring, but are deliberately not part of
@@ -413,7 +452,23 @@ async def pipeline_status_endpoint(
     Sourcing Dashboard's pipeline diagram. Ephemeral, in-memory (see
     app/gem_radar/pipeline_status.py); resets on API restart."""
     environment = _runtime_environment()
-    snapshot = await pipeline_status.snapshot(db, environment=environment)
+    from app.config import get_settings
+
+    live_items = await SubmissionQueueService.get_live_items(db, limit=500)
+    active_search_ids = {row.search_id for row in live_items}
+    external_worker_mode = get_settings().external_gem_radar_worker_enabled
+    # In external-worker mode this API process cannot receive queue-completion
+    # updates. Its in-memory scan states therefore become stale and grow across
+    # sweeps; calculating whole-run prices/scores from them on every dashboard
+    # poll made /pipeline-status take several seconds under load. Use only the
+    # durable active-queue projection in that mode, and scope the in-process
+    # projection to search terms that still have live submissions otherwise.
+    snapshot_search_ids = set() if external_worker_mode else active_search_ids
+    snapshot = await pipeline_status.snapshot(
+        db,
+        environment=environment,
+        search_ids=snapshot_search_ids,
+    )
     # The queue worker runs in a separate process, so it cannot update the
     # API process's ephemeral pipeline_status object.  Keep the original
     # response shape/card rendering, but hydrate activeScans from the shared
@@ -424,7 +479,7 @@ async def pipeline_status_endpoint(
     # the authoritative progress source in that case as well.
     active_scans = snapshot.get("activeScans") or []
     active_totals = snapshot.get("totalsAcrossActive") or {}
-    needs_durable_hydration = (
+    needs_durable_hydration = external_worker_mode or (
         not active_scans
         or int(active_totals.get("ingestedCount") or 0) == 0
     )
@@ -433,9 +488,6 @@ async def pipeline_status_endpoint(
         from app.gem_radar.cpk_market import MIN_LISTINGS_FOR_SETTLED_PRICE
         from datetime import datetime
 
-        live_items = await SubmissionQueueService.get_live_items(
-            db, limit=500
-        )
         # search_id is the configured search-term identity. One extension
         # sweep can submit pages with query text that differs only in generated
         # exclusions, so grouping by (search_id, query) created duplicate

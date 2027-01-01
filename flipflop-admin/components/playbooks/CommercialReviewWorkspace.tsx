@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { EngineeringReview } from "@/app/playbooks/commercial/engineering-review";
 import { BrandCubeLoader } from "@/components/ui/brand-cube-loader";
 import { supplierArrivalEstimate, supplierDisplayLabel } from "@/lib/commercial-readiness";
 import type {
@@ -19,11 +20,37 @@ const modes = [
   ["standard", "Standard"],
   ["flexible", "Flex"],
 ] as const;
+const APPROVAL_BATCH_SIZE = 4;
+const LICENCE_LABELS: Record<string, string> = { os: "Windows", office: "Office", ai_subscription: "Google AI" };
+type SupplierPart = PlaybookOffer["components"][number];
+// Only a fresh, verified, in-stock product page with postage confirmed can be approved as cost evidence.
+const isApprovableSourcePart = (part: SupplierPart): boolean => {
+  const observation = part.source_observation;
+  return Boolean(
+    part.listing_id &&
+    part.source_url &&
+    observation?.fresh &&
+    observation.commercial_capture_verified &&
+    observation.active_listing &&
+    observation.stock_status === "available" &&
+    observation.postage_verified &&
+    !/\/search(\?|\/|$)/i.test(observation.url || part.source_url)
+  );
+};
+// Only parts with a captured fingerprint are sent as evidence.
+const sourceEvidenceFor = (parts: SupplierPart[]) => parts
+  .filter((part) => part.source_observation?.fingerprint)
+  .map((part) => ({
+    role: part.role,
+    listing_id: part.listing_id as number,
+    fingerprint: part.source_observation?.fingerprint as string,
+  }));
 const reviewAreas = [
   ["builds", "Build proposals"],
-  ["suppliers", "Listings"],
+  ["suppliers", "Supplier listings"],
   ["compatibility", "Compatibility"],
-  ["software", "Keys"],
+  ["software", "Software licences"],
+  ["workshop", "Workshop planning"],
   ["audit", "AUDIT"],
   ["configurations", "Customer configurations"],
 ] as const;
@@ -129,20 +156,15 @@ export default function CommercialReviewWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [compatibilityOpinions, setCompatibilityOpinions] = useState<Record<number, CompatibilitySecondOpinion>>({});
-  const load = useCallback(async () => {
-    setLoading(true);
+  // A background reload keeps the current view mounted, so in-flight notices are not lost.
+  const load = useCallback(async (background = false) => {
+    if (!background) setLoading(true);
     setError(null);
     try {
-      const [data, cellData] = await Promise.all([
-        api.commercialReadiness.proposals(),
-        api.playbooks.curatedCells(),
-      ]);
+      const data = await api.commercialReadiness.proposals();
       const visible = contextCellId
         ? data.items.filter((item) => item.cell_id === contextCellId)
         : data.items;
-      setCells(contextCellId
-        ? cellData.items.filter((item) => item.id === contextCellId)
-        : cellData.items);
       setOffers(visible);
       setCompatibilityOpinions({});
       setSelected((current) =>
@@ -172,6 +194,29 @@ export default function CommercialReviewWorkspace({
   useEffect(() => {
     void load();
   }, [load]);
+  // The audit list is only needed by the audit tab, so it never delays proposals.
+  useEffect(() => {
+    if (activeArea !== "audit") return;
+    let active = true;
+    api.playbooks
+      .curatedCells()
+      .then((cellData) => {
+        if (!active) return;
+        setCells(contextCellId
+          ? cellData.items.filter((item) => item.id === contextCellId)
+          : cellData.items);
+      })
+      .catch((reason: unknown) => {
+        if (active) setNotice(`Audit cell list could not be loaded: ${reason instanceof Error ? reason.message : "unknown error"}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeArea, contextCellId]);
+  const [licenceAcknowledged, setLicenceAcknowledged] = useState<Record<number, boolean>>({});
+  const approvableOffers = useMemo(() => offers
+    .map((offer) => ({ offer, parts: offer.components.filter(isApprovableSourcePart) }))
+    .filter(({ parts }) => parts.length > 0), [offers]);
   const loadLicences = useCallback(async () => {
     setLicencesLoading(true);
     setLicenceError(null);
@@ -193,13 +238,14 @@ export default function CommercialReviewWorkspace({
       setLicencesLoading(false);
     }
   }, [contextCellId, offers]);
+  // Supplier licence data loads in the background and never blocks build proposals.
   useEffect(() => {
-    if (activeArea === "software") void loadLicences();
-  }, [activeArea, loadLicences]);
+    void loadLicences();
+  }, [loadLicences]);
   useEffect(() => {
     setActiveArea(initialArea);
   }, [initialArea]);
-  const rebuildCaptured = async () => {
+  const rebuildCaptured = async (background = false) => {
     const started = await api.commercialReadiness.rebuildProposals();
     let job = await api.commercialReadiness.refreshStatus(started.job_id);
     while (job.status === "queued" || job.status === "running") {
@@ -214,7 +260,7 @@ export default function CommercialReviewWorkspace({
       throw new Error(
         "Proposal rebuild finished without a result; inspect the API logs."
       );
-    if (!(await load()))
+    if (!(await load(background)))
       throw new Error(
         "Proposals rebuilt, but the refreshed review list could not be loaded."
       );
@@ -284,6 +330,56 @@ export default function CommercialReviewWorkspace({
           : "Could not review this revision"
       );
       toast.error(reason instanceof Error ? reason.message : "Could not save this build decision");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approveReviewedSupplierSources = async () => {
+    if (approvableOffers.length === 0) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      if (contextCellId) {
+        let imported = 0;
+        let reused = 0;
+        for (const { offer, parts } of approvableOffers) {
+          const result = await api.commercialReadiness.approveSupplierSources(offer, sourceEvidenceFor(parts));
+          imported += result.imported;
+          reused += result.reused;
+        }
+        setNotice(`Saved ${imported} exact supplier fact${imported === 1 ? "" : "s"} for Playbook costing; ${reused} already approved.`);
+      } else {
+        const payload = approvableOffers.map(({ offer, parts }) => ({
+          proposal_id: offer.proposal_id,
+          revision_sha256: offer.revision_sha256,
+          source_evidence: sourceEvidenceFor(parts),
+        }));
+        let proposals = 0;
+        let imported = 0;
+        for (let start = 0; start < payload.length; start += APPROVAL_BATCH_SIZE) {
+          const result = await api.commercialReadiness.approveAllSupplierSources(payload.slice(start, start + APPROVAL_BATCH_SIZE));
+          proposals += result.proposals;
+          imported += result.imported;
+        }
+        setNotice(`Reviewed ${proposals} build proposals: ${imported} exact supplier facts saved.`);
+      }
+      await rebuildCaptured();
+    } catch (reason) {
+      setNotice(`Supplier approval failed: ${reason instanceof Error ? reason.message : "unknown error"}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reviewSupplierLicence = async (candidate: (typeof licenceCandidates)[number]) => {
+    setBusy(true);
+    setLicenceError(null);
+    try {
+      const result = await api.commercialReadiness.approveSupplierLicence(candidate);
+      const label = LICENCE_LABELS[candidate.category] ?? "supplier";
+      setNotice(`Reviewed this exact ${label} offer and added ${result.activated_catalogue_links} internal ${candidate.category === "os" ? "OS " : ""}catalogue candidates.`);
+      await loadLicences();
+    } catch (reason) {
+      setLicenceError(reason instanceof Error ? reason.message : "Could not review this supplier offer");
     } finally {
       setBusy(false);
     }
@@ -492,8 +588,6 @@ export default function CommercialReviewWorkspace({
               ? loading || error ? "" : ` (${offers.reduce((count, item) => count + item.components.filter((part) => Boolean(part.listing_id && part.source_url)).length, 0)})`
               : id === "compatibility"
               ? loading || error ? "" : ` (${compatibilityCount}/${offers.length})`
-              : id === "software"
-              ? !licencesLoaded || licenceError ? "" : ` (${licenceCandidates.length})`
               : ""}
           </button>
         ))}
@@ -1046,11 +1140,15 @@ export default function CommercialReviewWorkspace({
               </div>
             )}
           </section>
-          <section aria-label="Supplier listings" hidden={activeArea !== "suppliers"} className="space-y-4">
+          {activeArea === "suppliers" && <section aria-label="Supplier listings" className="space-y-4">
             <div>
               <h2 className="font-semibold">Linked component listings</h2>
-              <p className="mt-1 max-w-4xl text-sm text-slate-400">A linked supplier listing is the availability evidence for the component. Captured prices, postage and arrival are shown as recorded; this view does not ask for a separate supplier approval.</p>
+              <p className="mt-1 max-w-4xl text-sm text-slate-400">Approving a fresh, in-stock supplier listing saves its exact price, stock and postage facts for costing. It never publishes prices or products.</p>
             </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" disabled={busy || approvableOffers.length === 0} onClick={() => void approveReviewedSupplierSources()} className="rounded border border-emerald-700 px-4 py-2 text-sm text-emerald-200 disabled:opacity-40">Approve all {approvableOffers.length} reviewed supplier products</button>
+            </div>
+            {approvableOffers.length === 0 && <p className="rounded border border-slate-700 p-4 text-sm text-slate-400">No fresh exact supplier facts currently meet the review requirements.</p>}
             <div className="overflow-x-auto rounded border border-slate-700">
               <table className="w-full min-w-[800px] text-left text-sm">
                 <thead className="bg-slate-950 text-xs uppercase text-slate-400"><tr><th className="p-3">Segment</th><th className="p-3">Component listing</th><th className="p-3">Listing price</th><th className="p-3">Availability evidence</th><th className="p-3">Captured</th></tr></thead>
@@ -1059,13 +1157,13 @@ export default function CommercialReviewWorkspace({
                     <td className="p-3">{item.name}</td>
                     <td className="p-3"><span className="mr-2 text-xs uppercase text-slate-500">{part.role}</span><a href={sourceLink(part.source_observation?.url || part.source_url)} target="_blank" rel="noopener noreferrer" className="text-emerald-300">{part.title}</a></td>
                     <td className="p-3">{money(part.listing_price_gbp)}</td>
-                    <td className="p-3 text-slate-300">{part.listing_id && part.source_url ? "Supplier listing linked" : "No listing linked"}</td>
-                    <td className="p-3 text-xs text-slate-400">{part.source_observation?.observed_at ? new Date(part.source_observation.observed_at).toLocaleString("en-GB") : "Not captured"}</td>
+                    <td className="p-3 text-slate-300">{part.source_observation?.stock_evidence || (part.listing_id && part.source_url ? "Supplier listing linked" : "No listing linked")}</td>
+                    <td className="p-3 text-xs text-slate-400">{part.source_observation?.observed_at ? new Date(part.source_observation.observed_at).toLocaleString("en-GB") : "Not captured"}{isApprovableSourcePart(part) && <span className="block text-amber-200">Current capture still needs supplier cost review</span>}</td>
                   </tr>
                 ))}{offers.length === 0 && <tr><td colSpan={5} className="p-4 text-slate-400">Supplier listings appear here when a Playbook proposal has linked components.</td></tr>}</tbody>
               </table>
             </div>
-          </section>
+          </section>}
           <section
             aria-label="Compatibility"
             hidden={activeArea !== "compatibility"}
@@ -1083,8 +1181,11 @@ export default function CommercialReviewWorkspace({
               <button type="button" disabled={busy} onClick={() => void runAuditCompatibility(offer)} className="mt-3 rounded border border-cyan-700 px-3 py-1.5 text-xs text-cyan-200 disabled:opacity-40">Ask local LLM</button>
               {(compatibilityOpinions[offer.proposal_id] ?? offer.compatibility_review)?.checks.map((check, index) => <p key={`${check.pair}:${index}`} className="mt-2 text-sm"><strong>{check.pair.replaceAll("_", " ↔ ")}</strong> · {check.verdict.replaceAll("_", " ")} — {check.explanation}</p>)}
             </div> : <p className="rounded border border-slate-700 p-4 text-sm text-slate-400">Open a segment with a saved proposal to run its compatibility check.</p>}
+          {activeArea === "compatibility" && (
+            <EngineeringReview onApproved={async () => { await rebuildCaptured(true); }} />
+          )}
           </section>
-          <section aria-label="Key availability" hidden={activeArea !== "software"} className="space-y-4">
+          <section aria-label="Software licences" hidden={activeArea !== "software"} className="space-y-4">
             <div>
               <h2 className="font-semibold">Software key listings</h2>
               <p className="mt-1 max-w-4xl text-sm text-slate-400">This view checks whether supplier listings exist for keys included in a build. Listing presence is the availability evidence. Legal and licensing decisions are outside this workflow.</p>
@@ -1096,18 +1197,27 @@ export default function CommercialReviewWorkspace({
                 Key supplier listings could not be loaded: {licenceError}
                 <button type="button" className="ml-3 underline" onClick={() => void loadLicences()}>Retry</button>
               </section>
-            ) : licenceCandidates.filter((candidate) => candidate.category === "os").length ? (
-              <ul className="grid gap-3 lg:grid-cols-2">
-                {licenceCandidates.filter((candidate) => candidate.category === "os").map((candidate) => (
-                  <li key={candidate.listing_id} className="rounded border border-slate-700 p-4">
-                    <a href={sourceLink(candidate.url)} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-400">{candidate.title}</a>
-                    <p className="mt-2 text-sm text-slate-300">Supplier listing found · {money(candidate.price_gbp)}</p>
-                    <p className="mt-1 text-xs text-slate-500">{candidate.supplier_handle || candidate.supplier_name} · captured {candidate.fresh ? "within 24 hours" : "previously"}</p>
-                  </li>
-                ))}
-              </ul>
+            ) : licenceCandidates.length ? (
+              <section className="space-y-3">
+                <h3 className="font-semibold">Windows, Office and Google AI offers to review</h3>
+                <ul className="grid gap-3 lg:grid-cols-2">
+                  {licenceCandidates.map((candidate) => (
+                    <li key={candidate.listing_id} className="rounded border border-slate-700 p-4">
+                      <a href={sourceLink(candidate.url)} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-400">{candidate.title}</a>
+                      <p className="mt-2 text-sm text-slate-300">Supplier listing found · {money(candidate.price_gbp)}</p>
+                      <p className="mt-1 text-xs text-slate-500">{candidate.supplier_handle || candidate.supplier_name} · captured {candidate.fresh ? "within 24 hours" : "previously"}</p>
+                      {!candidate.fresh && <p role="status" className="mt-2 text-sm text-amber-200">This listing capture is older than 24 hours. The scheduled supplier refresh records the current listing before review; acknowledging review does not refresh it.</p>}
+                      <label className="mt-3 flex items-start gap-2 text-sm text-slate-300">
+                        <input type="checkbox" checked={Boolean(licenceAcknowledged[candidate.listing_id])} onChange={(event) => setLicenceAcknowledged((current) => ({ ...current, [candidate.listing_id]: event.target.checked }))} />
+                        <span>I have reviewed this exact supplier offer and its terms.</span>
+                      </label>
+                      <button type="button" disabled={busy || !candidate.fresh || !licenceAcknowledged[candidate.listing_id]} onClick={() => void reviewSupplierLicence(candidate)} className="mt-3 rounded border border-cyan-700 px-3 py-1.5 text-xs text-cyan-200 disabled:opacity-40">Review this source for Playbook consideration</button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : (
-              <p className="rounded border border-slate-700 p-4 text-slate-400">No Windows key listings are currently captured.</p>
+              <p className="rounded border border-slate-700 p-4 text-slate-400">No Windows, Office or Google AI supplier offers are awaiting review.</p>
             )}
           </section>
           <section aria-label="Playbook audit" hidden={activeArea !== "audit"} className="space-y-4">
@@ -1156,6 +1266,11 @@ export default function CommercialReviewWorkspace({
                 </tbody>
               </table>
             </div>
+          </section>
+          <section aria-label="Workshop planning" hidden={activeArea !== "workshop"} className="space-y-3 rounded border border-slate-700 p-4">
+            <h2 className="font-semibold">Workshop planning</h2>
+            <p className="text-sm text-slate-300">There is no concurrent-build sales cap. Workshop capacity is planned from the calendar of confirmed orders, not from a number entered here.</p>
+            <Link href="/orders" className="text-sm text-cyan-300 underline">Open Workshop Calendar</Link>
           </section>
           {activeArea === "configurations" && <ConfigurationCommercialReview />}
         </>

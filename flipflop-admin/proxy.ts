@@ -1,8 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ADMIN_SESSION_COOKIE, verifyAdminToken } from "@/lib/admin-session";
+import {
+  DEV_AUTOLOGIN_COOKIE_OPTIONS,
+  isDevAutologinRequest,
+  isDevTailscaleAutologinRequest,
+  mintDevAdminToken,
+  safeNextPath,
+} from "@/lib/dev-autologin";
 
 function clearLegacyAdminCookie(response: NextResponse): NextResponse {
   response.cookies.delete("admin_token");
+  return response;
+}
+
+// Local development only (see lib/dev-autologin.ts): a direct localhost page
+// request with no session gets a dev admin session cookie. On /login the user
+// is sent on to the page they asked for.
+async function devAutologinResponse(request: NextRequest): Promise<NextResponse | null> {
+  if (!isDevAutologinRequest(request) && !isDevTailscaleAutologinRequest(request)) return null;
+  const token = await mintDevAdminToken();
+  if (!token) return null;
+  const { pathname, searchParams } = request.nextUrl;
+  const response = pathname === "/login"
+    ? NextResponse.redirect(new URL(safeNextPath(searchParams.get("next")), request.url))
+    : NextResponse.next();
+  response.cookies.set(ADMIN_SESSION_COOKIE, token, DEV_AUTOLOGIN_COOKIE_OPTIONS);
   return response;
 }
 
@@ -59,6 +81,11 @@ export async function proxy(request: NextRequest) {
   // Do not render dashboard pages without the session required by their API
   // calls. Previously these pages loaded first and produced a cascade of
   // "Missing authorization header" errors from their useEffect hooks.
+  if (!session && !playwrightTestMode) {
+    const autologin = await devAutologinResponse(request);
+    if (autologin) return autologin;
+  }
+
   if (pathname !== "/login" && !playwrightTestMode && (!session || !token)) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("reason", token ? "session_invalid" : "session_missing");

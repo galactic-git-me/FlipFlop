@@ -6,7 +6,6 @@ export const BOOK_PAGES = [
   ["economics", "Costs, profit & delivery"],
   ["supply", "Linked listings & availability"],
   ["upsells", "Upsell components"],
-  ["upsell-economics", "Upsell commercials"],
   ["media", "Listing media"],
   ["reviews", "Reviews"],
   ["assets", "3D assets"],

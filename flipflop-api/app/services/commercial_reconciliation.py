@@ -114,6 +114,11 @@ async def reconcile_commercial(db, actor_id=0, trigger='scheduled'):
         raise
 
 
+# Real runs average ~125s on the current catalogue. A 120s cap cancelled every
+# run, so reviewed supplier facts never reached the evidence table.
+RECONCILE_TIMEOUT_SECONDS = 900
+
+
 async def run_commercial_reconciliation():
     async with AsyncSessionLocal() as db:
-        return await asyncio.wait_for(reconcile_commercial(db),timeout=120)
+        return await asyncio.wait_for(reconcile_commercial(db),timeout=RECONCILE_TIMEOUT_SECONDS)

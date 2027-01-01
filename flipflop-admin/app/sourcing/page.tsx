@@ -9,7 +9,7 @@ import { VendorLogo } from "../../components/VendorLogo";
 import { PriceHistorySparkline } from "../../components/listings/PriceHistorySparkline";
 import { api, MarketSnapshot } from "@/lib/api";
 import { normalizeScoredListingsResponse } from "@/lib/scored-listings-response";
-import { loadSourcingRefresh } from "@/lib/sourcing-refresh";
+import { fetchSourcingData, QUEUE_STATUS_TIMEOUT_MS } from "@/lib/sourcing-refresh";
 import { fuzzyMatches } from "@/lib/fuzzy";
 import { VENDOR_ORDER, VENDOR_META, canonicalVendorKey } from "@/lib/vendors";
 import {
@@ -608,6 +608,8 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
           } catch (error) {
             console.warn(`Pipeline refresh failed: ${path}`, error);
             return null;
+          } finally {
+            if (path === "/api/gem-radar/pipeline-status") setStatusLoaded(true);
           }
         };
         const [res, queueRes, lockRes] = await Promise.all([
@@ -838,9 +840,18 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
     };
 
     if (!enabled) return;
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 5000); // Avoid competing with active ingestion.
-    return () => clearInterval(interval);
+    // Pipeline status is expensive; poll every 30s so it does not compete with active ingestion.
+    let pollTimer: number | undefined;
+    let stopped = false;
+    const poll = async () => {
+      await fetchStatus();
+      if (!stopped) pollTimer = window.setTimeout(() => void poll(), 30_000);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      if (pollTimer !== undefined) clearTimeout(pollTimer);
+    };
   }, [displayedScans.length, enabled, queueStatus]);
 
   useEffect(() => {
@@ -3096,7 +3107,9 @@ function SourcingPageInner() {
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
-  const [backendConnected, setBackendConnected] = useState(false);
+  const [queueConnected, setQueueConnected] = useState(false);
+  const [listingsConnected, setListingsConnected] = useState(false);
+  const backendConnected = queueConnected || (mainTab === "listings" && listingsConnected);
   const [extensionStatusChecked, setExtensionStatusChecked] = useState(false);
   const [extensionStatus, setExtensionStatus] = useState<{
     state: "offline" | "idle" | "scanning" | "error";
@@ -3116,7 +3129,9 @@ function SourcingPageInner() {
   const [componentGemsLoading, setComponentGemsLoading] = useState(true);
   const [componentGemsRetrying, setComponentGemsRetrying] = useState(false);
   const [refreshError, setRefreshError] = useState("");
-  const dataRequestInFlight = useRef(false);
+  const queueRequestInFlight = useRef(false);
+  const listingRequestInFlight = useRef<{ url: string } | null>(null);
+  const [queueUnavailable, setQueueUnavailable] = useState(false);
   const currentTab = useRef(mainTab);
   currentTab.current = mainTab;
   const refreshSeconds = mainTab === "listings" ? 15 : 5;
@@ -3161,63 +3176,68 @@ function SourcingPageInner() {
     }
   };
 
-  const fetchData = async () => {
-    if (dataRequestInFlight.current) return;
-    dataRequestInFlight.current = true;
+  const listingsUrl = `/api/gem-radar/scored-listings-latest-run?environment=${process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live" ? "LIVE" : "DEV"}&limit=100&offset=${(listingPage - 1) * 100}&paged=true&category=${listingFilters.component.toLowerCase()}&classification=${listingFilters.classification}&stock_lane=${listingFilters.stockLane}&title_query=${encodeURIComponent(listingFilters.title)}&sort_key=${listingFilters.sortKey}&sort_dir=${listingFilters.sortDir}`;
+  const currentListingsUrl = useRef(listingsUrl);
+  currentListingsUrl.current = listingsUrl;
+
+  const fetchQueueStatus = async () => {
+    if (queueRequestInFlight.current) return;
+    queueRequestInFlight.current = true;
     try {
-      // Do not let one unhealthy Gem Radar endpoint leave the whole page in
-      // its initial loading state forever. Each poll gets a bounded lifetime;
-      // the next scheduled refresh can recover normally.
-      // Allow headroom for active sweeps; the in-flight guard prevents overlap.
-      const fetchCritical = async <T,>(url: string): Promise<T | null> => {
-        try {
-          const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(url.includes("scored-listings-latest-run") ? 30_000 : 15_000) });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          // The timeout also covers the body. Parse inside this request's
-          // catch so a slow listing body cannot discard a successful queue read.
-          return await response.json();
-        } catch (error) {
-          console.warn(`Gem Radar request failed: ${url}`, error);
-          return null;
-        }
-      };
-      const { listingsData, queueData, failedEndpoints } = await loadSourcingRefresh<unknown, QueueStatus>(
-        mainTab,
-        `/api/gem-radar/scored-listings-latest-run?environment=${process.env.NEXT_PUBLIC_FLIPFLOP_ENV === "live" ? "LIVE" : "DEV"}&limit=100&offset=${(listingPage - 1) * 100}&paged=true&category=${listingFilters.component.toLowerCase()}&classification=${listingFilters.classification}&stock_lane=${listingFilters.stockLane}&title_query=${encodeURIComponent(listingFilters.title)}&sort_key=${listingFilters.sortKey}&sort_dir=${listingFilters.sortDir}`,
-        fetchCritical,
-      );
-      // A slow request from a previous tab must not restore its warning here.
-      if (currentTab.current !== mainTab) return;
-      setBackendConnected(Boolean(listingsData || queueData));
-      setRefreshError(failedEndpoints.length ? `${failedEndpoints.join(" and ")} could not refresh. Showing the last available values; retrying automatically.` : "");
-
-      if (listingsData) {
-        const data = normalizeScoredListingsResponse<Listing>(listingsData);
-        setListings(data.items);
-        setListingHasMore(data.hasMore);
-        setListingTotal(data.total);
-        setLegacyListingsApi(data.legacy);
-        if (data.items.length === 0) {
-          console.debug("scored-listings returned empty (queue still processing or listings not recently observed)");
-        } else {
-          const gems = data.items.filter((l: Listing) => l.classification === "GEM").length;
-          const superGems = data.items.filter((l: Listing) => l.classification === "SUPER_GEM").length;
-          console.debug(`scored-listings page ${listingPage}: ${data.items.length} rows, ${superGems} SUPER_GEM, ${gems} GEM`);
-        }
-      }
-      if (queueData) {
-        setQueueStatus(queueData);
-      }
-
-      if (listingsData || queueData) setLastUpdate(new Date());
-      setNextRefreshIn(refreshSeconds);
-    } catch (error) {
-      setRefreshError("Sourcing data could not refresh. Showing the last available values; retrying automatically.");
-      console.warn("Sourcing refresh failed:", error);
+      const data = await fetchSourcingData<QueueStatus>("/api/gem-radar/queue-status", QUEUE_STATUS_TIMEOUT_MS);
+      setQueueStatus(data);
+      setQueueUnavailable(false);
+      setQueueConnected(true);
+      setLastUpdate(new Date());
+    } catch {
+      setQueueUnavailable(true);
+      setQueueConnected(false);
     } finally {
-      dataRequestInFlight.current = false;
-      setLoading(false);
+      queueRequestInFlight.current = false;
+      if (currentTab.current !== "listings") setLoading(false);
     }
+  };
+
+  const fetchListings = async () => {
+    if (mainTab !== "listings" || listingRequestInFlight.current?.url === listingsUrl) return;
+    const request = { url: listingsUrl };
+    listingRequestInFlight.current = request;
+    const isCurrent = () => currentTab.current === "listings" && currentListingsUrl.current === listingsUrl
+      && listingRequestInFlight.current === request;
+    try {
+      const result = await fetchSourcingData<unknown>(listingsUrl, 30_000);
+      if (!isCurrent()) return;
+      const data = normalizeScoredListingsResponse<Listing>(result);
+      setListings(data.items);
+      setListingHasMore(data.hasMore);
+      setListingTotal(data.total);
+      setLegacyListingsApi(data.legacy);
+      setRefreshError("");
+      setListingsConnected(true);
+      setLastUpdate(new Date());
+      if (data.items.length === 0) {
+        console.debug("scored-listings returned empty (queue still processing or listings not recently observed)");
+      } else {
+        const gems = data.items.filter((l: Listing) => l.classification === "GEM").length;
+        const superGems = data.items.filter((l: Listing) => l.classification === "SUPER_GEM").length;
+        console.debug(`scored-listings page ${listingPage}: ${data.items.length} rows, ${superGems} SUPER_GEM, ${gems} GEM`);
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        setListingsConnected(false);
+        setRefreshError("Listings could not refresh. Showing the last available values; retrying automatically.");
+        console.warn("Listings refresh failed:", error);
+      }
+    } finally {
+      if (isCurrent()) setLoading(false);
+      if (listingRequestInFlight.current === request) listingRequestInFlight.current = null;
+    }
+  };
+
+  const fetchData = () => {
+    void fetchQueueStatus();
+    void fetchListings();
+    setNextRefreshIn(refreshSeconds);
   };
 
   useEffect(() => {
@@ -3236,7 +3256,6 @@ function SourcingPageInner() {
   }, [mainTab, listingPage, listingFilters]);
 
   useEffect(() => {
-    if (loading) return;
     let active = true;
     let timer: number | undefined;
     let retryDelay = 5_000;
@@ -3245,7 +3264,7 @@ function SourcingPageInner() {
       try {
         const response = await fetch("/api/gem-radar/gem-by-component", {
           cache: "no-store",
-          signal: AbortSignal.timeout(30_000),
+          signal: AbortSignal.timeout(60_000),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
@@ -3258,6 +3277,7 @@ function SourcingPageInner() {
       } catch (error) {
         console.warn("Error fetching component gem summary:", error);
         if (active) setComponentGemsRetrying(true);
+        if (active) setComponentGemsLoading(false);
       }
       if (!active) return;
       const delay = succeeded ? 60_000 : retryDelay;
@@ -3270,10 +3290,9 @@ function SourcingPageInner() {
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [loading]);
+  }, []);
 
   useEffect(() => {
-    if (loading) return;
     let active = true;
     let timer: number | undefined;
     let retryDelay = 5_000;
@@ -3289,7 +3308,13 @@ function SourcingPageInner() {
         }
       } catch (error) {
         console.warn("Market snapshot refresh failed; retaining the last snapshot:", error);
-        if (active) setMarketSnapshotRetrying(true);
+        if (active) {
+          setMarketSnapshotRetrying(true);
+          setMarketSnapshot((current) => current ?? {
+            ingestedCount: 0, superGemCount: 0, gemCount: 0,
+            avgSuperGemScore: 0, avgGemScore: 0, binPricesCount: 0, soldPricesCount: 0,
+          });
+        }
       }
       if (!active) return;
       const delay = succeeded ? 120_000 : retryDelay;
@@ -3305,7 +3330,7 @@ function SourcingPageInner() {
       clearInterval(tickInterval);
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [loading]);
+  }, []);
 
   useEffect(() => {
     if (mainTab !== "listings") return;
@@ -3415,6 +3440,7 @@ function SourcingPageInner() {
         </div>
       </div>
 
+      {queueUnavailable && mainTab === "listings" && <p role="status" className="relative text-sm text-amber-300">Queue status unavailable. Retrying automatically.</p>}
       {refreshError && <p role="status" className="relative text-sm text-amber-300">{refreshError}</p>}
 
       {/* Main Tabs */}
@@ -3445,7 +3471,7 @@ function SourcingPageInner() {
         {mainTab === "stats" && (
           <>
             <MarketSnapshotPanel snapshot={marketSnapshot} loading={!marketSnapshot} retrying={marketSnapshotRetrying} />
-            <PipelineDashboard queueStatus={queueStatus} marketSnapshot={marketSnapshot} enabled={!loading} />
+            <PipelineDashboard queueStatus={queueStatus} marketSnapshot={marketSnapshot} enabled />
             <StatsTab componentGems={componentGems || undefined} loading={componentGemsLoading} retrying={componentGemsRetrying} />
           </>
         )}
