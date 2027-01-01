@@ -47,12 +47,14 @@ it("exchanges a local browser sign-in for an httpOnly session", async () => {
   }));
 });
 
-it.each([
+const indirectRequestHeaders: Record<string, string>[] = [
   { origin: "https://admin.example.test" },
   { "sec-fetch-site": "cross-site" },
   { "x-forwarded-for": "203.0.113.7" },
-])("requires a direct same-origin local browser request", async (headers) => {
-  expect((await submit({ email }, headers as Record<string, string>)).status).toBe(400);
+];
+
+it.each(indirectRequestHeaders)("requires a direct same-origin local browser request", async (headers) => {
+  expect((await submit({ email }, headers)).status).toBe(400);
   expect(fetchBackend).not.toHaveBeenCalled();
 });
 
