@@ -49,6 +49,7 @@ def _settings(app_env="dev"):
     return SimpleNamespace(
         app_env=app_env,
         dev_loopback_admin_auth=False,
+        admin_read_token="",
         admin_jwt_secret="x" * 40,
         secret_key="y" * 40,
         jwt_algorithm="HS256",

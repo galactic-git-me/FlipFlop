@@ -38,6 +38,19 @@ access and password sign-in.
 - **Hot Reload:** ✅ Enabled (uvicorn --reload)
 - **Auto-restarts on:** .py file changes
 
+Admin routes need a signed-in admin. A tool that reads builds, Playbook offers,
+approvals and refresh status without a browser should send its own read token:
+
+1. Add `ADMIN_READ_TOKEN=<random value, 32 characters or more>` to
+   `flipflop-api/.env.local` and restart the API. To create one:
+   `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Set the tool to send `Authorization: Bearer <that value>`.
+
+The token works however the API was started, because it is read from
+`.env.local`. It opens only the GET paths in `READ_TOKEN_PATHS`
+(`flipflop-api/app/routes/admin_auth.py`), hides buyer and delivery details,
+and is refused when `APP_ENV` is not a DEV or test value. Any other route answers 403.
+
 ### Database
 - **Type:** PostgreSQL 16
 - **Port:** 15432

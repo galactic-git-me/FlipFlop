@@ -1,4 +1,5 @@
 import os
+import re
 from hmac import compare_digest
 
 import structlog
@@ -16,6 +17,29 @@ from app.config import get_settings
 log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
+
+
+# The only GET paths ADMIN_READ_TOKEN opens. Keep this list explicit: other
+# admin reads return settings, logs or buyer data.
+READ_TOKEN_PATHS = re.compile(
+    r"/api/(?:"
+    r"manual-builds/(?:\d+)?"
+    r"|curated-builds"
+    r"|commerce-intelligence/playbook-service/"
+    r"(?:proposals(?:/\d+)?|automation|book|refresh/jobs/active|refresh/[0-9A-Za-z-]+)"
+    r")"
+)
+READ_TOKEN_MIN_LENGTH = 32
+READ_TOKEN_ROLE = "reader"
+
+
+def _is_read_token(supplied: str) -> bool:
+    """Match the opt-in DEV read credential; unset, short or non-DEV never matches."""
+    settings = get_settings()
+    if str(settings.app_env or "").strip().casefold() not in {"dev", "development", "test", "testing"}:
+        return False
+    expected = settings.admin_read_token.strip()
+    return len(expected) >= READ_TOKEN_MIN_LENGTH and compare_digest(supplied.encode(), expected.encode())
 
 
 async def get_current_admin(
@@ -49,6 +73,12 @@ async def get_current_admin(
     parts = authorization.split()
     if len(parts) != 2 or parts[0].lower() != "bearer":
         raise HTTPException(status_code=401, detail="Invalid authorization header format")
+
+    if _is_read_token(parts[1]):
+        if request.method != "GET" or not READ_TOKEN_PATHS.fullmatch(request.scope["path"]):
+            raise HTTPException(status_code=403, detail="The read token cannot use this route")
+        # A transient identity, never stored: these routes do not record an actor.
+        return AdminUser(id=0, email="read-token@localhost", name="DEV read token", role=READ_TOKEN_ROLE, is_active=True)
 
     admin = await get_admin_by_token(db, parts[1])
     if not admin:
