@@ -63,7 +63,7 @@
     "@vitest/ui": "^5.1.2",
     "eslint": "^9",
     "eslint-config-next": "^16.3.0",
-    "jsdom": "^31.3.0",
+    "jsdom": "^24.0.0",
     "pngjs": "^7.0.0",
     "tailwindcss": "^4",
     "typescript": "^5",
