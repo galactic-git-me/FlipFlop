@@ -137,7 +137,7 @@ class PlaybookBookRouteTests(IsolatedAsyncioTestCase):
                    AsyncMock(return_value=expected)) as operational_book:
             result = await book(history_limit=1, db=db)
         self.assertEqual(result, expected)
-        operational_book.assert_awaited_once_with(db, history_limit=1)
+        operational_book.assert_awaited_once_with(db, history_limit=1, limit=None, offset=0)
 
 
 class PlaybookRebuildTests(IsolatedAsyncioTestCase):
