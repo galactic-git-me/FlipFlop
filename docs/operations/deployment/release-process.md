@@ -8,52 +8,32 @@ FlipFlop has two runtime environments, not three:
 
 ## Workflow
 
-1. Create a feature branch from the latest `origin/dev` and open a pull request
-   into `dev`. GitHub requires pull requests and the `checks` status on both
-   `dev` and `main`; force pushes and branch deletion are disabled. Keep the
-   branch current with its base before merging.
-2. Wait for pull-request checks to pass. GitHub auto-merges the change into
-   `dev` after its required checks succeed.
-3. The `Validate development` workflow runs its API checks and admin build. On
-   success for a push to `dev`, the repository-scoped Windows runner deploys
-   that exact commit to the DEV host using a reusable detached runtime
-   worktree; the primary developer checkout is left untouched. It requires a
-   clean/current storefront `origin/dev` checkout, starts the DEV API/admin/storefront, then
-   verifies API/admin source SHA, storefront source SHA, policy content and
-   public product/media readiness. Set `FLIPFLOP_DEV_STOREFRONT_REPO` to a
-   separate clean storefront checkout when preserving local changes in the
-   default sibling checkout. Manual workflow dispatch validates without
-   deploying.
-   Feature work still requires an isolated preview environment.
-4. After DEV runtime verification, automation opens or updates a promotion PR
-   from `dev` to `main` and queues auto-merge. The main PR's required `checks`
-   job waits for the `DEV deployment` check on that exact head SHA, then verifies
-   source parity and runs repository checks. This prevents a newer, not-yet-
-   deployed DEV commit from being promoted by an older open PR.
-5. When the promotion PR merges, automation tags that exact merge commit with
-   the next `vMAJOR.MINOR.PATCH` version using the job-scoped `GITHUB_TOKEN`.
-   Because tag pushes made with that token do not start another workflow, the
-   tag job explicitly dispatches release checks and the LIVE deployment
-   workflow. Release and deployment checks verify that the tag is on `main`,
-   matches current `origin/dev`, and is associated with the merged, passing
-   promotion PR. The dispatch supplies the workflow confirmation input only
-   after those promotion gates pass; production-environment reviewers, when
-   configured, remain an additional gate.
-6. LIVE deployment verifies the tagged source, reruns release checks, builds
-   the admin bundle, deploys to Andromeda and verifies the running API source
-   SHA and dependent service health. It labels the merged PR `deployed-live`.
-   The GitHub `production` environment is the manual-approval point to enable
-   when the app launches. Until required reviewers are configured, a verified
-   release tag deploys automatically. Manual **Actions → Deploy production**
-   remains available for recovery and still requires typing
-   `DEPLOY-PRODUCTION`.
+1. Create a task branch from the latest `origin/main` and open a pull request
+   into `main`. Wait for the required `checks` status, then merge.
+2. The merge starts `Validate development`. It runs API checks and the admin
+   build, then the repository-scoped Windows runner deploys that exact commit
+   to the DEV host using a reusable detached runtime worktree; the primary
+   developer checkout is left untouched. It requires a clean/current storefront
+   `origin/dev` checkout (the separate `FlipFlop.shop` repository), starts the
+   DEV API/admin/storefront, then verifies API/admin source SHA, storefront
+   source SHA, policy content and public product/media readiness. Set
+   `FLIPFLOP_DEV_STOREFRONT_REPO` to a separate clean storefront checkout when
+   preserving local changes in the default sibling checkout. Manual workflow
+   dispatch validates without deploying.
+3. To release, run **Actions > Release to LIVE** from `main` and type
+   `RELEASE-LIVE`. It requires a successful `DEV deployment` check on that exact
+   commit, creates the next `vMAJOR.MINOR.PATCH` tag, and starts release checks
+   and the LIVE deployment.
+4. LIVE deployment verifies that the tag is on `main`, was deployed to DEV and
+   came from a merged pull request with passing checks. It builds the admin
+   bundle, deploys to Andromeda, verifies the running API source SHA and
+   dependent service health, and labels the merged PR `deployed-live`.
+   Manual **Actions > Deploy production** remains available for recovery of an
+   existing tag and still requires typing `DEPLOY-PRODUCTION`.
 
-Production is never deployed merely because code was pushed to `main`; a tag
-created from a DEV-verified promotion PR is required. The DEV runtime check
-happens before promotion; CI build success alone is not evidence that the live
-DEV journey was exercised. GitHub branch protection on
-`main` requires pull requests and the `checks` status check, including for
-administrators, so a direct production push cannot bypass this path.
+Merging to `main` never creates a LIVE release tag. The DEV runtime check
+happens before a release; CI build success alone is not evidence that the live
+DEV journey was exercised.
 
 ## Secrets
 

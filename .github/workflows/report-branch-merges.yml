@@ -30,7 +30,7 @@ jobs:
           log "Source commit: ${HEAD_SHA}"
           log "GitHub merge commit pushed to ${BASE_BRANCH}: ${MERGE_SHA}"
           if [[ "$BASE_BRANCH" == "dev" ]]; then
-            log "DEV validation will run against pushed commit ${MERGE_SHA}."
+            log "dev no longer deploys anywhere; open a pull request into main to reach DEV."
           elif [[ "$BASE_BRANCH" == "main" ]]; then
-            log "Main promotion merged; validated release tagging and LIVE deployment will follow the required checks."
+            log "DEV validation and deployment will run against pushed commit ${MERGE_SHA}. LIVE changes only through the Release to LIVE workflow."
           fi

@@ -4,8 +4,8 @@ set -Eeuo pipefail
 REPO_DIR="${FLIPFLOP_REPO_DIR:-/home/mac/CODING/FlipFlop-production}"
 COMPOSE_FILE="$REPO_DIR/deploy/andromeda-api.compose.yml"
 ADMIN_AUTH_ENV="$REPO_DIR/runtime/admin-auth.env"
-# Production is deliberately pinned to the promotion branch. A deployment
-# may never follow the development branch implicitly.
+# Production is deliberately pinned to main. A deployment may never follow
+# any other branch implicitly.
 BRANCH="${FLIPFLOP_DEPLOY_BRANCH:-main}"
 TARGET_SHA="${1:-}"
 LOCK_FILE="${FLIPFLOP_DEPLOY_LOCK:-/tmp/flipflop-production-deploy.lock}"
@@ -36,9 +36,6 @@ log "Fetching origin/$BRANCH"
 # Remove only this branch's local tracking ref, then recreate it from origin.
 git update-ref -d "refs/remotes/origin/$BRANCH" 2>/dev/null || true
 git fetch --prune origin "$BRANCH:refs/remotes/origin/$BRANCH"
-# The preceding fetch prunes refs outside its explicit main-branch refspec,
-# including origin/dev. Refresh the attestation ref without pruning it away.
-git fetch origin dev:refs/remotes/origin/dev
 
 if [[ -z "$TARGET_SHA" ]]; then
   TARGET_SHA="$(git rev-parse "origin/$BRANCH")"
@@ -183,9 +180,7 @@ git update-index --no-skip-worktree -- deploy/github-deploy-command.sh deploy/de
 
 log "Verifying the production schema has a successful local DEV validation record"
 python3 scripts/verify-dev-schema-attestation.py \
-  --release-ref "$TARGET_SHA" \
-  --dev-ref origin/dev \
-  --require-dev-ancestor
+  --release-ref "$TARGET_SHA"
 
 OLD_IMAGE="$(docker inspect flipflop-production-api --format '{{.Image}}' 2>/dev/null || true)"
 if [[ -n "$OLD_IMAGE" ]]; then
