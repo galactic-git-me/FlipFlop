@@ -29,12 +29,21 @@ $env:BUILD_ASSETS_DIR = Join-Path $repositoryRoot 'builds'
 $env:FLIPFLOP_EXPECTED_SOURCE_COMMIT = $expectedCommit
 $env:FLIPFLOP_WORKTREE_REPO = $repositoryRoot
 $env:FLIPFLOP_DEV_STOREFRONT_REPO = $storefrontRepository
+$env:FLIPFLOP_ADDITIONAL_REPOSITORY_ROOTS = $storefrontRepository
 $env:FLIPFLOP_DEV_ADMIN_PORT = [string]$AdminPort
 $env:FLIPFLOP_DEV_STOREFRONT_PORT = [string]$StorefrontPort
 
 $launcher = Join-Path $runtimeRoot 'scripts/start-all-servers.ps1'
-& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-    -File $launcher -AllowDetachedDev
-if ($LASTEXITCODE -ne 0) {
-    throw "DEV server launcher exited with code $LASTEXITCODE."
+$logsDirectory = Join-Path $runtimeRoot 'logs'
+New-Item -ItemType Directory -Path $logsDirectory -Force | Out-Null
+$runId = "development-task-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
+$stdoutPath = Join-Path $logsDirectory "$runId.out.log"
+$stderrPath = Join-Path $logsDirectory "$runId.err.log"
+$launcherProcess = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') `
+    -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $launcher, '-AllowDetachedDev') `
+    -WorkingDirectory $runtimeRoot -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath `
+    -PassThru -Wait
+if ($launcherProcess.ExitCode -ne 0) {
+    throw "DEV server launcher exited with code $($launcherProcess.ExitCode). stdout: $stdoutPath; stderr: $stderrPath"
 }
+Write-Host "DEV server launcher logs: $stdoutPath; $stderrPath"
