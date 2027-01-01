@@ -1,14 +1,16 @@
+import os
 import re
 from hmac import compare_digest
 
 import structlog
 from fastapi import APIRouter, HTTPException, Depends, Header, Request
+from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.schemas.admin_auth import AdminLoginRequest, AdminTokenResponse, AdminUserResponse
-from app.services.admin_auth_service import admin_login, get_admin_by_token
+from app.services.admin_auth_service import admin_login, create_admin_access_token, get_admin_by_token
 from app.models.admin_user import AdminUser
 from app.config import get_settings
 
@@ -96,6 +98,47 @@ async def admin_login_endpoint(
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     return AdminTokenResponse(access_token=access_token)
+
+
+DEV_APP_ENVS = {"dev", "development"}
+
+
+class AdminDevLoginRequest(BaseModel):
+    email: EmailStr
+
+
+@router.post("/dev-login", response_model=AdminTokenResponse)
+async def admin_dev_login_endpoint(
+    body: AdminDevLoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AdminTokenResponse:
+    """Issue a session from the loopback-only DEV launcher."""
+    settings = get_settings()
+    client_host = request.client.host if request.client else None
+    listener = request.scope.get("server")
+    expected_key = os.environ.get("FLIPFLOP_LOCAL_ADMIN_KEY", "")
+    supplied_key = request.headers.get("x-flipflop-local-admin", "")
+    app_env = str(settings.app_env or "").strip().casefold()
+    if not (
+        client_host == "127.0.0.1"
+        and listener == ("127.0.0.1", 4311)
+        and app_env in DEV_APP_ENVS
+        and expected_key
+        and supplied_key.isascii()
+        and compare_digest(supplied_key, expected_key)
+    ):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    result = await db.execute(
+        select(AdminUser).where(AdminUser.email == body.email.lower(), AdminUser.is_active.is_(True))
+    )
+    admin = result.scalar_one_or_none()
+    if not admin:
+        raise HTTPException(status_code=401, detail="No active admin for that email")
+
+    log.info("admin_auth.dev_login_success", admin_id=admin.id)
+    return AdminTokenResponse(access_token=create_admin_access_token(admin.id))
 
 
 @router.get("/me", response_model=AdminUserResponse)

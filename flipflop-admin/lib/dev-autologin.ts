@@ -25,7 +25,7 @@ function isLoopbackAddress(value: string): boolean {
   return address === "::1" || address === "localhost" || /^127(?:\.\d{1,3}){3}(?::\d+)?$/.test(address);
 }
 
-function forwardingLooksLocal(headers: Headers, host: string): boolean {
+export function forwardingLooksLocal(headers: Headers, host: string): boolean {
   if (PROXY_ONLY_HEADERS.some(name => headers.has(name))) return false;
   const forwardedFor = headers.get("x-forwarded-for");
   // Every hop must be loopback; a tunnel appends the real client address.

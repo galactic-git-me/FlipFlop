@@ -132,11 +132,6 @@ def resolved_arrival(supplier, source):
     from app.services.commerce_pricing import estimate_delivery_working_days
     from app.services.commercial_source_validation import delivery_estimate_source_label
     days = source.get('delivery_working_days')
-    if (str(supplier or '').strip().lower().startswith('amazon') and source.get('prime_eligible') is True
-            and (not isinstance(days, int) or isinstance(days, bool) or days > 1)):
-        # The owner is a Prime member. A captured estimate is what an anonymous
-        # visitor sees, so a Prime-flagged offer takes the Prime default instead.
-        return 1, delivery_estimate_source_label('prime_default')
     if isinstance(days, int) and not isinstance(days, bool) and days >= 0:
         return days, delivery_estimate_source_label(source.get('delivery_estimate_source'))
     estimated, label = estimate_delivery_working_days(str(supplier or ''), None, source.get('prime_eligible'))

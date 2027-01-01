@@ -10,6 +10,7 @@ param(
     [switch]$NoOllamaGateway,
     [switch]$BuildExtension,
     [switch]$AllowDetachedDev,
+    [switch]$LocalAdminSignIn,
     [switch]$CheckOnly,
     [switch]$StopOnly
 )
@@ -19,6 +20,9 @@ param(
 $useGemRadarStandalone = $GemRadarStandalone -or (-not $NoGemRadarStandalone -and -not $NoBackend)
 
 $ErrorActionPreference = 'Stop'
+if ($LocalAdminSignIn -and ($NoBackend -or $NoAdmin)) {
+    throw 'Local admin sign-in requires starting the backend and admin together.'
+}
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevStorefrontPath.ps1')
 . (Join-Path $PSScriptRoot 'lib\Resolve-DevServerPorts.ps1')
 . (Join-Path $PSScriptRoot 'lib\Resolve-ManagedDevelopmentRepositoryRoots.ps1')
@@ -331,14 +335,21 @@ function Start-DevelopmentServer {
         [string]$WorkingDirectory,
         [string]$Command,
         [int]$Port,
-        [ConsoleColor]$Color
+        [ConsoleColor]$Color,
+        [string]$LocalAdminKey
     )
 
     # Each launcher run gets independent files. An abandoned DEV child can
     # keep its redirected log open after its listening port has gone away.
     $logFile = Join-Path $logsDir "$Name-$launcherRunId.log"
     $arguments = @('/d', '/s', '/c', "$Command > `"$logFile`" 2>&1")
-    $process = Start-Process -FilePath 'cmd.exe' -ArgumentList $arguments -WorkingDirectory $WorkingDirectory -NoNewWindow -PassThru
+    $previousKey = $env:FLIPFLOP_LOCAL_ADMIN_KEY
+    try {
+        $env:FLIPFLOP_LOCAL_ADMIN_KEY = $LocalAdminKey
+        $process = Start-Process -FilePath 'cmd.exe' -ArgumentList $arguments -WorkingDirectory $WorkingDirectory -NoNewWindow -PassThru
+    } finally {
+        $env:FLIPFLOP_LOCAL_ADMIN_KEY = $previousKey
+    }
     return @{ Name = $Name; Process = $process; Port = $Port; Color = $Color; LogFile = $logFile }
 }
 
@@ -439,12 +450,27 @@ Write-Host "[*] Starting source $($env:FLIPFLOP_SOURCE_BRANCH)@$sourceCommit ($s
 
 $servers = @()
 $apiUrl = 'http://127.0.0.1:4311'
+$adminBind = '0.0.0.0'
+$localAdminKey = ''
+$localAdminEnvironment = 'set "NEXT_PUBLIC_FLIPFLOP_LOCAL_ADMIN=" && set "FLIPFLOP_LOCAL_ADMIN_ORIGIN=" && '
+if ($LocalAdminSignIn) {
+    $adminBind = '127.0.0.1'
+    $keyBytes = [byte[]]::new(32)
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $random.GetBytes($keyBytes)
+        $localAdminKey = [Convert]::ToBase64String($keyBytes)
+    } finally {
+        $random.Dispose()
+    }
+    $localAdminEnvironment = "set `"NEXT_PUBLIC_FLIPFLOP_LOCAL_ADMIN=1`" && set `"FLIPFLOP_LOCAL_ADMIN_ORIGIN=http://127.0.0.1:$adminPort`" && "
+}
 
 if (-not $NoBackend) {
     $corsOrigins = "http://localhost:$adminPort,http://127.0.0.1:$adminPort,http://localhost:$storefrontPort,http://127.0.0.1:$storefrontPort"
     $externalGemRadarWorkerEnvironment = if ($useGemRadarStandalone) { 'set "EXTERNAL_GEM_RADAR_WORKER_ENABLED=true" && ' } else { '' }
-    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"DEV_LOOPBACK_ADMIN_AUTH=true`" && " + $externalGemRadarWorkerEnvironment + "set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:$adminPort`" && set `"FRONTEND_URL=http://localhost:$storefrontPort`" && set `"CORS_ALLOWED_ORIGINS=$corsOrigins`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
-    $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4311 -Color Yellow
+    $command = "set `"FLIPFLOP_RUNTIME_ENV=development`" && set `"DEV_LOOPBACK_ADMIN_AUTH=false`" && " + $externalGemRadarWorkerEnvironment + "set `"OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"OLLAMA_MODEL=$ollamaModel`" && set `"EBAY_ENVIRONMENT=production`" && set `"EBAY_LISTING_ENVIRONMENT=sandbox`" && set `"ADMIN_FRONTEND_URL=http://localhost:$adminPort`" && set `"FRONTEND_URL=http://localhost:$storefrontPort`" && set `"CORS_ALLOWED_ORIGINS=$corsOrigins`" && .venv\Scripts\python.exe run_dev.py --host 127.0.0.1 --port 4311"
+    $servers += Start-DevelopmentServer -Name 'backend' -WorkingDirectory (Join-Path $projectRoot 'flipflop-api') -Command $command -Port 4311 -Color Yellow -LocalAdminKey $localAdminKey
 }
 
 if ($useGemRadarStandalone) {
@@ -453,8 +479,8 @@ if ($useGemRadarStandalone) {
 }
 
 if (-not $NoAdmin) {
-    $command = "set `"NODE_ENV=development`" && set `"NEXT_DIST_DIR=.next-dev`" && set `"PUBLIC_HOST=http://localhost:$adminPort`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $adminPort -H 0.0.0.0"
-    $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port $adminPort -Color Green
+    $command = $localAdminEnvironment + "set `"NODE_ENV=development`" && set `"NEXT_DIST_DIR=.next-dev`" && set `"PUBLIC_HOST=http://localhost:$adminPort`" && set `"BACKEND_URL=$apiUrl`" && set `"NEXT_PUBLIC_API_URL=$apiUrl`" && set `"NEXT_PUBLIC_FLIPFLOP_ENV=development`" && set `"EBAY_OPS_BACKEND_URL=$apiUrl`" && set `"GEMRADAR_URL=$apiUrl`" && set `"NEXT_PUBLIC_OLLAMA_BASE_URL=$ollamaBaseUrl`" && set `"NEXT_PUBLIC_OLLAMA_MODEL=$ollamaModel`" && npm.cmd run dev -- --webpack -p $adminPort -H $adminBind"
+    $servers += Start-DevelopmentServer -Name 'admin' -WorkingDirectory (Join-Path $projectRoot 'flipflop-admin') -Command $command -Port $adminPort -Color Green -LocalAdminKey $localAdminKey
 }
 
 if (-not $NoFrontend) {
