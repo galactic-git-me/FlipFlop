@@ -52,6 +52,7 @@ async def book(history_limit:int=Query(default=3, ge=1, le=100), limit:int|None=
     if limit is None and offset is not None:
         raise HTTPException(status_code=422, detail='offset requires limit')
     from app.services.playbook_book import operational_book
+    # Keep the full-book read bounded by the caller's requested history window.
     return await operational_book(db, history_limit=history_limit, limit=limit, offset=offset or 0)
 
 
