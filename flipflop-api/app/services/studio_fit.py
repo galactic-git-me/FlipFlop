@@ -151,8 +151,10 @@ def evaluate_playbook_fit(parts, case, *, gpu_required=True):
     Playbook proposal approval.
     """
     checks=evaluate_fit(parts,case,gpu_required=gpu_required)
-    core={'CPU_SOCKET','RAM_TYPE','BOARD_FIT','INTEGRATED_GRAPHICS','GPU_INTERFACE'}
+    core={'CPU_SOCKET','RAM_TYPE','BOARD_FIT','PSU_FORMAT','PSU_LENGTH','INTEGRATED_GRAPHICS','GPU_INTERFACE'}
     for check in checks:
+        if check['code'] in {'PSU_FORMAT','PSU_LENGTH'} and check['severity']=='unknown':
+            check['severity']='warning'
         if check['code'] in core:
             check['stage']='publication'
         else:

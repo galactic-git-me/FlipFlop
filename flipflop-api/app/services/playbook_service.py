@@ -38,9 +38,15 @@ from app.services.amazon_bestsellers import bestseller_item_matches_category
 
 
 def _evaluate_playbook_fit(parts, case, *, gpu_required=True):
-    # Preserve the established Playbook publication/workshop severity policy.
-    # The stricter shared physical-fit gate is used for Gem QA snapshots.
     return evaluate_fit(parts, case, gpu_required=gpu_required)
+
+
+def _case_fit_blocked(checks):
+    """A proven board/PSU mismatch, or an unverified board fit, rejects a case."""
+    return any(
+        (check.get('code') in {'BOARD_FIT', 'PSU_FORMAT', 'PSU_LENGTH'} and check.get('severity') == 'error')
+        or (check.get('code') == 'BOARD_FIT' and check.get('severity') == 'unknown')
+        for check in checks)
 
 
 MODES=('fast_track','standard','flexible')
@@ -2573,7 +2579,12 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
         if (not case or getattr(case.status,'value',case.status)!='active'
                 or candidate.get('catalogue_approved') is not True
                 or not _has_current_supplier(candidate) or _landed_cost(candidate) is None):return False
-        return True
+        selected_parts={role:{**fit_engineering(part),'reviewed':True}
+            for role,part in selected.items() if role!='case' and not role.startswith('os')}
+        selected_parts['case']={**fit_engineering(candidate),'reviewed':True}
+        checks=_evaluate_playbook_fit(selected_parts,chassis_for({**selected,'case':candidate}),
+            gpu_required='gpu' in required_roles(definition))
+        return not _case_fit_blocked(checks)
     def complete_case_fit(candidate):
         selected={role:value for role,value in parts.items() if role!='case'}
         selected['case']=candidate
@@ -2581,11 +2592,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
             if role!='case' and not role.startswith('os')}
         checks=_evaluate_playbook_fit(engineering,chassis_for(selected),
             gpu_required='gpu' in required_roles(definition))
-        # Case selection is gated only by the publication checklist. Workshop
-        # measurements (GPU clearance, cooler height, PSU dimensions, etc.) are
-        # advisory and must not erase an otherwise valid board/case choice.
-        publication_checks=[check for check in checks if check.get('stage')=='publication']
-        return _selected_fit_passes(publication_checks,set(selected),True)
+        return not _case_fit_blocked(checks)
     parts,blockers=assemble_components(definition,candidates,performance_baselines=baselines,
         fit_check=None,case_fit_check=case_fit_check,preferred_case_variant_id=preferred_case_variant_id,tier=definition.get('tier'))
     for part in parts.values():
@@ -2826,9 +2833,7 @@ async def build_cell_offer(db,definition,parent,settings,candidates,benchmark_in
     offer['compatibility_review']={
         'status':verdict, 'authority':'source_specifications',
         'summary':'CPU socket, memory generation, graphics interface and motherboard form factor.',
-        'checks':[{'pair':check['code'], 'verdict':{
-            'pass':'compatible','error':'incompatible','unknown':'insufficient_evidence',
-        }[check['severity']], 'message':check['message'],
+        'checks':[{'pair':check['code'], 'verdict':_FIT_VERDICTS[check['severity']], 'message':check['message'],
         # Keep the fields the Playbook book reads for each check.
         'explanation':check['message'],'evidence':[]} for check in fit_checks],
     }
@@ -3324,6 +3329,11 @@ def _baseline_pace_costs(offer, mode):
     return costs
 
 
+# A warning is an advisory missing fact (PSU format/length): never claim it fits.
+_FIT_VERDICTS={'pass':'compatible','error':'incompatible',
+    'unknown':'insufficient_evidence','warning':'insufficient_evidence'}
+
+
 def _cumulative_repricing_position(baseline, mode, current_offer, *, threshold=Decimal('0.05')):
     previous_quote=((baseline.get('delivery_products') or {}).get(mode) or {})
     previous_price=previous_quote.get('recommended_price_gbp')
@@ -3372,14 +3382,24 @@ def component_price_change_review(previous_offer, current_offer, *, threshold=De
     if not previous_offer.get('component_pace_options'):
         old_prices=previous_offer.get('delivery_products') or {}
         new_prices=(current_offer or {}).get('delivery_products') or {}
-        changes=[{'mode':mode,'review_reason':'repricing_baseline_missing',
-            'old_build_price_gbp':(old_prices.get(mode) or {}).get('recommended_price_gbp'),
-            'new_build_price_gbp':(new_prices.get(mode) or {}).get('recommended_price_gbp'),
-            'old_landed_gbp':None,'new_landed_gbp':None,'change_gbp':None,
-            'change_fraction':None,'threshold_fraction':str(threshold),'components':[]}
-            for mode in ('standard','fast_track','flexible')
-            if (old_prices.get(mode) or {}).get('recommended_price_gbp') is not None
-            and (new_prices.get(mode) or {}).get('recommended_price_gbp') is not None]
+        changes=[]
+        for mode in ('standard','fast_track','flexible'):
+            old_price=(old_prices.get(mode) or {}).get('recommended_price_gbp')
+            new_price=(new_prices.get(mode) or {}).get('recommended_price_gbp')
+            if old_price is None or new_price is None:
+                continue
+            current_costs=_baseline_pace_costs(current_offer or {},mode)
+            current_is_verified=bool(current_costs) and all(
+                item['postage_verified'] for item in current_costs.values())
+            changes.append({'mode':mode,'review_reason':'repricing_baseline_missing',
+                'old_build_price_gbp':old_price,'new_build_price_gbp':new_price,
+                'old_landed_gbp':None,
+                'new_landed_gbp':(str(sum((item['landed_gbp'] for item in current_costs.values()),Decimal(0)))
+                    if current_is_verified else None),
+                'change_gbp':None,'change_fraction':None,'threshold_fraction':str(threshold),
+                'components':([{'role':role,'old_landed_gbp':None,
+                    'new_landed_gbp':str(item['landed_gbp']),'change_gbp':None}
+                    for role,item in sorted(current_costs.items())] if current_is_verified else [])})
         return {'required':bool(changes),'threshold_fraction':str(threshold),'changes':changes}
     changes=[]
     for mode in ('standard','fast_track','flexible'):
