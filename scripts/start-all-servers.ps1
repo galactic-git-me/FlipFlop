@@ -123,7 +123,8 @@ function Assert-DevelopmentPrerequisites {
     foreach ($path in $required) {
         if (-not (Test-Path -LiteralPath $path)) { throw "Development prerequisite is missing: $path" }
     }
-    if ((-not $NoAdmin -or -not $NoFrontend) -and -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+    # Only the admin server launches through npm.cmd; the storefront runs next.cmd directly.
+    if (-not $NoAdmin -and -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         throw 'npm.cmd is not available on PATH.'
     }
 
