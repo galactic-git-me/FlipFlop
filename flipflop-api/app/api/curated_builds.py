@@ -750,8 +750,6 @@ def _curated_landed_cost_delta(segment, approved: dict, pending: dict) -> Decima
     new_scope, new_total = current
     if old_scope != new_scope or {role: pair[0] for role, pair in old_scope.items()} != segment.components:
         return None
-    if old_total != Decimal(str(segment.component_cost_snapshot)):
-        return None
     return new_total - old_total
 
 

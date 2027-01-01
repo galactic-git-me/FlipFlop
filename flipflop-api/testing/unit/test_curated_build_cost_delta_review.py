@@ -50,7 +50,8 @@ class _ReadOnlyDatabase:
 
 class CuratedBuildCostDeltaReviewChecks(unittest.IsolatedAsyncioTestCase):
     async def get_segment_row(self, proposed_selling_price, components=None, last_seen_at=None, *,
-                              current_cpu_landed='120.00', quantity=2, has_approved_snapshot=True):
+                              current_cpu_landed='120.00', quantity=2, has_approved_snapshot=True,
+                              component_cost_snapshot=110.0):
         last_seen_at = last_seen_at or datetime.now(timezone.utc).isoformat()
         segment = SimpleNamespace(
             customer_type="Gaming",
@@ -58,7 +59,7 @@ class CuratedBuildCostDeltaReviewChecks(unittest.IsolatedAsyncioTestCase):
             budget_level="Mid",
             components=components or {"cpu": 1, "gpu": 2},
             software_profile={},
-            component_cost_snapshot=110.0,
+            component_cost_snapshot=component_cost_snapshot,
             selling_price=500.0,
             proposed_selling_price=proposed_selling_price,
             is_live=False,
@@ -119,6 +120,13 @@ class CuratedBuildCostDeltaReviewChecks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["component_cost_delta_gbp"], 0.0)
         self.assertEqual(row["component_cost_adjusted_price_target_gbp"], 500.0)
         self.assertFalse(row["cost_delta_requires_review"])
+
+    async def test_landed_delta_is_reported_when_listing_snapshot_differs_from_approved_landed_total(self):
+        # The stored snapshot is a listing-price basis (100); the approved landed total is 110.
+        _, row, _ = await self.get_segment_row(500.0, component_cost_snapshot=100.0)
+        self.assertEqual(row["component_cost_delta_gbp"], 40.0)
+        self.assertEqual(row["component_cost_adjusted_price_target_gbp"], 540.0)
+        self.assertTrue(row["cost_delta_requires_review"])
 
     async def test_quantity_change_does_not_compare_different_component_scopes(self):
         _, row, _ = await self.get_segment_row(500.0, quantity=1)
