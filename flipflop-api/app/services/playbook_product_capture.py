@@ -1746,6 +1746,10 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                 outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
                     role=source_roles.get(listing.id))
         except Exception as error:
+            if getattr(error,'connection_invalidated',False):
+                # The whole transaction is gone, not one listing. Continuing would
+                # only replace this error with PendingRollbackError at the commit.
+                raise
             outcome='unresolved'
             result={**result,'status':'unresolved','reason':f'Database write failed: {type(error).__name__}'}
         if outcome=='captured':
