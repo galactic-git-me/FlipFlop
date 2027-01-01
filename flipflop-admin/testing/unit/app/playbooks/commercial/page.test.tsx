@@ -4,6 +4,8 @@ import Page from '../../../../../app/playbooks/commercial/page.tsx';
 import CommercialReviewWorkspace from '@/components/playbooks/CommercialReviewWorkspace';
 import {EngineeringReview} from '../../../../../app/playbooks/commercial/engineering-review.tsx';
 const proposals=vi.fn();
+const proposalDetail=vi.fn();
+const curatedCells=vi.fn();
 const automation=vi.fn();
 const supplierLicences=vi.fn();
 const approveSupplierLicence=vi.fn();
@@ -16,10 +18,10 @@ const researchEngineeringSuggestions=vi.fn();
 const approveEngineeringSuggestion=vi.fn();
 const approveSupplierSources=vi.fn();
 const approveAllSupplierSources=vi.fn();
-vi.mock('@/lib/api',()=>({api:{commercialReadiness:{proposals:(...args:unknown[])=>proposals(...args),automation:(...args:unknown[])=>automation(...args),supplierLicences:(...args:unknown[])=>supplierLicences(...args),approveSupplierLicence:(...args:unknown[])=>approveSupplierLicence(...args),rebuildProposals:(...args:unknown[])=>rebuildProposals(...args),refreshStatus:(...args:unknown[])=>refreshStatus(...args),engineeringSuggestions:(...args:unknown[])=>engineeringSuggestions(...args),productEngineeringSuggestions:(...args:unknown[])=>productEngineeringSuggestions(...args),approveProductEngineeringSuggestion:(...args:unknown[])=>approveProductEngineeringSuggestion(...args),researchEngineeringSuggestions:(...args:unknown[])=>researchEngineeringSuggestions(...args),approveEngineeringSuggestion:(...args:unknown[])=>approveEngineeringSuggestion(...args),approveSupplierSources:(...args:unknown[])=>approveSupplierSources(...args),approveAllSupplierSources:(...args:unknown[])=>approveAllSupplierSources(...args)}}}));
+vi.mock('@/lib/api',()=>({api:{commercialReadiness:{proposals:(...args:unknown[])=>proposals(...args),proposalDetail:(...args:unknown[])=>proposalDetail(...args),automation:(...args:unknown[])=>automation(...args),supplierLicences:(...args:unknown[])=>supplierLicences(...args),approveSupplierLicence:(...args:unknown[])=>approveSupplierLicence(...args),rebuildProposals:(...args:unknown[])=>rebuildProposals(...args),refreshStatus:(...args:unknown[])=>refreshStatus(...args),engineeringSuggestions:(...args:unknown[])=>engineeringSuggestions(...args),productEngineeringSuggestions:(...args:unknown[])=>productEngineeringSuggestions(...args),approveProductEngineeringSuggestion:(...args:unknown[])=>approveProductEngineeringSuggestion(...args),researchEngineeringSuggestions:(...args:unknown[])=>researchEngineeringSuggestions(...args),approveEngineeringSuggestion:(...args:unknown[])=>approveEngineeringSuggestion(...args),approveSupplierSources:(...args:unknown[])=>approveSupplierSources(...args),approveAllSupplierSources:(...args:unknown[])=>approveAllSupplierSources(...args)},playbooks:{curatedCells:(...args:unknown[])=>curatedCells(...args)}}}));
 const renderPage = async () => render(await Page({searchParams:Promise.resolve({})}));
 afterEach(cleanup);
-beforeEach(()=>{window.matchMedia=window.matchMedia||((query:string)=>({matches:false,media:query,onchange:null,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn(()=>false)} as unknown as MediaQueryList));});
+beforeEach(()=>{window.matchMedia=window.matchMedia||((query:string)=>({matches:false,media:query,onchange:null,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn(()=>false)} as unknown as MediaQueryList));proposals.mockResolvedValue({items:[]});curatedCells.mockResolvedValue({items:[]});proposalDetail.mockImplementation(async (proposalId:number)=>({proposal_id:proposalId}));});
 it('keeps embedded supplier approvals scoped to the selected cell',async()=>{
   const mode={available:false,recommended_price_gbp:null,reason:'Pending checks'};
   const selected={proposal_id:41,playbook_id:1,cell_id:'SELECTED',revision_sha256:'1'.repeat(64),segment:'Gaming',tier:'Budget',name:'Selected cell build',description:'',required_hardware_count:1,
