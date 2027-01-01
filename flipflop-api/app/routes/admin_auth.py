@@ -1,3 +1,6 @@
+import os
+from hmac import compare_digest
+
 import structlog
 from fastapi import APIRouter, HTTPException, Depends, Header, Request
 from pydantic import BaseModel, EmailStr

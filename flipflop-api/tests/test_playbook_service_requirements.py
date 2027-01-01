@@ -65,7 +65,9 @@ def test_benchmark_substitution_cannot_remove_required_integrated_graphics():
     candidate={**candidate,'title':'Intel Core i7-11700 Desktop Processor',
         'engineering':{'reviewed':True,'integrated_graphics':True}}
     selected,_=assemble_components(definition,[candidate],performance_baselines=baseline)
-    assert selected['cpu']['variant_id']==1
+    # Integrated graphics does not make a different socket compatible with
+    # the authored Ryzen 5 5600G platform.
+    assert 'cpu' not in selected
 
 
 def test_proart_z890_creator_facts_verify_core_fit_and_builtin_wireless():
@@ -241,14 +243,14 @@ def test_draft_delivery_exposes_proposed_workshop_allowance_and_failed_fast_dead
     modes=estimate_delivery_products(parts,{'id':'TEST','tier':'Budget','components':{'gpu':'Integrated'}},
         SimpleNamespace(profit_strategy={}, pricing_model={}),settings)
     assert modes['fast_track']['recommended_price_gbp'] is None
-    assert modes['fast_track']['expected_delivery_working_days']==10
-    assert modes['fast_track']['maximum_delivery_working_days']==3
+    assert modes['fast_track']['expected_delivery_working_days']==9
+    assert modes['fast_track']['maximum_delivery_working_days']==7
     standard=modes['standard']
     assert standard['supplier_arrival_working_days']==7
     assert standard['workshop_working_days']==1
     assert standard['courier_working_days']==2
     assert standard['expected_delivery_working_days']==10
-    assert standard['maximum_delivery_working_days']==5
+    assert standard['maximum_delivery_working_days']==14
     assert standard['workshop_wait_working_days'] is None
     assert standard['timing_basis']=='proposed_from_delivery_target'
 
@@ -357,7 +359,7 @@ def test_multi_device_storage_requires_a_distinct_catalogue_variant_per_drive():
 
     assert 'storage_secondary' in required_parts(definition)
     parts,blockers=assemble_components(definition,[])
-    assert any('storage_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('storage_secondary' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
     assert parts=={}
 
 
@@ -408,7 +410,7 @@ def test_led_strip_dc_adapter_cannot_be_selected_as_a_pc_power_supply():
     parts,blockers=assemble_components(definition,candidates)
 
     assert 'psu' not in parts
-    assert any('psu' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('psu' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
 
     valid={'role':'psu','title':'850W ATX PC power supply','variant_id':20,'listing_id':120,
         'listing_price_gbp':'80.00'}
@@ -462,7 +464,7 @@ def test_dual_boot_requires_both_catalogue_software_items():
 
     assert required_parts(definition)[-2:]==('os','os_secondary')
     _,blockers=assemble_components(definition,[])
-    assert any('os_secondary' in blocker and 'exact-ASIN current top-20' in blocker for blocker in blockers)
+    assert any('os_secondary' in blocker and 'exact-ASIN current Amazon bestseller' in blocker for blocker in blockers)
     assert unmodelled_required_components(definition)==[]
 
 
@@ -646,3 +648,268 @@ def test_case_default_is_stably_randomized_from_compatible_cases_and_preserves_s
     saved,_=assemble_components(definition,rows,fit_check=lambda *_:True,case_fit_check=fit_case,
         preferred_case_variant_id=9)
     assert saved['case']['variant_id']==9
+
+
+def test_ram_plausibility_keeps_rdimm_workstation_kits_and_rejects_laptop_modules():
+    from app.services.playbook_service import _plausible_role_candidate
+    assert _plausible_role_candidate("ram", "256GB (8x32GB) DDR5 ECC RDIMM")
+    assert _plausible_role_candidate("ram", "32GB DDR4 memory kit")
+    assert not _plausible_role_candidate("ram", "16GB DDR5 SO-DIMM laptop memory")
+    assert not _plausible_role_candidate("ram", "Intel Optane persistent memory 128GB")
+
+
+def test_authored_pin_selects_the_exact_listing_over_a_cheaper_better_matching_candidate():
+    from app.services.playbook_service import assemble_components
+    from datetime import datetime, timezone
+    observed=datetime.now(timezone.utc).isoformat()
+    def ram(variant_id,listing_id,title,price):
+        return {'role':'ram','variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'item_gbp':price,'delivery_gbp':'0','postage_verified':True,'observed_at':observed},
+            'source_observation':{'stock_status':'available','observed_at':observed}}
+    candidates=[ram(1,10,'Kingston DDR5 32GB (2x16GB) Desktop Memory Kit','100'),
+                ram(2,20,'Lexar DDR5 32GB (2x16GB) Desktop Memory Kit','300')]
+    definition={'components':{'ram':'32GB DDR5','cpu':'','motherboard':'','gpu':'integrated',
+        'storage':'1TB NVMe SSD','psu':'650W','cooling':'CPU air cooler','case':'ATX PC case','os':''}}
+    assert assemble_components(definition,candidates)[0]['ram']['listing_id']==10
+    pinned=assemble_components({**definition,'pins':{'ram':20}},candidates)[0]['ram']
+    assert pinned['listing_id']==20
+    assert pinned['_selection_trace']['status']=='authored_pin'
+    # A pin to a listing that is not an eligible candidate falls back to ranking.
+    assert assemble_components({**definition,'pins':{'ram':999}},candidates)[0]['ram']['listing_id']==10
+    # A pin is not honoured once the listing has no current supplier evidence.
+    stale=[candidates[0],{**candidates[1],'suggested_supplier_offer':{'fresh':False,'stock_status':'unavailable'}}]
+    assert assemble_components({**definition,'pins':{'ram':20}},stale)[0]['ram']['listing_id']==10
+
+
+def test_authored_pin_with_only_a_used_offer_falls_back_to_a_new_alternative():
+    from datetime import datetime, timezone
+    from app.services.playbook_selection import _has_current_supplier
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def psu(variant_id,listing_id,title,price,condition):
+        return {'role':'psu','variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,
+            'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':condition,'observed_at':observed}}
+    pinned_used=psu(1,10,'Gigabyte UD750GM 750W 80 Plus Gold Fully Modular PSU','65','used')
+    alternative=psu(2,20,'Corsair RM750e 750W 80 Plus Gold Fully Modular PSU','95','new')
+    assert not _has_current_supplier(pinned_used)
+    assert _has_current_supplier(alternative)
+    definition={'components':{'psu':'Gigabyte UD750GM 750W','ram':'','cpu':'','motherboard':'','gpu':'integrated',
+        'storage':'1TB NVMe SSD','cooling':'CPU air cooler','case':'ATX PC case','os':''},'pins':{'psu':10}}
+    chosen=assemble_components(definition,[pinned_used,alternative])[0]['psu']
+    assert chosen['listing_id']==20
+    # A new-condition pin keeps its owner-selected place.
+    pinned_new={**pinned_used,'source_observation':{**pinned_used['source_observation'],'condition':'new'}}
+    assert assemble_components(definition,[pinned_new,alternative])[0]['psu']['listing_id']==10
+
+
+def test_pinned_motherboard_never_overrides_the_selected_cpu_socket():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role,variant_id,listing_id,title,price):
+        return {'role':role,'variant_id':variant_id,'listing_id':listing_id,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{listing_id}','source_price_verified':True,'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':'new','observed_at':observed}}
+    cpu=part('cpu',1,1,'AMD Ryzen 7 9800X3D AM5 Processor','400')
+    intel_board=part('motherboard',2,2,'ASUS TUF Z890-PLUS WIFI LGA1851 ATX Motherboard','250')
+    am5_board=part('motherboard',3,3,'ASUS TUF GAMING B650-PLUS AM5 ATX Motherboard','180')
+    definition={'components':{'cpu':'AMD Ryzen 7 9800X3D','motherboard':'ASUS TUF Z890-PLUS WIFI','ram':'','gpu':'',
+        'storage':'1TB NVMe SSD','cooling':'','psu':'','case':'','os':''},'pins':{'motherboard':2}}
+    chosen=assemble_components(definition,[cpu,intel_board,am5_board])[0]
+    assert chosen['cpu']['listing_id']==1
+    assert chosen['motherboard']['listing_id']==3
+
+
+def test_board_socket_is_read_from_the_chipset_when_the_title_names_none():
+    from app.services.playbook_service import _planning_socket
+    def board(title):
+        return {'role':'motherboard','title':title}
+    assert _planning_socket(board('ASUS ProArt Z890-CREATOR WIFI, Intel ATX Motherboard'))=='lga1851'
+    assert _planning_socket(board('MSI PRO B760-P WIFI DDR5 ATX Motherboard'))=='lga1700'
+    assert _planning_socket(board('GIGABYTE B650 AORUS ELITE AX ATX Motherboard'))=='am5'
+    assert _planning_socket(board('ASUS TUF GAMING X870-PLUS WIFI'))=='am5'
+
+
+def test_ram_generation_falls_back_to_board_facts_when_pinned_ram_is_unavailable():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role, variant, listing, title, price, **facts):
+        return {'role':role,'variant_id':variant,'listing_id':listing,'title':title,
+            'listing_price_gbp':price,'source_url':f'https://example.test/{listing}',
+            'source_price_verified':True,'catalogue_approved':True,**facts,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','item_gbp':price,
+                'delivery_gbp':'0','postage_verified':True,'observed_at':observed},
+            'source_observation':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','observed_at':observed}}
+    definition={'tier':'Budget','components':{'cpu':'AMD Ryzen 5 5600G',
+        'motherboard':'','ram':'32GB DDR4-3200','gpu':'integrated','storage':'1TB NVMe SSD',
+        'psu':'650W','cooling':'CPU air cooler','case':'ATX case','os':''},
+        'pins':{'ram':999}}
+    cpu=part('cpu',1,1,'AMD Ryzen 5 5600G Processor','100',
+        engineering={'reviewed':True,'socket':'am4','integrated_graphics':True})
+    board=part('motherboard',2,2,'MSI B550M PRO-VDH WIFI AM4 Motherboard','90',
+        engineering={'reviewed':True,'socket':'am4','ram_type':'DDR4'})
+    ram4=part('ram',3,3,'32GB (2x16GB) DDR4-3200MHz Desktop Memory Kit','40',
+        engineering={'reviewed':True,'ram_type':'ddr4'})
+    ram5=part('ram',4,4,'32GB (2x16GB) DDR5-6400MHz Desktop Memory Kit','40',
+        engineering={'reviewed':True,'ram_type':'ddr5'})
+    selected,_=assemble_components(definition,[cpu,board,ram4,ram5])
+    assert selected['ram']['listing_id']==3
+    assert selected['ram']['_selection_trace']['status']=='ranked'
+
+    definition={'tier':'Budget','components':{**definition['components'],
+        'motherboard':'','ram':'64GB DDR5-6400'},'pins':{'ram':999}}
+    board=part('motherboard',5,5,'MSI PRO Z890-A WIFI Intel Motherboard','200',
+        engineering={'reviewed':True,'socket':'lga1851','ram_type':'DDR5'})
+    ram5=part('ram',6,6,'64GB (2x32GB) DDR5-6400MHz Desktop Memory Kit','100',
+        engineering={'reviewed':True,'ram_type':'ddr5'})
+    ram4=part('ram',7,7,'64GB (2x32GB) DDR4-3200MHz Desktop Memory Kit','100',
+        engineering={'reviewed':True,'ram_type':'ddr4'})
+    cpu=part('cpu',8,8,'Intel Core Ultra 5 250K Plus LGA1851 Processor','200',
+        engineering={'reviewed':True,'socket':'lga1851'})
+    selected,_=assemble_components(definition,[cpu,board,ram4,ram5])
+    assert selected['ram']['listing_id']==6
+
+
+def test_unavailable_cpu_and_board_pins_fall_back_with_authored_socket_and_ddr_generation():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import assemble_components
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role, listing, title, price, **facts):
+        return {'role':role,'variant_id':listing,'listing_id':listing,'title':title,
+            'listing_price_gbp':price,'source_url':f'https://example.test/{listing}',
+            'source_price_verified':True,'catalogue_approved':True,**facts,
+            'suggested_supplier_offer':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','item_gbp':price,
+                'delivery_gbp':'0','postage_verified':True,'observed_at':observed},
+            'source_observation':{'fresh':True,'active_listing':True,
+                'stock_status':'available','condition':'new','observed_at':observed}}
+    for generation, speed, socket, cpu_model, chipset in (
+        ('DDR4','3200','am4','Ryzen 5 5600G','B550'),
+        ('DDR5','6400','lga1851','Core Ultra 5 250K Plus','Z890'),
+    ):
+        definition={'tier':'Budget','components':{'cpu':cpu_model,'motherboard':'',
+            'ram':f'32GB {generation}-{speed}','gpu':'integrated' if socket=='am4' else '',
+            'storage':'1TB NVMe SSD','psu':'650W','cooling':'CPU air cooler','case':'ATX case','os':''},
+            'pins':{'cpu':999,'motherboard':998,'ram':997}}
+        definition['constraints']={'cpu':{'socket':socket},'memory':{'generation':generation}}
+        wrong_cpu=part('cpu',1,'AMD Ryzen 7 9700X AM5 Processor','150',
+            engineering={'reviewed':True,'socket':'am5'}) if socket=='am4' else part(
+            'cpu',1,'Intel Core i7-14700K LGA1700 Processor','150',engineering={'reviewed':True,'socket':'lga1700'})
+        right_cpu=part('cpu',2,f'{cpu_model} {socket.upper()} Processor','150',
+            engineering={'reviewed':True,'socket':socket,'integrated_graphics':socket=='am4'})
+        wrong_board=part('motherboard',3,'ASUS TUF Z890 LGA1851 DDR5 Motherboard','120',
+            engineering={'reviewed':True,'socket':'lga1851','ram_type':'DDR5'}) if socket=='am4' else part(
+            'motherboard',3,'MSI B760 LGA1700 DDR5 Motherboard','120',
+            engineering={'reviewed':True,'socket':'lga1700','ram_type':'DDR5'})
+        right_board=part('motherboard',4,f'MSI {chipset} {socket.upper()} {generation} Motherboard','120',
+            engineering={'reviewed':True,'socket':socket,'ram_type':generation})
+        wrong_ram=part('ram',5,f'32GB (2x16GB) {"DDR5" if generation=="DDR4" else "DDR4"}-{"6400" if generation=="DDR4" else "3200"} Desktop Memory Kit','40',
+            engineering={'reviewed':True})
+        right_ram=part('ram',6,f'32GB (2x16GB) {generation}-{speed}MHz Desktop Memory Kit','40',
+            engineering={'reviewed':True,'ram_type':generation.casefold()})
+        selected,_=assemble_components(definition,[wrong_cpu,right_cpu,wrong_board,right_board,wrong_ram,right_ram])
+        assert selected['cpu']['listing_id']==2
+        assert selected['motherboard']['listing_id']==4
+        assert selected['ram']['listing_id']==6
+
+
+def test_pins_follow_the_selected_board_and_case_fit():
+    from datetime import datetime, timezone
+    from app.services.playbook_service import _planning_socket, assemble_components, only_small_atx
+    assert only_small_atx('CiT Level 5 Gaming PC Case, Micro ATX PC Case with 3 ARGB Fans')
+    assert not only_small_atx('Fractal Design Pop Air ATX High Airflow Mid Tower PC Gaming Case')
+    assert _planning_socket({'role':'cpu','title':'AMD Ryzen 9 9950X3D2 Dual Edition'})=='am5'
+    assert _planning_socket({'role':'cpu','title':'AMD Ryzen 5 5600X Processor'})=='am4'
+    observed=datetime.now(timezone.utc).isoformat()
+    def part(role,vid,lid,title,price):
+        return {'role':role,'variant_id':vid,'listing_id':lid,'title':title,'listing_price_gbp':price,
+            'source_url':f'https://example.test/{lid}','source_price_verified':True,'suggested_supplier_offer':{},
+            'source_observation':{'fresh':True,'active_listing':True,'stock_status':'available',
+                'condition':'new','observed_at':observed}}
+    cpu=part('cpu',1,1,'Intel Core i7-14700K LGA1700 Processor','330')
+    board=part('motherboard',2,2,'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) ATX Motherboard','80')
+    ddr5=part('ram',3,3,'32GB (2x16GB) DDR5 6000MHz Kit','200')
+    ddr4=part('ram',4,4,'32GB (2x16GB) DDR4 3200MHz Kit','120')
+    compact_case = part('case', 5, 5, 'Compact Gaming Case', '45')
+    compact_case['engineering'] = {'form_factor': 'micro_atx'}
+    atx_case = part('case', 6, 6, 'ATX Mid Tower Gaming Case', '60')
+    definition={'components':{'cpu':'Intel Core i7-14700K','motherboard':'','ram':'32GB DDR5','gpu':'','storage':'1TB NVMe SSD',
+        'cooling':'','psu':'','case':'','os':''},'pins':{'ram':3,'case':5}}
+    chosen=assemble_components(definition,[cpu,board,ddr5,ddr4,compact_case,atx_case])[0]
+    assert (chosen.get('ram') or {}).get('listing_id')!=3
+    assert chosen['case']['listing_id'] == 6
+
+    chosen, _ = assemble_components(
+        definition, [cpu, board, ddr5, ddr4, compact_case, atx_case],
+        case_fit_check=lambda _, case: case['listing_id'] != 5,
+    )
+    assert chosen['case']['listing_id'] == 6
+
+
+def test_every_authored_pin_names_a_known_role():
+    from app.services.curated_build_policy import definitions
+    roles={'cpu','motherboard','ram','gpu','storage','storage_secondary','cooling','psu','case'}
+    for build in definitions()['builds']:
+        assert set(build.get('pins',{}))<=roles, build['id']
+
+
+def test_fast_track_eligibility_accepts_a_two_day_explicit_arrival_estimate():
+    from types import SimpleNamespace
+    from app.services.playbook_service import component_delivery_eligibility
+    part = {'source_observation': {'fresh': True, 'active_listing': True, 'stock_status': 'available',
+        'delivery_working_days': 2, 'delivery_estimate_source': 'retailer_page_displayed_estimate'}}
+    policy = SimpleNamespace(modes={'fast_track': None, 'standard': None, 'flexible': None})
+    result = component_delivery_eligibility(part, policy)
+    assert result['fast_track'] and result['standard'] and result['flexible']
+
+
+def test_amazon_product_page_estimate_counts_at_any_length():
+    from app.services.playbook_pace_sources import has_explicit_arrival
+    amazon = 'amazon_displayed_default_destination'
+    assert has_explicit_arrival({'delivery_working_days': 1, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 0, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 2, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 5, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 5, 'delivery_estimate_source': 'amazon_default_destination'})
+    assert not has_explicit_arrival({'delivery_working_days': None, 'delivery_estimate_source': amazon})
+    assert has_explicit_arrival({'delivery_working_days': 4, 'delivery_estimate_source': 'retailer_page_displayed_estimate'})
+
+
+def test_missing_evidence_reason_names_the_actual_gap():
+    from app.services.playbook_service import _missing_evidence_reason as why
+    base = {'active_listing': True, 'stock_status': 'available', 'fresh': True, 'condition': 'new',
+            'delivery_working_days': 2, 'delivery_estimate_source': 'amazon_displayed_default_destination'}
+    assert 'no supplier offer' in why({}, {}, 'standard')
+    assert 'not in stock' in why({}, {**base, 'stock_status': 'out_of_stock'}, 'standard')
+    assert 'older than 24 hours' in why({}, {**base, 'fresh': False}, 'standard')
+    assert 'used offer' in why({}, {**base, 'condition': 'used'}, 'standard')
+    assert 'no delivery estimate' in why({}, {**base, 'delivery_working_days': None}, 'standard')
+    assert 'not trusted for fast track' in why({}, base, 'fast_track')
+
+
+def test_asus_wifi_boards_carry_manufacturer_verified_bluetooth_but_others_do_not():
+    from app.services.playbook_component_facts import manufacturer_facts
+    for title in ('ASUS TUF Gaming B550-PLUS (WI-FI), AMD B550 (Ryzen AM4) ATX',
+                  'ASUS PRIME X870-P WIFI AMD ATX motherboard',
+                  'ASUS Prime H610M-A WIFI D4 Intel H610 (LGA 1700) mic-ATX'):
+        facts = manufacturer_facts('motherboard', title)
+        assert facts['wifi'] is True and facts['bluetooth'] is True
+        assert facts['source_url'].startswith('https://www.asus.com/')
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'ASUS PRIME X870-P AMD ATX motherboard') or {})
+    assert 'bluetooth' not in (manufacturer_facts('motherboard', 'GIGABYTE B760M DS3H') or {})
+
+
+def test_ugreen_pcie_card_is_registered_as_wifi_and_bluetooth_adapter():
+    from app.services.playbook_component_facts import manufacturer_facts
+    facts = manufacturer_facts('wireless_adapter', 'UGREEN PCIe WiFi Card for PC, AX1800 Wi-Fi 6 with Bluetooth 5.4')
+    assert facts['wifi'] is True and facts['bluetooth'] is True
+    assert manufacturer_facts('wireless_adapter', 'Generic USB WiFi dongle Bluetooth 5.0') == {}

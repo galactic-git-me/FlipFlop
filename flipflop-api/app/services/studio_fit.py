@@ -151,8 +151,10 @@ def evaluate_playbook_fit(parts, case, *, gpu_required=True):
     Playbook proposal approval.
     """
     checks=evaluate_fit(parts,case,gpu_required=gpu_required)
-    core={'CPU_SOCKET','RAM_TYPE','BOARD_FIT','INTEGRATED_GRAPHICS','GPU_INTERFACE'}
+    core={'CPU_SOCKET','RAM_TYPE','BOARD_FIT','PSU_FORMAT','PSU_LENGTH','INTEGRATED_GRAPHICS','GPU_INTERFACE'}
     for check in checks:
+        if check['code'] in {'PSU_FORMAT','PSU_LENGTH'} and check['severity']=='unknown':
+            check['severity']='warning'
         if check['code'] in core:
             check['stage']='publication'
         else:
@@ -165,8 +167,13 @@ def evaluate_playbook_fit(parts, case, *, gpu_required=True):
         gpu=parts.get('gpu') or {};board=parts.get('motherboard') or {}
         actual=gpu.get('gpu_interface') if gpu.get('reviewed') is True else None
         supported=board.get('gpu_interfaces') if board.get('reviewed') is True else None
+        def interface_family(value):
+            label=''.join(character for character in str(value).casefold() if character.isalnum())
+            return 'pcie' if label.startswith(('pcie','pciexpress')) else label
+
         severity=('unknown' if not actual or not isinstance(supported,list)
-            else 'pass' if str(actual).casefold() in [str(v).casefold() for v in supported] else 'error')
+            else 'pass' if interface_family(actual) in {interface_family(value) for value in supported}
+            else 'error')
         checks.append({'code':'GPU_INTERFACE','severity':severity,'stage':'publication',
             'message':'GPU and motherboard expansion interface: '+('compatible.' if severity=='pass' else 'incompatible.' if severity=='error' else 'source specifications needed.'),
             'affected':['gpu','motherboard']})

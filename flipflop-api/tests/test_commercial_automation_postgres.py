@@ -61,6 +61,14 @@ class AutomationPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row.stock_confirmed for row in rows],[True,True,False])
         self.assertFalse(third['prices_published'])
 
+    async def test_duplicate_listing_rows_for_one_url_still_refresh_the_price(self):
+        self.db.add(Listing(external_id=uuid4().hex,source_id=1,source_name='overclockers',title='Exact CPU duplicate',
+                            price=100,url=self.url,status='active'))
+        await self.db.flush()
+        result=await self.run_refresh()
+        self.assertEqual(result['imported'],1)
+        self.assertEqual(result['blocked'],[])
+
     async def test_failure_is_durable_and_source_writes_roll_back(self):
         with patch('app.services.commercial_reconciliation.readiness_index',AsyncMock(side_effect=RuntimeError('private detail'))):
             with self.assertRaises(RuntimeError):

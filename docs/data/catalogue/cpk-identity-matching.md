@@ -11,6 +11,15 @@ brand-scoped model number, eBay ePID, Amazon ASIN, vendor product ID, then a
 category-aware normalized title key. Every captured identifier is registered
 as an alias when it can be safely attached to the selected CPK.
 
+For a current Amazon bestseller, keep its exact Amazon product listing as a
+catalogue anchor even when the product is outside the narrower curated-build
+range. This preserves the ASIN-to-product link independently of Playbook
+membership. After resolving a validated CPK, register its exact ASIN and any
+captured GTIN, MPN, model number, and category-aware title alias on that same
+identity. PC case title aliases include manufacturer, specific model, finish
+color, and RGB state; a known different color does not match, and an unknown
+color does not match a known-color variant.
+
 Vendor product IDs are namespaced by the product-page hostname. The extension
 captures them from structured product data tied to the exact result card, or
 from an explicit vendor product object. They remain separate from offer/listing
@@ -31,8 +40,8 @@ Backfill never reassigns a listing CPK or merges existing CPK groups.
 
 The title-key resolver is deliberately narrow. It supports exact CPU model
 keys, variant-complete RAM and SSD keys, GPU keys with an exact board part code,
-and configured case keys. Unsupported or ambiguous titles do
-not create a title alias.
+and specific manufacturer/model keys for cases, including finish color and RGB
+state where known. Unsupported or ambiguous titles do not create a title alias.
 
 ## Backfill and audit
 

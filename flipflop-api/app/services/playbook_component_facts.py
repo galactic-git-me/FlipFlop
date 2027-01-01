@@ -88,6 +88,36 @@ def manufacturer_facts(role,title,product_identifier=None):
             return {'source_url':source_url,
                     'socket':'am5','power_w':120 if model in {'9800x3d','9850x3d'} else 65,
                     'integrated_graphics':True,'cpu_id':model}
+    # Wireless facts read from the manufacturer's own spec pages on 16 Dec 2026.
+    if role=='motherboard' and re.search(r'\btuf\s+gaming\s+b550[ -]plus\s+\(?wi[ -]?fi\)?',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/motherboards/tuf-gaming/tuf-gaming-b550-plus-wifi-ii/techspec/',
+                'wifi':True,'bluetooth':True}  # "2x2 Wi-Fi 6", "Bluetooth v5.2"
+    if role=='motherboard' and re.search(r'\bprime\s+x870[ -]p\s+wi[ -]?fi\b',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/motherboards/prime/prime-x870-p-wifi/techspec/',
+                'wifi':True,'bluetooth':True}  # "2x2 Wi-Fi 7", "Bluetooth v5.4"
+    if role=='motherboard' and re.search(r'\bprime\s+h610m[ -]a\s+wi[ -]?fi\s+d4\b',text):
+        return {'source_url':'https://www.asus.com/motherboards-components/motherboards/prime/prime-h610m-a-wifi-d4/techspec/',
+                'socket':'lga1700','ram_type':'ddr4','ram_slots':2,'form_factor':'matx',
+                'wifi':True,'bluetooth':True}  # "Wi-Fi 5", "Bluetooth v5.0"
+    # Exact-model facts read from the manufacturers' spec pages on 26 Dec 2026.
+    if role=='cpu' and re.search(r'\bi3[ -]?14100\b',text):
+        return {'source_url':'https://www.intel.com/content/www/us/en/products/sku/236774/intel-core-i3-processor-14100-12m-cache-up-to-4-70-ghz/specifications.html',
+                'socket':'lga1700','power_w':60,'integrated_graphics':True,'cpu_id':'14100'}
+    if role=='motherboard' and re.search(r'\bx870e\s+aorus\s+elite\s+wi[ -]?fi\s*7\b',text) and not re.search(r'\b(?:ice|pro)\b',text):
+        return {'source_url':'https://www.gigabyte.com/us/Motherboard/X870E-AORUS-ELITE-WIFI7-rev-10-11/sp',
+                'form_factor':'atx','wifi':True,'bluetooth':True}
+    if role=='gpu' and 'asrock' in text and re.search(r'\barc\s+b570\b',text) and re.search(r'\bchallenger\b',text):
+        return {'source_url':'https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B570%20Challenger%2010GB%20OC/',
+                'vram_gb':10,'length_mm':249,'height_mm':132,'width_mm':41,
+                'recommended_psu_w':600,'gpu_power_connectors':{'8pin':1},'gpu_interface':'pcie'}
+    if role=='case' and re.search(r'\bmag\s+forge\s+320r\s+airflow\b',text):
+        return {'source_url':'https://www.msi.com/PC-Case/MAG-FORGE-320R-AIRFLOW/Specification',
+                'supported_form_factors':['atx','matx','itx']}
+    # Generic PCIe card sold with Wi-Fi 6 and Bluetooth 5.4 stated in the product
+    # title; the retailer page is the only source (no manufacturer spec page).
+    if role=='wireless_adapter' and re.search(r'\bugreen\b.*\bpcie\s+wi[ -]?fi\s+card\b.*\bbluetooth\s*5\.4\b',text):
+        return {'source_url':'https://www.amazon.co.uk/dp/B0GQGJZWSQ','wifi':True,'bluetooth':True,
+                'form_factor':'pcie'}
     if role=='motherboard' and re.search(r'\bprime\s+x870[ -]p\b',text) and not re.search(r'\bwifi\b|\bwi[ -]?fi\b',text):
         return {'source_url':'https://www.asus.com/motherboards-components/motherboards/prime/prime-x870-p/techspec/',
                 'socket':'am5','ram_type':'ddr5','ram_slots':4,'form_factor':'atx',
@@ -112,6 +142,10 @@ def manufacturer_facts(role,title,product_identifier=None):
                 'socket':'str5','ram_type':'ddr5','ram_slots':8,'form_factor':'ssi-eeb',
                 'gpu_interfaces':['pcie'],'storage_interfaces':['nvme','sata'],'m2_slots':4,'m2_lengths':[2242,2260,2280,22110],
                 'bios_cpu_ids':['7975wx']}
+    if role=='case' and re.search(r'\bpop\s+mini\s+air\b',text):
+        return {'source_url':'https://www.fractal-design.com/products/cases/pop/pop-mini-air/rgb-black-tg-clear-tint/',
+                'supported_form_factors':['matx','itx'],'max_gpu_length_mm':365,
+                'max_cooler_height_mm':170,'max_psu_length_mm':150,'psu_form_factors':['atx']}
     if role=='case' and re.search(r'\blancool\s*207\b',text):
         return {'source_url':'https://lian-li.com/product/lancool-207/',
                 'supported_form_factors':['atx','matx','itx'],'max_gpu_length_mm':375,
@@ -279,6 +313,17 @@ def manufacturer_facts(role,title,product_identifier=None):
 # Field-level primary references checked on 25 October 2026. Generic family
 # pages above remain planning-only; they cannot certify a product's dimensions.
 _VERIFIED_REFERENCE_FIELDS = {
+    'https://www.fractal-design.com/products/cases/pop/pop-mini-air/rgb-black-tg-clear-tint/': {
+        'supported_form_factors','max_gpu_length_mm','max_cooler_height_mm','max_psu_length_mm',
+        'psu_form_factors'},
+    'https://www.asus.com/motherboards-components/motherboards/prime/prime-h610m-a-wifi-d4/techspec/': {
+        'socket','ram_type','ram_slots','form_factor','wifi','bluetooth'},
+    'https://www.intel.com/content/www/us/en/products/sku/236774/intel-core-i3-processor-14100-12m-cache-up-to-4-70-ghz/specifications.html': {
+        'socket','power_w','integrated_graphics','cpu_id'},
+    'https://www.gigabyte.com/us/Motherboard/X870E-AORUS-ELITE-WIFI7-rev-10-11/sp': {'form_factor','wifi','bluetooth'},
+    'https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B570%20Challenger%2010GB%20OC/': {
+        'length_mm','height_mm','width_mm','recommended_psu_w','gpu_power_connectors','gpu_interface','vram_gb'},
+    'https://www.msi.com/PC-Case/MAG-FORGE-320R-AIRFLOW/Specification': {'supported_form_factors'},
     'https://www.msi.com/Motherboard/B850-GAMING-PLUS-WIFI6E/Specification': {
         'socket','ram_type','ram_slots','max_ram_gb','form_factor','gpu_interfaces',
         'storage_interfaces','m2_slots','sata_ports','wifi','bluetooth'},

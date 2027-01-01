@@ -1,3 +1,4 @@
+from app.services.price_text import parse_gbp
 from app.services.browser_pool import BACKGROUND_HEADED_ARGS, focus_page_for_human, managed_playwright
 """
 PC Cases Swarm — runs daily.
@@ -695,7 +696,7 @@ async def _scrape_google_shopping(search: str, theme: str) -> list[RawCase]:
             raw = await page.evaluate("""() => {
                 const seen = new Set();
                 const out  = [];
-                const priceRe = /[£$]\\s*([\\d,]+\\.?\\d*)/;
+                const priceRe = /£\\s*([\\d.,]+)/;
 
                 function getCleanTitle(el) {
                     // Clone node and remove price/retailer child elements
@@ -737,7 +738,7 @@ async def _scrape_google_shopping(search: str, theme: str) -> list[RawCase]:
                     const title = titleEl ? getCleanTitle(titleEl) : "";
                     const priceText = priceEl?.textContent?.trim() || "";
                     const pm = priceRe.exec(priceText);
-                    const price = pm ? parseFloat(pm[1].replace(",","")) : 0;
+                    const price = pm ? ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(pm[1]||'').replace(/[.,]+$/,'')) : 0;
                     addItem(title, price, linkEl?.href || "", imgEl?.src || "");
                 });
 
@@ -746,7 +747,7 @@ async def _scrape_google_shopping(search: str, theme: str) -> list[RawCase]:
                     document.querySelectorAll(".VbBaOe, .a8Pemb").forEach(priceEl => {
                         const pm = priceRe.exec(priceEl.textContent.trim());
                         if (!pm) return;
-                        const price = parseFloat(pm[1].replace(",",""));
+                        const price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(pm[1]||'').replace(/[.,]+$/,''));
                         let node = priceEl.parentElement;
                         for (let i = 0; i < 8 && node; i++, node = node.parentElement) {
                             const titleEl = node.querySelector("h3, h4, .ropLT, .orXoSd, .rwVHAc");
@@ -947,7 +948,8 @@ async def _scrape_amazon(search: str, theme: str) -> list[RawCase]:
                         seen.add(key);
 
                         let price = 0;
-                        if (priceW) {
+                        const symbol = item.querySelector('.a-price-symbol')?.textContent.trim();
+                        if (priceW && (!symbol || symbol === '£')) {
                             const whole = priceW.textContent.replace(/[^0-9]/g, '');
                             const frac  = priceF ? priceF.textContent.replace(/[^0-9]/g, '').padEnd(2,'0') : '00';
                             price = parseFloat(whole + '.' + frac.slice(0,2));
@@ -1256,7 +1258,7 @@ async def _scrape_aliexpress(search: str, theme: str) -> list[RawCase]:
             # Use JS evaluation — AliExpress hashes its class names so selectors break
             raw = await page.evaluate("""() => {
                 const out = [];
-                const priceRe = /[£$€]\\s*([\\d,]+\\.?\\d*)/;
+                const priceRe = /£\\s*([\\d.,]+)/;
                 const seen = new Set();
 
                 document.querySelectorAll("a[href*='/item/']").forEach(link => {
@@ -1286,7 +1288,7 @@ async def _scrape_aliexpress(search: str, theme: str) -> list[RawCase]:
                                 const txt = el.textContent.trim();
                                 if ((txt.includes("$") || txt.includes("£") || txt.includes("€")) && txt.length < 30) {
                                     const m = priceRe.exec(txt);
-                                    if (m) price = parseFloat(m[1].replace(",", ""));
+                                    if (m) price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                                 }
                             });
                         }
@@ -1402,7 +1404,7 @@ async def _scrape_temu(search: str, theme: str) -> list[RawCase]:
             # Use JS evaluation — Temu rotates hashed class names so selectors break
             raw = await page.evaluate("""() => {
                 const out = [];
-                const priceRe = /[£$€]\\s*([\\d,]+\\.?\\d*)/;
+                const priceRe = /£\\s*([\\d.,]+)/;
                 const seen = new Set();
 
                 document.querySelectorAll("a[href*='/goods']").forEach(link => {
@@ -1433,7 +1435,7 @@ async def _scrape_temu(search: str, theme: str) -> list[RawCase]:
                                 const txt = el.textContent.trim();
                                 if ((txt.includes("$") || txt.includes("£") || txt.includes("€")) && txt.length < 30) {
                                     const m = priceRe.exec(txt);
-                                    if (m) price = parseFloat(m[1].replace(",", ""));
+                                    if (m) price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                                 }
                             });
                         }
@@ -1522,7 +1524,7 @@ async def _scrape_etsy(search: str, theme: str) -> list[RawCase]:
             # a[href*='/listing/'] links are always present regardless of class names.
             raw = await page.evaluate("""() => {
                 const out = [];
-                const priceRe = /[£$€]\\s*([\\d,]+\\.?\\d*)/;
+                const priceRe = /£\\s*([\\d.,]+)/;
                 const seen = new Set();
 
                 document.querySelectorAll("a[href*='/listing/']").forEach(link => {
@@ -1560,7 +1562,7 @@ async def _scrape_etsy(search: str, theme: str) -> list[RawCase]:
                             );
                             if (priceEl) {
                                 const m = priceRe.exec(priceEl.textContent.trim());
-                                if (m) price = parseFloat(m[1].replace(",", ""));
+                                if (m) price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                             }
                             // Fallback: look for any text matching price pattern
                             if (price === 0) {
@@ -1569,7 +1571,7 @@ async def _scrape_etsy(search: str, theme: str) -> list[RawCase]:
                                     const txt = el.textContent.trim();
                                     if (txt.length < 20 && (txt.includes("£") || txt.includes("$"))) {
                                         const m = priceRe.exec(txt);
-                                        if (m) price = parseFloat(m[1].replace(",", ""));
+                                        if (m) price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                                     }
                                 });
                             }
@@ -1690,7 +1692,7 @@ async def _scrape_generic_case_market(search: str, theme: str, source_site: str,
             raw = await page.evaluate(
                 """() => {
                     const out = [];
-                    const re = /(?:US\\$|[£$€])\\s*([\\d,]+\\.?\\d*)/i;
+                    const re = /(?:£)\\s*([\\d.,]+)/i;
                     const anchors = Array.from(document.querySelectorAll('a[href]')).slice(0, 700);
                     const seen = new Set();
                     for (const a of anchors) {
@@ -1704,7 +1706,7 @@ async def _scrape_generic_case_market(search: str, theme: str, source_site: str,
                         if (!title || title.length < 8) continue;
                         const m = re.exec(node.textContent || '');
                         if (!m) continue;
-                        const price = parseFloat((m[1] || '').replace(/,/g, ''));
+                        const price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                         if (!Number.isFinite(price)) continue;
                         const img = (node.querySelector('img')?.src || '');
                         seen.add(key);
@@ -1718,10 +1720,10 @@ async def _scrape_generic_case_market(search: str, theme: str, source_site: str,
                         cards.forEach(card => {
                             if (out.length >= 20) return;
                             const priceAttr = card.getAttribute('data-price-amount') || card.querySelector('[data-price-amount]')?.getAttribute('data-price-amount') || '';
-                            let price = parseFloat((priceAttr || '').replace(/,/g, ''));
+                            let price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(priceAttr||'').replace(/[.,]+$/,''));
                             if (!Number.isFinite(price) || price <= 0) {
                                 const m = re.exec(card.textContent || '');
-                                price = m ? parseFloat((m[1] || '').replace(/,/g, '')) : 0;
+                                price = m ? ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,'')) : 0;
                             }
                             const linkEl = card.querySelector('a[href]') || null;
                             let href = linkEl ? (linkEl.href || linkEl.getAttribute('href') || '') : '';
@@ -1747,7 +1749,7 @@ async def _scrape_generic_case_market(search: str, theme: str, source_site: str,
                             const node = a.closest('article,li,div') || a;
                             const title = ((a.textContent || node.textContent || '').replace(/\\s+/g, ' ').trim());
                             const m = re.exec(node.textContent || '');
-                            const price = m ? parseFloat((m[1] || '').replace(/,/g, '')) : 0;
+                            const price = m ? ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,'')) : 0;
                             if (!title || title.length < 6 || !Number.isFinite(price) || price <= 0) return;
                             out.push({title, href, price, img: (node.querySelector('img')?.src || '')});
                         });
@@ -2047,5 +2049,4 @@ async def _upsert_case_new(db, case: RawCase):
 
 
 def _parse_price(text: str) -> float:
-    m = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
-    return float(m.group(0)) if m else 0.0
+    return parse_gbp(text)

@@ -109,6 +109,8 @@ interface QueueStatus {
   processing: number;
   completed: number;
   failed: number;
+  oldest_pending_seconds?: number | null;
+  oldest_processing_seconds?: number | null;
 }
 
 interface QueueItem {
@@ -607,17 +609,14 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
             return await response.json();
           } catch (error) {
             console.warn(`Pipeline refresh failed: ${path}`, error);
+            if (path === "/api/gem-radar/pipeline-status") setStatusLoaded(true);
             return null;
           } finally {
             if (path === "/api/gem-radar/pipeline-status") setStatusLoaded(true);
           }
         };
-        const [res, queueRes, lockRes] = await Promise.all([
-          readStatus("/api/gem-radar/pipeline-status"),
-          readStatus("/api/gem-radar/queue-items"),
-          readStatus("/api/gem-radar/scan-lock"),
-        ]);
-        if (res) {
+        const applyStatus = (res: Awaited<ReturnType<typeof readStatus>>) => {
+          if (!res) return;
           setStatusLoaded(true);
           const data = res;
           const activeScans = data.activeScans ?? [];
@@ -827,11 +826,16 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
             })));
             setClientElapsed(0);
           }
-        }
-        if (queueRes) {
-          setQueueItems(queueRes.items ?? []);
-        }
-        if (lockRes) setScanLock(lockRes as PipelineStatusResponse["scanLock"]);
+        };
+        await Promise.all([
+          readStatus("/api/gem-radar/pipeline-status").then(applyStatus),
+          readStatus("/api/gem-radar/queue-items").then((queueRes) => {
+            if (queueRes) setQueueItems(queueRes.items ?? []);
+          }),
+          readStatus("/api/gem-radar/scan-lock").then((lockRes) => {
+            if (lockRes) setScanLock(lockRes as PipelineStatusResponse["scanLock"]);
+          }),
+        ]);
       } catch (error) {
         console.warn("Pipeline refresh failed; retaining the last snapshot:", error);
       } finally {
@@ -3069,6 +3073,16 @@ function QueueStatusBar({ queue }: { queue: QueueStatus | null }) {
       </div>
 
       <div className="flex items-center gap-3 text-[11px] text-slate-400 shrink-0">
+        {queue.pending > 0 && queue.oldest_pending_seconds != null && (
+          <span title="Age of the oldest submission waiting for a worker">
+            Oldest waiting {formatQueueAge(queue.oldest_pending_seconds)}
+          </span>
+        )}
+        {queue.processing > 0 && queue.oldest_processing_seconds != null && (
+          <span title="Time since the oldest active submission was claimed">
+            Active {formatQueueAge(queue.oldest_processing_seconds)}
+          </span>
+        )}
         <span className="flex items-center gap-1 text-emerald-400" title="Total processed successfully">
           <CheckCircle2 size={12} />
           {queue.completed}
@@ -3082,6 +3096,14 @@ function QueueStatusBar({ queue }: { queue: QueueStatus | null }) {
       </div>
     </div>
   );
+}
+
+function formatQueueAge(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}m ${total % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 export default function SourcingPage() {
@@ -3380,6 +3402,7 @@ function SourcingPageInner() {
       <div className="relative flex items-center justify-between gap-4 mb-2">
         <div className="flex items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur-xl px-5 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
           <h1 className="text-2xl font-bold text-white tracking-tight">Sourcing Dashboard</h1>
+          {queueUnavailable && <p role="status" className="text-sm text-amber-300">Queue status unavailable. Retrying automatically.</p>}
         </div>
 
         <div className="flex items-center gap-3">
@@ -3431,11 +3454,10 @@ function SourcingPageInner() {
 
           <button
             onClick={fetchData}
-            disabled={loading}
             className="p-3 rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.12] transition disabled:opacity-50 shadow-[0_8px_32px_rgba(0,0,0,0.35)]"
             title="Refresh data now"
           >
-            <RefreshCw className={`w-5 h-5 text-white ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-5 h-5 text-white ${mainTab === "listings" && loading ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>

@@ -91,6 +91,24 @@ class AsyncMvpChecks(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(approve.await_count,2)
             photos.assert_not_called();models.assert_not_called()
 
+    async def test_restore_replacements_only_does_not_gate_on_compatibility_review(self):
+        from unittest.mock import AsyncMock
+        from app.services.curated_build_policy import definitions
+        from app.services.playbook_mvp import restore_replacements_only
+        from app.services.playbook_service import SOURCE
+        first=definitions()["builds"][0]
+        parent=SimpleNamespace(id=1,pricing_model={"mvp_autonomy":{"profile":"matrix_mvp","enabled":False,"budget_ceilings":{first["id"]:1000},"max_price_change_fraction":"0.10"},"managed_offers":{first["id"]:{"approved_revision_sha256":"r"*64,"delivery_products":{"standard":{"recommended_price_gbp":"900"}}}}})
+        offer={"cell_id":first["id"],"segment":first["segment"],"tier":first["tier"],"blockers":[],"compatibility_review":{"status":"insufficient_evidence"},"delivery_products":{"standard":{"recommended_price_gbp":"920"}}}
+        proposal=SimpleNamespace(id=1,proposed_data={"cell_id":first["id"]},demand_signals={"source":SOURCE})
+        prior=SimpleNamespace(is_live=False)
+        db=SimpleNamespace(execute=AsyncMock(side_effect=[
+            SimpleNamespace(scalars=lambda:SimpleNamespace(all=lambda:[proposal])),
+            SimpleNamespace(scalar_one_or_none=lambda:prior),
+        ]))
+        result=await restore_replacements_only(db,{first["segment"]:parent},[offer])
+        self.assertEqual(result["restored"],[first["id"]])
+        self.assertEqual(result["blocked"],[])
+
 class OwnerPhotoChecks(unittest.TestCase):
     def test_exact_build_media_can_include_hidden_custom_only_variants(self):
         from app.api.assets_admin import catalogue_asset_queue_query

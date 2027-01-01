@@ -1,3 +1,4 @@
+from app.services.price_text import parse_gbp
 from app.services.browser_pool import BACKGROUND_HEADED_ARGS, managed_playwright
 """
 Scraper service — fetches listings from configured data sources.
@@ -1110,8 +1111,7 @@ def _is_mini_pc(title: str) -> bool:
 
 
 def _parse_price(text: str) -> float:
-    m = re.search(r"[\d,]+\.?\d*", text.replace(",", ""))
-    return float(m.group(0)) if m else 0.0
+    return parse_gbp(text)
 
 
 def _parse_marketplace_price(text: str) -> float:
@@ -1127,11 +1127,7 @@ def _parse_marketplace_price(text: str) -> float:
     m = re.search(r"[£￡]\s*([\d,]+(?:\s*\.\s*\d+)?)", text)
     if not m:
         return 0.0
-    digits = re.sub(r"\s+", "", m.group(1)).replace(",", "")
-    try:
-        return float(digits)
-    except ValueError:
-        return 0.0
+    return parse_gbp("£" + re.sub(r"\s+", "", m.group(1)))
 
 
 def _extract_ebay_id(url: str) -> str:
@@ -2212,7 +2208,7 @@ async def _scrape_generic_marketplace_listings(
                         const out = [];
                         const seen = new Set();
                         const nodes = document.querySelectorAll(itemSelector);
-                        const priceRe = /([£$€])\\s*([\\d,]+\\.?\\d*)/;
+                        const priceRe = /(£)\\s*([\\d.,]+)/;
                         for (const node of nodes) {
                             try {
                                 const linkEl = node.matches('a') ? node : node.querySelector(linkSelector);
@@ -2234,7 +2230,7 @@ async def _scrape_generic_marketplace_listings(
                                     const txt = (el.textContent || '').trim();
                                     const m = priceRe.exec(txt);
                                     if (m) {
-                                        price = parseFloat((m[2] || '').replace(/,/g, ''));
+                                        price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[2]||'').replace(/[.,]+$/,''));
                                         if (Number.isFinite(price) && price > 0) break;
                                     }
                                 }
@@ -2612,7 +2608,7 @@ async def scrape_overclockers_cases(min_price: float = 10.0, max_price: float = 
                             continue
 
                         try:
-                            price = float(price_match.group(1).replace(",", ""))
+                            price = parse_gbp(price_match.group(0))
                         except ValueError:
                             continue
 

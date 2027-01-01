@@ -128,18 +128,34 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
 
+class PlaybookBookRouteTests(IsolatedAsyncioTestCase):
+    async def test_book_forwards_requested_history_limit(self):
+        from app.api.playbook_service import book
+        db = object()
+        expected = {'items': []}
+        with patch('app.services.playbook_book.operational_book',
+                   AsyncMock(return_value=expected)) as operational_book:
+            result = await book(history_limit=1, db=db)
+        self.assertEqual(result, expected)
+        operational_book.assert_awaited_once_with(db, history_limit=1)
+
+
 class PlaybookRebuildTests(IsolatedAsyncioTestCase):
     async def test_stored_fact_rebuild_reuses_sync_and_never_runs_the_remote_default_sync(self):
         from app.services.playbook_service import run_playbook_rebuild
         session=AsyncMock()
-        session.execute=AsyncMock(return_value=NS(scalars=lambda:NS(all=lambda:[])))
+        session.execute=AsyncMock(return_value=NS(
+            mappings=lambda:NS(one=lambda:{'pending':0,'processing':0}),
+            scalars=lambda:NS(all=lambda:[])))
         context=AsyncMock()
         context.__aenter__.return_value=session
         sync_result={'created':0}
         with patch('app.database.AsyncSessionLocal',return_value=context), \
+             patch('app.services.playbook_service.PLAYBOOK_SCRAPE_QUIET_SECONDS',0), \
+             patch('app.services.catalogue_cpk.reconcile_active_catalogue_cpks',AsyncMock(return_value={})), \
              patch('app.services.playbook_service.sync_bestseller_catalogues',AsyncMock(return_value=sync_result)) as sync, \
              patch('app.services.playbook_service.refresh_playbooks',AsyncMock(return_value={'cells':24,'complete_hardware':1,'ready_for_approval':0,'offers':[]})) as refresh:
             result=await run_playbook_rebuild(1)
         sync.assert_awaited_once_with(session,check_free_software=False)
-        self.assertEqual(refresh.await_args.kwargs['catalogue_sync'],sync_result)
+        self.assertEqual(refresh.await_args.kwargs['catalogue_sync'],{**sync_result,'catalogue_cpk':{}})
         self.assertFalse(result['published'])

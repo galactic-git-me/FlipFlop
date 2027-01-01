@@ -1,4 +1,5 @@
 """Admin-only economic assessments; these do not create customer offers."""
+from app.services.evidence_freshness import EVIDENCE_FRESHNESS
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -364,7 +365,7 @@ async def reserve_workshop_capacity(
         raise HTTPException(status_code=409, detail="Sold-market evidence has expired")
     if any(
         not offer.get("stock_confirmed")
-        or not _timestamp_recent(offer.get("observed_at"), now, timedelta(hours=24))
+        or not _timestamp_recent(offer.get("observed_at"), now, EVIDENCE_FRESHNESS)
         for offer in snapshot.evidence_json.get("supplier_offers") or []
     ):
         raise HTTPException(status_code=409, detail="Supplier evidence has expired")

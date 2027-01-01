@@ -10,10 +10,15 @@ APPROVED_TIER_FLOORS = {
     # Canonical catalogue name for the premium tier in the decision pack.
     'High-end': ('175.00','0.15'),
 }
-# Match the customer promise: approximately 3 working days for Fast Track and
-# 5 for Standard. Supplier arrival is assessed together with workshop and
-# courier time, so the procurement component must fit inside this total.
-DELIVERY_CEILINGS = {'fast_track':3,'standard':5,'flexible':None}
+# Customer promise (Settings > Delivery): total delivery = supplier arrival +
+# build + UK delivery. These are the upper ends of the published ranges:
+# Fast Track 4 working days, Standard 8. Build is 1 day; UK delivery is 1 day
+# for Fast Track and up to 2 for Standard and Flex.
+DELIVERY_CEILINGS = {'fast_track':4,'standard':8,'flexible':None}
+BUILD_WORKING_DAYS = 1
+COURIER_WORKING_DAYS = {'fast_track':1,'standard':2,'flexible':2}
+# Supplier arrival left once build and courier are taken from each ceiling.
+SUPPLIER_ARRIVAL_WINDOW = {'fast_track':2,'standard':5}
 
 
 def apply_pilot_rules(draft, tier):
@@ -30,6 +35,8 @@ def apply_pilot_rules(draft, tier):
         if floor:
             mode['minimum_contribution_gbp'],mode['minimum_margin_fraction'] = floor
         mode['maximum_delivery_working_days'] = DELIVERY_CEILINGS[name]
+        mode['workshop_working_days'] = BUILD_WORKING_DAYS
+        mode['courier_working_days'] = COURIER_WORKING_DAYS[name]
         mode['costs'].update(build_labour='0.00', packaging='10.00',
                              insurance='15.00', payment_fixed='0.20')
         # Fast premium depends on an assessed Standard total; no invented total.

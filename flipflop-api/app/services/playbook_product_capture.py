@@ -8,7 +8,13 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 from urllib.parse import parse_qs
 import httpx
+import structlog
 from bs4 import BeautifulSoup
+
+# One retailer page must not hold the shared browser or the whole refresh run indefinitely.
+CAPTURE_LISTING_TIMEOUT_SECONDS = 90
+capture_log = structlog.get_logger(__name__)
+from sqlalchemy import select
 from urllib.parse import urljoin
 
 RETAILERS=('amazon.co.uk','overclockers.co.uk')
@@ -21,6 +27,7 @@ CAPTURED_SUPPLIER_HOSTS={
     'pcupgrade.co.uk','www.pcupgrade.co.uk',
     'hardvance.co.uk','www.hardvance.co.uk',
     'senetic.co.uk','www.senetic.co.uk',
+    'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk',
 }
 PARSER_VERSION=19
 
@@ -301,10 +308,16 @@ async def refresh_amazon_catalogue_attributes(listings,now=None,*,db=None):
                 result={'status':'unresolved','asin':asin,'url':None,'source':'amazon_sp_api_catalog_items_v2022_04_01',
                     'error_code':'exact_asin_not_returned','attempted_at':now.isoformat()}
             else:
-                selected={key:value for key,value in attributes.items()
-                    if re.search(r'socket|form.factor|memory|ram|watt|power|thermal|length|height|cooler|graphics|gpu|interface|connector|module|ddr|storage|m2',key,re.I)}
+                identifier_attributes={key:value for key,value in attributes.items()
+                    if re.search(r'manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number|colou?r|finish',key,re.I)}
+                technical_attributes={key:value for key,value in attributes.items()
+                    if key not in identifier_attributes and re.search(
+                        r'socket|form.factor|memory|ram|watt|power|thermal|length|height|cooler|graphics|gpu|interface|connector|module|ddr|storage|m2',
+                        key,re.I)}
+                selected={**identifier_attributes,
+                    **dict(list(technical_attributes.items())[:40])}
                 result={'status':'captured','asin':asin,'source':'amazon_sp_api_catalog_items_v2022_04_01',
-                    'observed_at':now.isoformat(),'attempted_at':now.isoformat(),'attributes':dict(list(selected.items())[:40])}
+                    'observed_at':now.isoformat(),'attempted_at':now.isoformat(),'attributes':selected}
                 counts['captured']+=1
             for listing in matches[asin]:
                 await _record_amazon_catalog_capture(db,listing,
@@ -850,6 +863,13 @@ def parse_product_capture(html,url):
     from app.services.commercial_readiness import same_listing_product
     if not identity or not same_listing_product(identity,url):
         return {'status':'unresolved','reason':'Product identity does not match the requested listing'}
+    # Shopify stores put the sold variant on the offer URL, not the product URL.
+    if (urlsplit(url).hostname or '').casefold().removeprefix('www.') in {'pcpowerup.co.uk','xinixworld.co.uk'}:
+        from urllib.parse import parse_qs as _query_values
+        offer_variant=_query_values(urlsplit(offer.get('url') or '').query).get('variant')
+        requested_variant=_query_values(urlsplit(url).query).get('variant')
+        if not requested_variant or not offer_variant or offer_variant!=requested_variant:
+            return {'status':'unresolved','reason':'Shopify variant does not match the requested listing'}
     stock=(offer.get('availability') or '').rsplit('/',1)[-1]
     shipping=offer.get('shippingDetails',[])
     shipping=shipping if isinstance(shipping,list) else [shipping]
@@ -886,7 +906,8 @@ def parse_product_capture(html,url):
     if condition=='unknown' and (urlsplit(url).hostname or '').casefold() in {
             'overclockers.co.uk','www.overclockers.co.uk','awd-it.co.uk','www.awd-it.co.uk',
             'alphacomponents.co.uk','www.alphacomponents.co.uk',
-            'pcupgrade.co.uk','www.pcupgrade.co.uk'}:
+            'pcupgrade.co.uk','www.pcupgrade.co.uk',
+            'pcpowerup.co.uk','www.pcpowerup.co.uk','xinixworld.co.uk','www.xinixworld.co.uk'}:
         # These allowlisted first-party retail product pages sell ordinary
         # retail stock by default; second-hand/B-grade/refurbished stock is
         # separately labelled. Preserve the basis so source review can audit
@@ -1125,6 +1146,42 @@ async def _collect_gamers_outlet_capture(url, *, browser_runtime=None):
     return capture
 
 
+async def _overlay_amazon_api_offer(captured,url):
+    """Prefer the seller API's offer facts over the anonymous page view.
+
+    The page capture cannot see Prime. The competitive summary lists each new
+    offer's Prime eligibility, so a NATIONAL Prime offer at the captured price
+    is marked Prime. It takes the Prime default arrival only when the product
+    page gave no estimate. Any API failure leaves the page capture unchanged.
+    """
+    if not (urlsplit(url).hostname or '').lower().endswith('amazon.co.uk'):
+        return captured
+    asin=re.search(r'/dp/([A-Z0-9]{10})',url,re.I)
+    if not asin or captured.get('item_gbp') in (None,''):
+        return captured
+    try:
+        from app.services.amazon_catalog_search import prime_offer_from_summary
+        from app.services.amazon_sp_api import AmazonSPAPI
+        api=AmazonSPAPI()
+        if not api.configured:
+            return captured
+        responses=(await api.get_competitive_summaries([asin.group(1).upper()])).get('responses') or []
+        offer=prime_offer_from_summary(responses[0],float(captured['item_gbp'])) if responses else None
+        if offer:
+            result={**captured,'prime_eligible':True,'prime_eligible_source':'sp_api_competitive_summary_national'}
+            if captured.get('delivery_working_days') is None:
+                result.update(delivery_working_days=1,delivery_estimate_source='prime_default')
+            if captured.get('stock_status') not in {'available','in_stock'}:
+                # The page showed no usable stock; a live new Prime offer at this
+                # price is the API's evidence that the product can be bought.
+                result.update(stock_status='available',stock_evidence='sp_api_competitive_summary_new_offer',
+                    merchant_name=captured.get('merchant_name') or str(offer.get('sellerId') or ''))
+            return result
+    except Exception:
+        return captured
+    return captured
+
+
 async def collect_product_capture(url, *, browser_runtime=None):
     if not supported_product_url(url):
         return {'status':'unsupported','reason':'Only known HTTPS retailer product URLs are supported'}
@@ -1155,6 +1212,7 @@ async def collect_product_capture(url, *, browser_runtime=None):
                     if len(payload)<=3_000_000:
                         captured=parse_product_capture(payload.decode('utf-8',errors='replace'),url)
                         if captured.get('status')=='captured':
+                            captured=await _overlay_amazon_api_offer(captured,url)
                             host=(urlsplit(url).hostname or '').casefold()
                             if (host in {'overclockers.co.uk','www.overclockers.co.uk'}
                                     and captured.get('delivery_estimate_source')=='retailer_page_displayed_estimate'):
@@ -1228,7 +1286,7 @@ async def collect_product_capture(url, *, browser_runtime=None):
                         await browser.close()
             if browser_result.get('status')=='captured':
                 browser_result['capture_method']='playwright_fallback'
-                return browser_result
+                return await _overlay_amazon_api_offer(browser_result,url)
             return {**browser_result,'http_capture_reason':http_reason}
         except Exception as error:
             return {'status':'unresolved','reason':f'Browser product capture failed: {type(error).__name__}',
@@ -1270,7 +1328,59 @@ def playbook_capture_listing_ids(proposals,requested_listing_ids=None):
             if role.startswith('os') and not any(host in str(part.get('source_url') or '').casefold() for host in ('gamers-outlet.net',)):
                 continue
             listing_ids.add(listing_id)
+            listing_ids.update(_alternate_offer_listing_ids(part))
     return listing_ids
+
+
+def _eligible_alternate_offers(part):
+    """Other retailers' new fixed-price offers on a supported exact product page.
+
+    Retailers are equal candidates: every linked offer needs its own fresh exact
+    page capture, otherwise only the pinned listing can ever win on price.
+    """
+    for offer in part.get('supplier_offers') or []:
+        if (isinstance(offer,dict)
+                and str(offer.get('condition') or 'new').casefold()=='new'
+                and str(offer.get('listing_type') or 'buy_it_now').casefold()=='buy_it_now'
+                and supported_product_url(str(offer.get('url') or ''))):
+            yield offer
+
+
+def _alternate_offer_listing_ids(part):
+    ids=set()
+    for offer in _eligible_alternate_offers(part):
+        db_id=offer.get('listing_db_id')
+        if isinstance(db_id,int) and not isinstance(db_id,bool):
+            ids.add(db_id)
+    return ids
+
+
+def playbook_alternate_offer_urls(proposals):
+    """URLs of eligible alternates whose offer carries no listing id yet.
+
+    A never-captured offer is exactly the one that most needs a capture, and it
+    has no ``listing_db_id`` until then, so it is resolved from its URL.
+    """
+    urls=set()
+    for proposal in proposals:
+        if (getattr(proposal,'demand_signals',None) or {}).get('source')!='catalogue_playbook_service_v1':
+            continue
+        data=getattr(proposal,'proposed_data',None) or {}
+        for part in [*data.get('components',[]),*(item.get('component') or {} for item in data.get('upsells',[]))]:
+            for offer in _eligible_alternate_offers(part):
+                if not isinstance(offer.get('listing_db_id'),int):
+                    urls.add(str(offer['url']))
+    return urls
+
+
+async def resolve_alternate_listing_ids(db,proposals):
+    """Active catalogue listings whose exact URL matches an uncaptured alternate offer."""
+    urls=playbook_alternate_offer_urls(proposals)
+    if not urls:
+        return set()
+    from app.models.listing import Listing
+    rows=await db.execute(select(Listing.id).where(Listing.url.in_(urls),Listing.status=='active'))
+    return {row[0] for row in rows}
 
 
 def _benchmark_qualified_missing_alternative(listing, missing_targets, benchmark_index,
@@ -1323,6 +1433,118 @@ def _benchmark_qualified_missing_alternative(listing, missing_targets, benchmark
     return False
 
 
+async def refresh_bestseller_identity_details(db, limit=64):
+    """Incrementally capture exact Amazon product identifiers for current hardware bestsellers."""
+    from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
+    from app.services.amazon_bestsellers import bestseller_item_matches_category
+
+    now = datetime.now(timezone.utc)
+    categories = ("cpu", "gpu", "ram", "storage", "motherboard", "psu", "cooler", "case")
+    observations = (await db.execute(select(AmazonBestsellerObservation).where(
+        AmazonBestsellerObservation.category.in_(categories),
+        AmazonBestsellerObservation.captured_at >= datetime.utcnow() - timedelta(hours=24),
+    ).order_by(AmazonBestsellerObservation.category, AmazonBestsellerObservation.asin,
+        AmazonBestsellerObservation.captured_at.desc(), AmazonBestsellerObservation.id.desc())
+      .distinct(AmazonBestsellerObservation.category, AmazonBestsellerObservation.asin))).scalars().all()
+
+    def capture_due(row):
+        previous = row.product_capture if isinstance(row.product_capture, dict) else {}
+        if previous.get("url") != row.url:
+            return True
+        try:
+            observed = datetime.fromisoformat(str(previous.get("observed_at") or "").replace("Z", "+00:00"))
+            if observed.tzinfo is None:
+                observed = observed.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            observed = None
+        if previous.get("status") == "captured" and observed and now - observed < timedelta(days=30):
+            return False
+        try:
+            attempted = datetime.fromisoformat(str(previous.get("attempted_at") or "").replace("Z", "+00:00"))
+            if attempted.tzinfo is None:
+                attempted = attempted.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            attempted = None
+        return not attempted or now - attempted >= timedelta(hours=24)
+
+    pending = [
+        row for row in observations
+        if row.url and bestseller_item_matches_category(row.title, row.category) and capture_due(row)
+    ]
+    pending.sort(key=lambda row: (
+        int(row.rank or 100000) > 20, bool(row.cpk), int(row.rank or 100000),
+        row.category, row.asin,
+    ))
+    batch = pending[:max(0, int(limit))]
+    if not batch:
+        return {"attempted": 0, "captured": 0, "unresolved": 0,
+                "pending": len(pending), "published": False}
+
+    from app.services.browser_pool import managed_playwright
+    from app.swarms.cases import _make_pw_context
+    # Same as refresh_selected_product_facts: end the read transaction before the
+    # slow captures, or the idle connection is closed and the final flush fails.
+    await db.commit()
+    semaphore = asyncio.Semaphore(3)
+
+    async def capture_one(row, browser_runtime):
+        async with semaphore:
+            try:
+                result = await collect_product_capture(row.url, browser_runtime=browser_runtime)
+            except Exception as error:
+                result = {"status": "unresolved", "reason": f"Amazon detail capture failed: {type(error).__name__}"}
+            return row, result
+
+    try:
+        async with managed_playwright() as playwright:
+            browser, context = await _make_pw_context(playwright)
+            try:
+                results = await asyncio.gather(*(
+                    capture_one(row, (browser, context)) for row in batch
+                ))
+            finally:
+                await context.close()
+                await browser.close()
+    except Exception as error:
+        results = [(row, {"status": "unresolved", "reason":
+                    f"Amazon detail capture runtime failed: {type(error).__name__}"}) for row in batch]
+
+    from app.services.catalogue_cpk import _captured_identity_fields
+    captured = unresolved = 0
+    for row, result in results:
+        attempted_at = now.isoformat()
+        if result.get("status") == "captured" and result.get("url") == row.url:
+            fields = _captured_identity_fields(
+                {"playbook_product_capture": result}, row.url)
+            properties = result.get("product_properties")
+            identity_properties = {
+                key: value for key, value in (properties.items() if isinstance(properties, dict) else [])
+                if re.search(r"manufacturer|brand|model|part.?number|mpn|gtin|upc|ean|barcode|product.?id|item.?number|colou?r|finish",
+                             str(key), re.I)
+            }
+            attempt = {
+                "status": "captured", "source": "amazon_exact_product_detail_page",
+                "url": row.url, "observed_at": result.get("observed_at") or attempted_at,
+                "attempted_at": attempted_at, "product_brand": fields.get("brand"),
+                "mpn": fields.get("mpn"), "model_number": fields.get("model_number"),
+                "gtin": fields.get("gtin"), "colour": fields.get("colour"),
+                "product_properties": identity_properties,
+            }
+            captured += 1
+        else:
+            attempt = {
+                "status": "unresolved", "source": "amazon_exact_product_detail_page",
+                "url": row.url, "attempted_at": attempted_at,
+                "reason": str(result.get("reason") or "Exact Amazon product facts were not captured")[:500],
+            }
+            unresolved += 1
+        previous = row.product_capture if isinstance(row.product_capture, dict) else {}
+        row.product_capture = retain_last_good_capture(previous, attempt, row.url)
+    await db.flush()
+    return {"attempted": len(batch), "captured": captured, "unresolved": unresolved,
+            "pending": max(0, len(pending) - len(batch)), "published": False}
+
+
 async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, force=False):
     """Advance persisted source work without publishing or approving stock."""
     from collections import defaultdict
@@ -1336,6 +1558,7 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             *(item.get('component') or {} for item in (proposal.proposed_data or {}).get('upsells',[]))]
         if part.get('listing_id')}
     ids=playbook_capture_listing_ids(proposals,requested_listing_ids=listing_ids)
+    ids|=await resolve_alternate_listing_ids(db,proposals)
     # Software offers are captured from the explicitly selected provider's
     # exact product pages. Include selected Gamers Outlet Windows and Office
     # offers even when a proposal does not currently select them.
@@ -1361,6 +1584,16 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         linked_ids=(await db.execute(select(Listing.id).where(
             Listing.status=='active',Listing.raw_specs[evidence_key].is_not(None)))).scalars().all()
         ids.update(linked_ids)
+    # Published (or recently withdrawn) builds must keep their evidence fresh even
+    # when no pending proposal selects the same parts; otherwise their capture ages
+    # past the 24-hour limit and the offer is withdrawn despite supplier stock.
+    from app.models.catalogue import CatalogueVariant
+    from app.models.curated_build_segment import CuratedBuildSegment
+    segment_variant_ids={value for segment in (await db.execute(select(CuratedBuildSegment))).scalars().all()
+        for value in (segment.components or {}).values() if isinstance(value,int)}
+    if segment_variant_ids:
+        ids.update((await db.execute(select(CatalogueVariant.listing_id).where(
+            CatalogueVariant.id.in_(segment_variant_ids)))).scalars().all())
     rows=(await db.execute(select(Listing).where(Listing.id.in_(ids)).order_by(Listing.id))).scalars().all() if ids else []
     if listing_ids is not None:rows=[listing for listing in rows if listing.id in listing_ids]
     pending=[]
@@ -1441,12 +1674,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         queued_at=perf_counter()
         async with semaphore:
             started=perf_counter()
-            try: result=await collect_product_capture(listing.url,browser_runtime=browser_runtime)
+            try: result=await asyncio.wait_for(collect_product_capture(listing.url,browser_runtime=browser_runtime),CAPTURE_LISTING_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                result={'status':'unresolved','reason':f'Retailer capture timed out after {CAPTURE_LISTING_TIMEOUT_SECONDS}s'}
             except httpx.HTTPError as error:
                 result={'status':'unresolved','reason':f'Retailer capture failed: {type(error).__name__}'}
             result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
                 'capture_elapsed_seconds':round(perf_counter()-started,3),
                 'queue_wait_seconds':round(started-queued_at,3)}
+            capture_log.info('playbook.capture.listing_done', listing_id=listing.id, status=result.get('status'), elapsed_seconds=result.get('capture_elapsed_seconds'))
             return listing,result
     # The regular 64-page cap is useful for background catalogue discovery,
     # but it can starve selected Playbook parts when hundreds of unpriced
@@ -1456,6 +1692,10 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
     batch_limit = playbook_capture_batch_limit(
         limit, len(source_roles), explicitly_targeted=listing_ids is not None)
     batch=pending[:batch_limit]
+    # Retailer captures can run for many minutes without touching the database.
+    # End the read transaction first: a connection left idle inside one gets closed,
+    # which then fails every savepoint and the final commit (PendingRollbackError).
+    await db.commit()
     if batch and any((urlsplit(listing.url).hostname or '').lower().endswith('amazon.co.uk')
                      or (urlsplit(listing.url).hostname or '').lower().endswith('gamers-outlet.net')
                      or (urlsplit(listing.url).hostname or '').lower() in {'cclonline.com','www.cclonline.com'}
@@ -1469,12 +1709,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
                     queued_at=perf_counter()
                     async with semaphore:
                         started=perf_counter()
-                        try: result=await collect_product_capture(listing.url,browser_runtime=(browser,context))
+                        try: result=await asyncio.wait_for(collect_product_capture(listing.url,browser_runtime=(browser,context)),CAPTURE_LISTING_TIMEOUT_SECONDS)
+                        except asyncio.TimeoutError:
+                            result={'status':'unresolved','reason':f'Retailer capture timed out after {CAPTURE_LISTING_TIMEOUT_SECONDS}s'}
                         except httpx.HTTPError as error:
                             result={'status':'unresolved','reason':f'Retailer capture failed: {type(error).__name__}'}
                         result={**result,'attempted_at':now.isoformat(),'parser_version':PARSER_VERSION,
                             'capture_elapsed_seconds':round(perf_counter()-started,3),
                             'queue_wait_seconds':round(started-queued_at,3)}
+                        capture_log.info('playbook.capture.listing_done', listing_id=listing.id, status=result.get('status'), elapsed_seconds=result.get('capture_elapsed_seconds'))
                         return listing,result
                 results=await asyncio.gather(*(capture_with_shared_browser(listing) for listing in batch))
             finally:
@@ -1496,8 +1739,15 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
         host_metrics['capture_seconds_max']=max(host_metrics['capture_seconds_max'],elapsed)
         host_metrics['queue_wait_seconds_total']+=queue_wait
         host_metrics['queue_wait_seconds_max']=max(host_metrics['queue_wait_seconds_max'],queue_wait)
-        outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
-            role=source_roles.get(listing.id))
+        # Each write runs in its own savepoint: one listing's lock wait or error must not
+        # discard every other capture in the batch.
+        try:
+            async with db.begin_nested():
+                outcome=await persist_product_source_capture(db,listing,'playbook_product_capture',result,
+                    role=source_roles.get(listing.id))
+        except Exception as error:
+            outcome='unresolved'
+            result={**result,'status':'unresolved','reason':f'Database write failed: {type(error).__name__}'}
         if outcome=='captured':
             captured+=1
             host_metrics['captured']+=1
@@ -1509,8 +1759,16 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             host_metrics['unresolved']+=1
             reason=str(result.get('reason') or 'unspecified')
             host_metrics['unresolved_reasons'][reason]=host_metrics['unresolved_reasons'].get(reason,0)+1
-    amazon_catalogue=await refresh_amazon_catalogue_attributes(rows,now,db=db)
-    await db.flush()
+    # Commit the verified retailer captures first, so a later Amazon attribute failure
+    # cannot discard them.
+    await db.commit()
+    try:
+        amazon_catalogue=await refresh_amazon_catalogue_attributes(rows,now,db=db)
+        await db.commit()
+    except Exception as error:
+        await db.rollback()
+        capture_log.warning('playbook.capture.amazon_attributes_failed', error=type(error).__name__, detail=str(error)[:300])
+        amazon_catalogue={'attempted':0,'status':'failed','error':type(error).__name__}
     return {'attempted':len(results),'captured':captured,'retained':retained,
         'unresolved':unresolved,'by_host':{host:{**metrics,
             'capture_seconds_total':round(metrics['capture_seconds_total'],3),
@@ -1519,3 +1777,19 @@ async def refresh_selected_product_facts(db, limit=64, *, listing_ids=None, forc
             'queue_wait_seconds_max':round(metrics['queue_wait_seconds_max'],3)}
             for host,metrics in sorted(by_host.items())},
         'amazon_catalogue_attributes':amazon_catalogue,'published':False}
+
+
+EVIDENCE_CAPTURE_LIMIT = 250
+
+
+async def run_scheduled_evidence_capture():
+    """Re-capture every listing the Playbook relies on, ahead of the 24-hour freshness limit.
+
+    Independent of the proposal rebuild lock: it only advances captured facts and
+    never publishes or approves anything.
+    """
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as db:
+        result = await refresh_selected_product_facts(db, limit=EVIDENCE_CAPTURE_LIMIT, force=True)
+        await db.commit()
+    return {"ok": True, **{k: result.get(k) for k in ("attempted", "captured", "unresolved", "retained") if k in result}}

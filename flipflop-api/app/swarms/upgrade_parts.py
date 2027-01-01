@@ -1,3 +1,4 @@
+from app.services.price_text import parse_gbp
 from app.services.browser_pool import managed_playwright
 """
 Upgrade Parts Swarm — runs every 24 hours.
@@ -420,7 +421,7 @@ def _parse_ebay_prices(html: str) -> list[float]:
     # Fallback: regex scan for £ prices
     for m in re.findall(r"£([\d,]+\.?\d*)", html):
         try:
-            p = float(m.replace(",", ""))
+            p = parse_gbp("£" + m.rstrip(".,"))
             if 1 < p < 2000:
                 prices.append(p)
         except ValueError as exc:
@@ -659,7 +660,7 @@ async def _fetch_playwright_lowest_price(
                 """({itemSelector, titleSelector, linkSelector, priceSelector}) => {
                     const out = [];
                     const seen = new Set();
-                    const re = /[£$€]\\s*([\\d,]+\\.?\\d*)/;
+                    const re = /£\\s*([\\d.,]+)/;
                     const nodes = document.querySelectorAll(itemSelector);
                     nodes.forEach((node) => {
                         try {
@@ -680,7 +681,7 @@ async def _fetch_playwright_lowest_price(
                                 if (price > 0) return;
                                 const txt = (el.textContent || '').trim();
                                 const m = re.exec(txt);
-                                if (m) price = parseFloat(m[1].replace(',', ''));
+                                if (m) price = ((t)=>/^([0-9]{1,3}(,[0-9]{3})+|[0-9]+)([.][0-9]{1,2})?$/.test(t)?Number(t.split(',').join('')):0)(String(m[1]||'').replace(/[.,]+$/,''));
                             });
                             const contextText = (scope.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 1200);
                             if (price > 0) out.push({price, contextText});
@@ -720,8 +721,7 @@ async def _fetch_playwright_lowest_price(
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _parse_price(text: str) -> float:
-    m = re.search(r"[\d,]+\.?\d*", str(text).replace(",", ""))
-    return float(m.group(0)) if m else 0.0
+    return parse_gbp(text)
 
 
 def _val_count(v) -> tuple[float | None, int]:

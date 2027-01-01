@@ -153,3 +153,8 @@ def test_bestseller_category_rejects_redirected_browse_lists():
     assert not bestseller_item_matches_category("RTX 5060 Graphics Card", "motherboard")
     assert not bestseller_item_matches_category("Raspberry Pi 3 Model B Motherboard", "motherboard")
     assert not bestseller_item_matches_category("LTO 8 Data Cartridge", "storage")
+    assert bestseller_item_matches_category("Corsair Vengeance DDR5 Desktop Memory DIMM 32GB", "ram")
+    assert bestseller_item_matches_category("Kingston DDR4 288-pin UDIMM 16GB Desktop RAM", "ram")
+    assert not bestseller_item_matches_category("Crucial DDR5 32GB SO-DIMM Laptop Memory", "ram")
+    assert not bestseller_item_matches_category("128GB DDR4 Registered Server RDIMM", "ram")
+    assert not bestseller_item_matches_category("32GB DDR3 Desktop DIMM Memory", "ram")

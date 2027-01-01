@@ -103,7 +103,10 @@ def _extract_ram_type(text: str) -> str | None:
 
 
 def _infer_cpu_socket(text: str) -> str | None:
-    t = _norm(text)
+    # Supplier titles carry trademark marks, the known "Ryzensets" corruption and
+    # filler words between a family and its model number.
+    t = re.sub(r'\bryzensets\b', 'ryzen', _norm(text))
+    t = ' '.join(re.sub(r'[™®]|\bprocessor\b', ' ', t).split())
     if 'str5' in t or re.search(r'\b79\d{2}wx\b',t):
         return 'str5'
     if "lga1851" in t:

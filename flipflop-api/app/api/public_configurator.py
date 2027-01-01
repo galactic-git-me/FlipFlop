@@ -74,8 +74,14 @@ async def public_curated_builds(db: AsyncSession = Depends(get_db)):
 _SERVABLE = (Component3DAssetStatus.VALIDATED, Component3DAssetStatus.FINAL)
 
 
-def _variant_asset_is_publishable(variant: CatalogueVariant | None, asset: Component3DAsset | None) -> bool:
-    """A component model is public only for its exact owner-selected model photo set."""
+def _variant_asset_is_publishable(
+    variant: CatalogueVariant | None, asset: Component3DAsset | None, *, shared_case_product: bool = False
+) -> bool:
+    """A component model is public only for its exact owner-selected model photo set.
+
+    Listings of one case_catalogue product share that product's model, so a
+    linked case keeps every other check but not the per-listing photo-set match.
+    Unlinked cases and every other category keep exact matching."""
     approval = (variant.asset_media_review or {}) if variant else {}
     model_image_urls = approval.get("model_image_urls") or (
         approval.get("image_urls") if len(approval.get("image_urls") or []) <= 4 else []
@@ -90,7 +96,7 @@ def _variant_asset_is_publishable(variant: CatalogueVariant | None, asset: Compo
         and asset.is_active
         and asset.status == Component3DAssetStatus.FINAL
         and asset.glb_ref
-        and asset.source_image_refs == model_image_urls
+        and (shared_case_product or asset.source_image_refs == model_image_urls)
     )
 
 
@@ -138,6 +144,16 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
     variants_by_id = {variant.id: variant for variant in variants}
     from app.services.shared_variant_assets import final_assets_by_variant
     shared_assets = await final_assets_by_variant(db, variants)
+    linked_case_variant_ids = set((await db.execute(
+        select(CatalogueVariant.id)
+        .join(PlaybookSlot, PlaybookSlot.id == CatalogueVariant.slot_id)
+        .join(Listing, Listing.id == CatalogueVariant.listing_id)
+        .where(
+            CatalogueVariant.id.in_(variant_ids),
+            PlaybookSlot.slot_type == "case",
+            Listing.case_catalogue_id.is_not(None),
+        )
+    )).scalars().all()) if variant_ids else set()
     for subject in body.subjects:
         stype = (
             AssetSubjectType.CASE
@@ -157,7 +173,9 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
 
         if stype == AssetSubjectType.VARIANT:
             variant = variants_by_id.get(subject.subject_id)
-            if not _variant_asset_is_publishable(variant, exact):
+            if not _variant_asset_is_publishable(
+                variant, exact, shared_case_product=subject.subject_id in linked_case_variant_ids
+            ):
                 results.append({"query": subject.model_dump(), "asset": None})
                 continue
 
@@ -165,8 +183,7 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
         # that supplied their source photos, rather than a ``Case`` row. A
         # storefront case selection carries the ``case_catalogue`` ID, so only
         # bridge it through the listing's explicit case_catalogue_id link. If
-        # that link points to multiple distinct case models, leave it unresolved
-        # instead of silently choosing a different chassis.
+        # that link carries no approved model, the case is left unresolved.
         if exact is None and subject.subject_type == "case":
             linked_case_assets = (
                 await db.execute(
@@ -183,8 +200,12 @@ async def resolve_assets(body: AssetResolveRequest, db: AsyncSession = Depends(g
                     )
                 )
             ).scalars().all()
-            if len(linked_case_assets) == 1 and linked_case_assets[0].glb_ref:
-                exact = linked_case_assets[0]
+            # Listings of one case_catalogue product share its model, so a link
+            # with several approved models means duplicates of the same chassis:
+            # serve the newest rather than showing nothing.
+            newest = max(linked_case_assets, key=lambda a: (a.version or 0, a.id), default=None)
+            if newest is not None and newest.glb_ref:
+                exact = newest
 
         if exact and exact.glb_ref:
             results.append(

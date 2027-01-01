@@ -322,3 +322,153 @@ async def test_ccl_capture_uses_shared_browser_after_http_block(monkeypatch):
     assert result['capture_method']=='playwright_fallback'
     assert result['delivery_working_days']==int((datetime.now(timezone.utc)+timedelta(days=1)).weekday()<5)
     assert page.navigated==url and page.closed
+
+
+def test_capture_targets_include_other_retailers_new_offers_for_the_same_part():
+    from types import SimpleNamespace
+    from app.services.playbook_product_capture import playbook_capture_listing_ids
+    part={'role':'psu','listing_id':1,'supplier_offers':[
+        {'listing_db_id':2,'url':'https://www.scan.co.uk/products/psu-x','condition':'new','listing_type':'buy_it_now'},
+        {'listing_db_id':3,'url':'https://www.ebay.co.uk/itm/123','condition':'new','listing_type':'buy_it_now'},
+        {'listing_db_id':4,'url':'https://www.ebuyer.com/psu-y','condition':'used','listing_type':'buy_it_now'},
+        {'listing_db_id':5,'url':'https://www.ebuyer.com/psu-z','condition':'new','listing_type':'auction'}]}
+    proposal=SimpleNamespace(demand_signals={'source':'catalogue_playbook_service_v1'},
+        proposed_data={'components':[part],'upsells':[]})
+    assert playbook_capture_listing_ids([proposal])=={1,2}
+
+
+def test_uncaptured_alternate_offers_are_resolved_to_listings_by_url():
+    import asyncio
+    from types import SimpleNamespace
+    from app.services import playbook_product_capture as capture
+    part={'role':'psu','listing_id':1,'supplier_offers':[
+        {'url':'https://www.scan.co.uk/products/psu-x','condition':'new','listing_type':'buy_it_now'},
+        {'listing_db_id':7,'url':'https://www.ebuyer.com/psu-y','condition':'new','listing_type':'buy_it_now'},
+        {'url':'https://www.ebay.co.uk/itm/123','condition':'new','listing_type':'buy_it_now'},
+        {'url':'https://www.ebuyer.com/psu-used','condition':'used','listing_type':'buy_it_now'}]}
+    proposal=SimpleNamespace(demand_signals={'source':'catalogue_playbook_service_v1'},
+        proposed_data={'components':[part],'upsells':[]})
+    assert capture.playbook_alternate_offer_urls([proposal])=={'https://www.scan.co.uk/products/psu-x'}
+
+    class Db:
+        async def execute(self,statement):
+            return [(42,)]
+    assert asyncio.run(capture.resolve_alternate_listing_ids(Db(),[proposal]))=={42}
+    assert asyncio.run(capture.resolve_alternate_listing_ids(Db(),[]))==set()
+
+
+def _shopify_page(host, slug, condition=None):
+    import json
+    offer={'@type':'Offer','priceCurrency':'GBP','price':'79.99','availability':'http://schema.org/InStock',
+        'url':f'https://{host}/products/{slug}?variant=123'}
+    if condition:offer['itemCondition']=condition
+    product={'@type':'Product','name':'AMD Ryzen 5 8500G','sku':'X','url':f'https://{host}/products/{slug}','offers':offer}
+    return '<script type="application/ld+json">'+json.dumps(product)+'</script>'
+
+
+def test_shopify_retailers_capture_the_variant_page_and_default_to_new():
+    from app.services.playbook_product_capture import parse_product_capture, supported_product_url
+    for host in ('pcpowerup.co.uk','www.xinixworld.co.uk'):
+        url=f'https://{host}/products/ryzen_5_8500g?variant=123&utm_source=google'
+        assert supported_product_url(url)
+        result=parse_product_capture(_shopify_page(host,'ryzen_5_8500g'),url)
+        assert result['status']=='captured' and result['condition']=='new' and result['stock_status']=='available'
+    other=parse_product_capture(_shopify_page('pcpowerup.co.uk','ryzen_5_8500g'),
+        'https://pcpowerup.co.uk/products/ryzen_5_8500g?variant=999')
+    assert other['status']=='unresolved'
+    refurb=_shopify_page('pcpowerup.co.uk','ryzen_5_8500g').replace('AMD Ryzen 5 8500G','AMD Ryzen 5 8500G Refurbished')
+    assert parse_product_capture(refurb,'https://pcpowerup.co.uk/products/ryzen_5_8500g?variant=123')['condition']=='unknown'
+
+def test_integrated_graphics_playbook_cell_does_not_require_discrete_gpu():
+    from app.services.playbook_service import required_roles
+    from app.services.curated_build_policy import definitions
+
+    integrated = next(cell for cell in definitions()['builds']
+                      if 'integrated' in cell['components'].get('gpu', '').casefold())
+    assert 'gpu' not in required_roles(integrated)
+
+
+@pytest.mark.asyncio
+async def test_refresh_closes_read_transaction_before_slow_retailer_captures(monkeypatch):
+    # A transaction left open across a long capture run gets its connection closed,
+    # and the final commit then fails with PendingRollbackError.
+    from app.services import playbook_product_capture as module
+
+    events=[]
+    listing=SimpleNamespace(id=7,title='Example part',price=None,raw_specs={},
+        url='https://www.computerorbit.com/lian-li-rs-1200w-power-supply')
+
+    class Result:
+        def __init__(self,rows): self.rows=rows
+        def scalars(self): return self
+        def all(self): return self.rows
+
+    class Savepoint:
+        async def __aenter__(self): return self
+        async def __aexit__(self,*_): return False
+
+    class Session:
+        async def execute(self,statement):
+            sql=str(statement)
+            return Result([listing] if 'FROM listings' in sql and 'listings.id IN' in sql else [])
+        async def commit(self): events.append('commit')
+        async def rollback(self): events.append('rollback')
+        def begin_nested(self): return Savepoint()
+
+    async def collect(url,browser_runtime=None):
+        events.append('capture')
+        return {'status':'unresolved','reason':'test'}
+
+    async def persist(*_args,**_kwargs): return 'unresolved'
+    async def amazon(*_args,**_kwargs): return {'attempted':0}
+
+    monkeypatch.setattr(module,'collect_product_capture',collect)
+    monkeypatch.setattr(module,'persist_product_source_capture',persist)
+    monkeypatch.setattr(module,'refresh_amazon_catalogue_attributes',amazon)
+
+    result=await module.refresh_selected_product_facts(Session(),listing_ids=[7],force=True)
+
+    assert result['attempted']==1
+    assert 'commit' in events[:events.index('capture')]
+
+
+@pytest.mark.asyncio
+async def test_identity_refresh_closes_read_transaction_before_slow_captures(monkeypatch):
+    from contextlib import asynccontextmanager
+    from app.services import amazon_bestsellers, browser_pool, playbook_product_capture as module
+    from app.swarms import cases
+
+    events=[]
+    row=SimpleNamespace(title='Example CPU',category='cpu',asin='B000000001',cpk=None,rank=1,
+        url='https://www.amazon.co.uk/dp/B000000001',product_capture=None)
+
+    class Result:
+        def scalars(self): return self
+        def all(self): return [row]
+
+    class Session:
+        async def execute(self,statement): return Result()
+        async def commit(self): events.append('commit')
+        async def flush(self): events.append('flush')
+
+    class Closable:
+        async def close(self): pass
+
+    @asynccontextmanager
+    async def playwright():
+        yield None
+
+    async def make_context(_playwright): return Closable(),Closable()
+    async def collect(url,browser_runtime=None):
+        events.append('capture')
+        return {'status':'unresolved','reason':'test'}
+
+    monkeypatch.setattr(amazon_bestsellers,'bestseller_item_matches_category',lambda *_:True)
+    monkeypatch.setattr(browser_pool,'managed_playwright',playwright)
+    monkeypatch.setattr(cases,'_make_pw_context',make_context)
+    monkeypatch.setattr(module,'collect_product_capture',collect)
+
+    result=await module.refresh_bestseller_identity_details(Session())
+
+    assert result['attempted']==1
+    assert events==['commit','capture','flush']

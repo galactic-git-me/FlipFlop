@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from functools import partial
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from app.config import get_settings
 # Cases swarm: feeds PC case data for 3D model sourcing workflow
@@ -290,6 +291,14 @@ def start_scheduler():
     scheduler = get_scheduler()
 
     now = datetime.now(timezone.utc)
+    from app.services.log_maintenance import run_log_maintenance_job
+    scheduler.add_job(
+        _run_job_with_history, trigger=IntervalTrigger(hours=1),
+        id="log_maintenance", name="Local log size maintenance",
+        kwargs={"job_id": "log_maintenance", "fn": run_log_maintenance_job},
+        replace_existing=True, max_instances=1, coalesce=True,
+        next_run_time=now + timedelta(minutes=5),
+    )
     from app.services.pricing_agent import run_pricing_agent_cycle
     from app.services.extension_batch_agent import run_extension_batch_handoff
     from app.services.autonomous_agent_handoffs import run_pending_agent_handoffs
@@ -309,6 +318,16 @@ def start_scheduler():
             kwargs={'job_id':'playbook_catalogue_refresh','fn':run_scheduled_playbook_refresh},
             replace_existing=True, max_instances=1, coalesce=True,
             next_run_time=now + timedelta(minutes=2),
+        )
+        # Exact product-page evidence (price, stock, delivery estimate) must be
+        # under 24 hours old. Capture it twice a day on its own schedule so it
+        # never waits behind a Playbook rebuild.
+        from app.services.playbook_product_capture import run_scheduled_evidence_capture
+        scheduler.add_job(
+            _run_job_with_history, trigger=CronTrigger(hour='6,18', minute=15),
+            id='playbook_evidence_capture', name='Twice-daily exact supplier evidence capture',
+            kwargs={'job_id':'playbook_evidence_capture','fn':run_scheduled_evidence_capture},
+            replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600,
         )
         from app.services.commercial_reconciliation import run_commercial_reconciliation
         scheduler.add_job(
@@ -332,6 +351,14 @@ def start_scheduler():
             kwargs={'job_id':'playbook_compatibility_reviews','fn':run_pending_playbook_compatibility_reviews},
             replace_existing=True, max_instances=1, coalesce=True,
             next_run_time=now + timedelta(seconds=45),
+        )
+        from app.services.playbook_compatibility_worker import run_pending_workshop_reviews
+        scheduler.add_job(
+            _run_job_with_history, trigger=IntervalTrigger(minutes=1),
+            id='playbook_workshop_reviews', name='Playbook workshop compatibility reviews',
+            kwargs={'job_id':'playbook_workshop_reviews','fn':run_pending_workshop_reviews},
+            replace_existing=True, max_instances=1, coalesce=True,
+            next_run_time=now + timedelta(seconds=55),
         )
     from app.services.playbook_mvp import audit_live_playbook_availability
     async def run_playbook_availability_watchdog():

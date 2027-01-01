@@ -41,6 +41,7 @@ from app.models.inventory_allocation import InventoryAllocation
 from app.models.pricing_bias import PricingBias
 from app.models.draft_build import DraftBuild
 from app.models.gem_radar_observation import GemRadarListingObservation
+from app.models.gem_radar_marketplace_sourcing_result import GemRadarMarketplaceSourcingResult
 from app.models.gem_radar_listing_lifecycle import GemRadarListingLifecycle
 from app.models.gem_radar_scored_listing import GemRadarScoredListing
 from app.models.gem_radar_seller_profile import GemRadarSellerProfile
@@ -49,6 +50,7 @@ from app.models.gem_radar_amazon_observation import GemRadarAmazonObservation
 from app.models.amazon_bestseller_observation import AmazonBestsellerObservation
 from app.models.gem_radar_scan_observation import GemRadarScanObservation
 from app.models.gem_radar_scan_run import GemRadarScanRun
+from app.models.gem_radar_scan_sweep import GemRadarScanPairOutcome, GemRadarScanSweep
 from app.models.gem_radar_listing_cpk import GemRadarListingCpk
 from app.models.gem_radar_cpk_listing_price import GemRadarCpkListingPrice
 from app.models.gem_radar_cpk_market_price import GemRadarCpkMarketPrice
@@ -120,6 +122,7 @@ __all__ = [
     "PricingBias",
     "DraftBuild",
     "GemRadarListingObservation",
+    "GemRadarMarketplaceSourcingResult",
     "GemRadarScoredListing",
     "GemRadarSellerProfile",
     "GemRadarSoldObservation",
@@ -127,6 +130,8 @@ __all__ = [
     "AmazonBestsellerObservation",
     "GemRadarScanObservation",
     "GemRadarScanRun",
+    "GemRadarScanPairOutcome",
+    "GemRadarScanSweep",
     "GemRadarListingCpk",
     "GemRadarCpkListingPrice",
     "GemRadarCpkMarketPrice",

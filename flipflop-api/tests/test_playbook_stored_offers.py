@@ -17,6 +17,23 @@ from app.services.commercial_quote_evidence import supplier_identity
 from app.services.playbook_service import _supplier_fact_is_approvable
 
 
+def test_missing_key_does_not_join_unrelated_offers(monkeypatch):
+    from app.services import playbook_stored_offers as service
+    from unittest.mock import Mock
+    now = datetime.utcnow().isoformat()
+    part = _part('https://www.scan.co.uk/products/rs', 120, now)
+    offer = _offer('https://www.scan.co.uk/products/rs', 120, now)
+    key = ('supplier_model', 'psu', 'rs1200')
+    monkeypatch.setattr(service, 'product_keys', lambda *_: [key])
+    check = Mock(return_value=True)
+    monkeypatch.setattr(service, 'same_product', check)
+    candidates, valid, _ = service.match_supplier_offers(
+        part, {None: [{'observation_id': -1}], key: [offer, offer]})
+    assert [row['observation_id'] for row in candidates] == [offer['observation_id']]
+    assert valid == candidates
+    check.assert_called_once_with(part, candidates[0])
+
+
 def _part(url, item, observed_at):
     return {
         'role': 'psu',

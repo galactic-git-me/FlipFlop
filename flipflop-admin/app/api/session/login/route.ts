@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ADMIN_SESSION_COOKIE } from "@/lib/admin-session";
+import { forwardingLooksLocal } from "@/lib/dev-autologin";
 
 const backendUrl = process.env.BACKEND_URL ?? "http://localhost:4311";
 

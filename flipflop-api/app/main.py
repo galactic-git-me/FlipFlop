@@ -1,5 +1,6 @@
 import structlog
 import asyncio
+from functools import lru_cache
 import os
 import re
 import subprocess
@@ -39,6 +40,7 @@ from app.workers.scheduler import start_scheduler, stop_scheduler, run_startup_b
 from app.api import listings, flips, parts, sources, chat, config, swarms, inventory, inventory_allocations, inventory_intelligence, growth
 from app.api import intel, settings_router, debug, logs as logs_api, playbooks, demand, manual_submit, schedule, search_telemetry, source_search_terms, price_evidence, recommendations, commerce_intelligence, upgrades
 from app.api import alerts, reselling, ebay_listings, favourites
+from app.api import log_maintenance
 from app.api import email_events
 from app.api import live_builds
 from app.api import cross_listing
@@ -651,7 +653,10 @@ async def lifespan(app: FastAPI):
     # asyncio.create_task(_queue_unevaluated_gems())  # DISABLED: also hitting eBay API hard at startup
         reaper = asyncio.create_task(_reap_zombie_children())
         gem_radar_retention = asyncio.create_task(_gem_radar_retention_loop())
-        queue_processor = asyncio.create_task(_submission_queue_processor())
+        if settings.external_gem_radar_worker_enabled:
+            log.info("gem_radar.queue_processor.external_worker_enabled")
+        else:
+            queue_processor = asyncio.create_task(_submission_queue_processor())
         from app.gem_radar.margin_verifier import start_verification_worker
         verification_worker = asyncio.create_task(start_verification_worker())
         from app.workers.database_cleaner import run_database_cleaner
@@ -659,7 +664,18 @@ async def lifespan(app: FastAPI):
         # Initialize Redis cache for sold comps (7-day TTL)
         from app.services.sold_comps_cache import get_sold_comps_cache
         cache = await get_sold_comps_cache()
-        log.info("app.ready", note="full pipeline enabled - ingest/eval/build workers + scheduler + queue processor + margin verifier + sold comps cache running")
+        queue_worker_note = (
+            "external Gem Radar queue worker"
+            if settings.external_gem_radar_worker_enabled
+            else "queue processor"
+        )
+        log.info(
+            "app.ready",
+            note=(
+                "full pipeline enabled - ingest/eval/build workers + scheduler + "
+                f"{queue_worker_note} + margin verifier + sold comps cache running"
+            ),
+        )
     else:
         log.info("app.ready", note="web-only API enabled; background and AI workers disabled")
     yield
@@ -811,6 +827,7 @@ class SecurityHeadersMiddleware:
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(listings.router, prefix="/api")
+app.include_router(log_maintenance.router, prefix="/api")
 app.include_router(flips.router, prefix="/api")
 app.include_router(parts.router, prefix="/api")
 app.include_router(inventory.router, prefix="/api")
@@ -924,7 +941,9 @@ app.mount("/api/builds", StaticFiles(directory=str(_builds_dir)), name="build-as
 _startup_time: datetime = datetime.now(timezone.utc)
 
 
+@lru_cache(maxsize=1)
 def _source_metadata() -> dict[str, str | bool]:
+    """Cache Git subprocess results until the development server reloads."""
     metadata: dict[str, str | bool] = {
         "source_commit": os.getenv("FLIPFLOP_SOURCE_COMMIT", "unknown"),
         "source_branch": os.getenv("FLIPFLOP_SOURCE_BRANCH", "unknown"),

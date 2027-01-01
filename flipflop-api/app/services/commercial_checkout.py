@@ -114,7 +114,8 @@ async def assess_checkout(db, loaded, config):
 
 def customer_modes(result):
     fields = ("offerable", "price_gbp", "difference_from_standard_gbp",
-              "delivery_working_days", "delivery_promised", "expires_at", "reason")
+              "delivery_working_days", "expected_delivery_working_days", "delivery_promised",
+              "expires_at", "reason")
     return {name: {key: quote.get(key) for key in fields} for name, quote in result["modes"].items()}
 
 
@@ -226,6 +227,14 @@ def accepted_summary(accepted):
             "price_gbp": decision["quote"]["price_gbp"], "accepted_at": decision["accepted_at"]}
 
 
+def _flexible_promise(quote):
+    expected = quote.get("expected_delivery_working_days")
+    if isinstance(expected, int) and not isinstance(expected, bool) and expected > 0:
+        return (f"Flexible pace — no promised delivery date. Estimated about {expected} working days; "
+                "this can vary while we look for savings on your parts.")
+    return "Flexible pace — no promised delivery date."
+
+
 def accepted_delivery(accepted):
     quote = accepted.decision_json["quote"]
     mode = accepted.decision_json["mode"]
@@ -234,7 +243,7 @@ def accepted_delivery(accepted):
     return {"fulfilment_type": "curated" if build_config.get("curated_build_id") else "custom", "speedy_delivery": mode == "fast_track",
             "delivery_option": mode, "fee_gbp": max(Decimal(0), difference) if mode == "fast_track" else Decimal(0),
             "delivery_days": None if mode == 'flexible' else quote["delivery_working_days"], "same_day_dispatch": False,
-            "promise": ("Flexible pace — no promised delivery date." if mode=='flexible'
+            "promise": (_flexible_promise(quote) if mode=='flexible'
                 else f"Estimated delivery within {quote['delivery_working_days']} working days."),
             "delivery_estimate_source": "playbook_commercial_quote"}
 

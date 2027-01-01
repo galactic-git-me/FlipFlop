@@ -201,6 +201,10 @@ async def operational_book(db, history_limit=3):
         segment = pairs.get((row['segment'], row['tier']))
         cell = project_cell(row, segment, parent_by_name.get(row['segment']), proposals, snapshots, [], distribution_records)
         cell['availability_status'] = assignment_availability(segment, states)
+        # Full before/after offers are ~80 KB per event; the list only needs to know a
+        # diff exists. /book/{cell_id}/history serves the full bodies on demand.
+        cell['history'] = [{**event, 'has_diff': bool(event.get('before') or event.get('after')),
+                            'before': None, 'after': None} for event in cell['history']]
         projected.append(cell)
     # Pending offers are immutable review snapshots and may predate a linked
     # Listing.price capture. Reuse only the exact listing row's recorded price
