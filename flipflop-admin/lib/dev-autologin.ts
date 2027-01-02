@@ -25,7 +25,7 @@ function isLoopbackAddress(value: string): boolean {
   return address === "::1" || address === "localhost" || /^127(?:\.\d{1,3}){3}(?::\d+)?$/.test(address);
 }
 
-export function forwardingLooksLocal(headers: Headers, host: string): boolean {
+function forwardingLooksLocal(headers: Headers, host: string): boolean {
   if (PROXY_ONLY_HEADERS.some(name => headers.has(name))) return false;
   const forwardedFor = headers.get("x-forwarded-for");
   // Every hop must be loopback; a tunnel appends the real client address.
@@ -54,6 +54,26 @@ export function isDevAutologinRequest(request: NextRequest): boolean {
   const host = (request.headers.get("host") ?? "").replace(/:\d+$/, "").toLowerCase();
   if (!LOCAL_HOSTNAMES.has(host)) return false;
   return forwardingLooksLocal(request.headers, host);
+}
+
+const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
+
+/** Tailnet logins (comma-separated, ADMIN_DEV_TAILSCALE_LOGINS) allowed to sign
+ * straight into the dev admin. Empty unless explicitly set. */
+export function devTailscaleLogins(): Set<string> {
+  const raw = process.env.ADMIN_DEV_TAILSCALE_LOGINS ?? "";
+  return new Set(raw.split(",").map(login => login.trim().toLowerCase()).filter(Boolean));
+}
+
+/** True only for a dev server that `tailscale serve` forwards to, for a tailnet
+ * login on the allowlist. `tailscale serve` sets Tailscale-User-Login from the
+ * verified tailnet identity. The dev server binds 127.0.0.1 only, so only serve
+ * (or a process already on this machine) can reach it. Never true in production. */
+export function isDevTailscaleAutologinRequest(request: NextRequest): boolean {
+  if (devAutologinAdminId() === null) return false;
+  const login = request.headers.get(TAILSCALE_LOGIN_HEADER)?.trim().toLowerCase();
+  if (!login) return false;
+  return devTailscaleLogins().has(login);
 }
 
 export const DEV_AUTOLOGIN_COOKIE_OPTIONS = {

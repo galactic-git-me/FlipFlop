@@ -611,6 +611,8 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
             console.warn(`Pipeline refresh failed: ${path}`, error);
             if (path === "/api/gem-radar/pipeline-status") setStatusLoaded(true);
             return null;
+          } finally {
+            if (path === "/api/gem-radar/pipeline-status") setStatusLoaded(true);
           }
         };
         const applyStatus = (res: Awaited<ReturnType<typeof readStatus>>) => {
@@ -842,17 +844,17 @@ function PipelineDashboard({ queueStatus, marketSnapshot, enabled }: { queueStat
     };
 
     if (!enabled) return;
-    let timer: number | undefined;
-    let disposed = false;
+    // Pipeline status is expensive; poll every 30s so it does not compete with active ingestion.
+    let pollTimer: number | undefined;
+    let stopped = false;
     const poll = async () => {
       await fetchStatus();
-      // The effect may have been cleaned up while the request was in flight.
-      if (enabled && !disposed) timer = window.setTimeout(() => void poll(), 30_000);
+      if (!stopped) pollTimer = window.setTimeout(() => void poll(), 30_000);
     };
     void poll();
     return () => {
-      disposed = true;
-      if (timer !== undefined) clearTimeout(timer);
+      stopped = true;
+      if (pollTimer !== undefined) clearTimeout(pollTimer);
     };
   }, [displayedScans.length, enabled, queueStatus]);
 
@@ -3214,6 +3216,7 @@ function SourcingPageInner() {
       setQueueConnected(false);
     } finally {
       queueRequestInFlight.current = false;
+      if (currentTab.current !== "listings") setLoading(false);
     }
   };
 
@@ -3234,10 +3237,18 @@ function SourcingPageInner() {
       setRefreshError("");
       setListingsConnected(true);
       setLastUpdate(new Date());
-    } catch {
+      if (data.items.length === 0) {
+        console.debug("scored-listings returned empty (queue still processing or listings not recently observed)");
+      } else {
+        const gems = data.items.filter((l: Listing) => l.classification === "GEM").length;
+        const superGems = data.items.filter((l: Listing) => l.classification === "SUPER_GEM").length;
+        console.debug(`scored-listings page ${listingPage}: ${data.items.length} rows, ${superGems} SUPER_GEM, ${gems} GEM`);
+      }
+    } catch (error) {
       if (isCurrent()) {
         setListingsConnected(false);
         setRefreshError("Listings could not refresh. Showing the last available values; retrying automatically.");
+        console.warn("Listings refresh failed:", error);
       }
     } finally {
       if (isCurrent()) setLoading(false);
@@ -3275,7 +3286,7 @@ function SourcingPageInner() {
       try {
         const response = await fetch("/api/gem-radar/gem-by-component", {
           cache: "no-store",
-          signal: AbortSignal.timeout(30_000),
+          signal: AbortSignal.timeout(60_000),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
@@ -3287,10 +3298,8 @@ function SourcingPageInner() {
         }
       } catch (error) {
         console.warn("Error fetching component gem summary:", error);
-        if (active) {
-          setComponentGemsLoading(false);
-          setComponentGemsRetrying(true);
-        }
+        if (active) setComponentGemsRetrying(true);
+        if (active) setComponentGemsLoading(false);
       }
       if (!active) return;
       const delay = succeeded ? 60_000 : retryDelay;
@@ -3453,6 +3462,7 @@ function SourcingPageInner() {
         </div>
       </div>
 
+      {queueUnavailable && mainTab === "listings" && <p role="status" className="relative text-sm text-amber-300">Queue status unavailable. Retrying automatically.</p>}
       {refreshError && <p role="status" className="relative text-sm text-amber-300">{refreshError}</p>}
 
       {/* Main Tabs */}

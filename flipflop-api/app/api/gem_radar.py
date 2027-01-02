@@ -256,31 +256,43 @@ async def playbook_market_capture(body:PlaybookMarketCapture,db:AsyncSession=Dep
     return await ingest(db,body)
 
 
-class PlaybookProductCapture(StrictModel):
-    listing_id: int = Field(gt=0)
-    url: str = Field(max_length=4000)
-    html: str = Field(min_length=1,max_length=3_000_000)
+class MarketplaceSourcingResults(CamelModel):
+    job_id: str = Field(min_length=1, max_length=255)
+    marketplace: str = Field(min_length=1, max_length=40)
+    listings: list[dict] = Field(max_length=100)
 
 
-@router.get('/playbook-capture-targets')
-async def playbook_capture_targets(limit:int=60,force:bool=False,db:AsyncSession=Depends(get_db),
-        _:None=Depends(require_operator)):
-    from app.services.playbook_extension_capture import capture_targets
-    return {'targets':await capture_targets(db,limit,force=force)}
+@router.post('/sourcing/results', status_code=202)
+async def submit_marketplace_sourcing_results(
+    body: MarketplaceSourcingResults,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_operator),
+):
+    """Persist bounded extension-captured discovery and verified variant evidence."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from app.models.gem_radar_marketplace_sourcing_result import GemRadarMarketplaceSourcingResult
 
+    rows = []
+    for item in body.listings:
+        listing_id = item.get('marketplaceListingId')
+        if not isinstance(listing_id, str) or not listing_id.strip():
+            raise HTTPException(status_code=422, detail='Each sourcing result requires marketplaceListingId')
+        rows.append({
+            'job_id': body.job_id,
+            'marketplace': body.marketplace,
+            'marketplace_listing_id': listing_id[:255],
+            'result_json': item,
+        })
 
-@router.post('/playbook-product-captures')
-async def playbook_product_capture(body:PlaybookProductCapture,db:AsyncSession=Depends(get_db),
-        _:None=Depends(require_operator)):
-    from app.models.listing import Listing
-    from app.services.playbook_extension_capture import CaptureRejected,store_submission
-    listing=await db.get(Listing,body.listing_id)
-    try:
-        result=await store_submission(db,listing,body.url,body.html)
-    except CaptureRejected as error:
-        raise HTTPException(status_code=422,detail=str(error))
-    await db.commit()
-    return result
+    if rows:
+        statement = pg_insert(GemRadarMarketplaceSourcingResult).values(rows)
+        statement = statement.on_conflict_do_update(
+            constraint='uq_gem_radar_sourcing_job_market_listing',
+            set_={'result_json': statement.excluded.result_json, 'received_at': func.now()},
+        )
+        await db.execute(statement)
+        await db.commit()
+    return {'accepted': len(rows), 'jobId': body.job_id, 'marketplace': body.marketplace}
 
 # Phase 2 can persist temporary/non-actionable classifications while identity
 # resolution is still running (for example ``IDENTITY_PENDING``).  Those
@@ -525,16 +537,15 @@ async def pipeline_status_endpoint(
     from app.config import get_settings
 
     live_items = await SubmissionQueueService.get_live_items(db, limit=500)
+    active_search_ids = {row.search_id for row in live_items}
     external_worker_mode = get_settings().external_gem_radar_worker_enabled
     # In external-worker mode this API process cannot receive queue-completion
     # updates. Its in-memory scan states therefore become stale and grow across
     # sweeps; calculating whole-run prices/scores from them on every dashboard
     # poll made /pipeline-status take several seconds under load. Use only the
-    # durable active-queue projection in that mode. In in-process mode, keep
-    # every search in this run visible until _phase2_trigger_loop() completes
-    # Phase 2 and calls reset_run(); the submission queue drains before Phase 2
-    # starts, so filtering by live queue membership drops results too early.
-    snapshot_search_ids = set() if external_worker_mode else None
+    # durable active-queue projection in that mode, and scope the in-process
+    # projection to search terms that still have live submissions otherwise.
+    snapshot_search_ids = set() if external_worker_mode else active_search_ids
     snapshot = await pipeline_status.snapshot(
         db,
         environment=environment,

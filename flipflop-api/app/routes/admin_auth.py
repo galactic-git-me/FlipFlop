@@ -70,7 +70,8 @@ async def admin_login_endpoint(
     return AdminTokenResponse(access_token=access_token)
 
 
-DEV_APP_ENVS = {"dev", "development"}
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+DEV_APP_ENVS = {"dev", "development", "test", "testing"}
 
 
 class AdminDevLoginRequest(BaseModel):
@@ -83,20 +84,19 @@ async def admin_dev_login_endpoint(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> AdminTokenResponse:
-    """Issue a session from the loopback-only DEV launcher."""
+    """Dev-only, loopback-only login that issues a real admin JWT without a password.
+
+    Refuses unless the socket is loopback, APP_ENV is a dev environment and
+    DEV_LOOPBACK_ADMIN_AUTH is on. Returns 404 otherwise so the route is not
+    discoverable in other environments.
+    """
     settings = get_settings()
     client_host = request.client.host if request.client else None
-    listener = request.scope.get("server")
-    expected_key = os.environ.get("FLIPFLOP_LOCAL_ADMIN_KEY", "")
-    supplied_key = request.headers.get("x-flipflop-local-admin", "")
     app_env = str(settings.app_env or "").strip().casefold()
     if not (
-        client_host == "127.0.0.1"
-        and listener == ("127.0.0.1", 4311)
+        client_host in LOOPBACK_HOSTS
         and app_env in DEV_APP_ENVS
-        and expected_key
-        and supplied_key.isascii()
-        and compare_digest(supplied_key, expected_key)
+        and settings.dev_loopback_admin_auth
     ):
         raise HTTPException(status_code=404, detail="Not Found")
 

@@ -2478,6 +2478,8 @@ export const api = {
 
   catalogue: {
     reviewQueue: () => request<unknown[]>("/catalogue/review-queue"),
+    caseProducts: (scope: "available" | "all") =>
+      request<unknown[]>(`/catalogue/case-products?scope=${encodeURIComponent(scope)}`),
     approve: (id: number) =>
       request<unknown>(`/catalogue/variants/${id}/approve`, { method: "POST" }),
     reject: (id: number, reason: string) =>

@@ -15,8 +15,8 @@ router = APIRouter()
 @router.post('/reconciliation/run')
 async def run_reconciliation(db: AsyncSession = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     import asyncio
-    from app.services.commercial_reconciliation import reconcile_commercial
-    return await asyncio.wait_for(reconcile_commercial(db, admin.id, 'admin'), timeout=120)
+    from app.services.commercial_reconciliation import RECONCILE_TIMEOUT_SECONDS, reconcile_commercial
+    return await asyncio.wait_for(reconcile_commercial(db, admin.id, 'admin'), timeout=RECONCILE_TIMEOUT_SECONDS)
 
 
 @router.get('/reconciliation/health')
